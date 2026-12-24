@@ -1,0 +1,3 @@
+# The public key of the YouTube Music web page, the same for every visitor. It is not a secret and is
+# no longer in the code.
+ea9df5861a11229c77efe4c675d27bc5751f08f4:app-tauri/src-tauri/src/main.rs:gcp-api-key:285

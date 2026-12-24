@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a pull request cancels its running CI; each push to main finishes.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # One job on purpose: it is simple, and cheap if the repository is private.
+  # Each check runs even when an earlier one failed. What reads secrets goes first, before code of
+  # the repository runs.
+  checks:
+    # A private repository uses a small shared allowance of minutes; until this one is public the
+    # same checks run locally (AGENTS.md).
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # gitleaks_8.30.1_linux_x64.tar.gz; change it together with the version.
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Secret scan over the full history
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose .
+
+      # The patterns live in the repository secret PRIVACY_PATTERNS, one extended regex per line.
+      # The log names the file, never the text.
+      - name: Added lines hold no private identifiers
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PATTERNS: ${{ secrets.PRIVACY_PATTERNS }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PATTERNS}" ]; then
+            echo "::warning::Secret PRIVACY_PATTERNS is not available (not set yet, or a pull request from a fork or Dependabot); check skipped."; exit 0
+          fi
+          p="${RUNNER_TEMP}/patterns"; printf '%s\n' "${PATTERNS}" | sed '/^$/d' > "$p"
+          bad=0
+          while IFS= read -r f; do
+            n=$(git diff -U0 "${BASE}...HEAD" -- "$f" | grep '^+' | grep -v '^+++' | grep -ciEf "$p" || true)
+            if [ "${n:-0}" -gt 0 ]; then
+              echo "::error file=$f::Added lines contain private data (text hidden). Use a made-up example."; bad=1
+            fi
+          done < <(git diff --name-only --diff-filter=AM "${BASE}...HEAD")
+          rm -f "$p"
+          [ "$bad" = 0 ] && echo "No private identifiers in added lines."
+          exit "$bad"
+
+      # The words (people, agents, own machines) live in the repository secret NEUTRAL_NAMES, one per line.
+      - name: Neutral names, and docs that move with the code
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          NEUTRAL_NAMES: ${{ secrets.NEUTRAL_NAMES }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 tools/check_names.py --base "$BASE" --labels="$LABELS" --source app-tauri/
+
+      - name: System libraries of the window
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev
+      # app-tauri/rust-toolchain.toml names the version of Rust.
+      - run: cargo fmt --all --check
+        if: ${{ !cancelled() }}
+        working-directory: app-tauri
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+        working-directory: app-tauri
+      - run: cargo test --workspace --locked
+        if: ${{ !cancelled() }}
+        working-directory: app-tauri
+      - name: The page, in a browser
+        if: ${{ !cancelled() }}
+        working-directory: app-tauri/ui-tests
+        run: npm ci --ignore-scripts && npx playwright install chromium && npm test
+      - name: Dependency audit of the lock files
+        if: ${{ !cancelled() }}
+        working-directory: app-tauri
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo audit
+          npm audit --prefix ui-tests

@@ -1,44 +1,36 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OffSync",
+  "identifier": "nl.megavibe.offsync",
+  "build": {
+    "frontendDist": "../frontend"
+  },
   "app": {
+    "withGlobalTauri": true,
     "security": {
-      "csp": null
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "freezePrototype": true
     },
     "windows": [
       {
-        "height": 720,
-        "minHeight": 560,
-        "minWidth": 760,
+        "label": "main",
         "title": "OffSync",
-        "width": 980
+        "width": 980,
+        "height": 720,
+        "minWidth": 380,
+        "minHeight": 480
       }
-    ],
-    "withGlobalTauri": true
-  },
-  "build": {
-    "frontendDist": "../frontend"
+    ]
   },
   "bundle": {
     "active": true,
     "category": "Music",
-    "icon": [
-      "icons/icon.png",
-      "icons/icon.icns"
-    ],
-    "longDescription": "Ript YouTube-playlists naar muziek en zet die op een offline speler, zoals een Shokz of Garmin-horloge. Onderdeel van MegaVibe. Niet verbonden aan YouTube of Google.",
+    "icon": ["icons/icon.png"],
+    "shortDescription": "Your YouTube playlists on an offline player (by MegaVibe)",
+    "longDescription": "Downloads YouTube Music playlists and puts them on an offline player, such as a USB headset or a Garmin watch. Not affiliated with YouTube or Google.",
     "resources": {
-      "../bin": "bin",
-      "../deps.json": "deps.json"
+      "../bin": "bin"
     },
-    "shortDescription": "YouTube-playlists rippen naar een offline speler (by MegaVibe)",
-    "targets": [
-      "app",
-      "dmg",
-      "deb",
-      "appimage"
-    ]
-  },
-  "identifier": "nl.megavibe.offsync",
-  "productName": "OffSync",
-  "version": "1.0.0"
+    "targets": ["app", "dmg", "deb", "appimage"]
+  }
 }

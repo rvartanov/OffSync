@@ -25,7 +25,7 @@ and is meant to become public later: write every file, commit and pull request a
 - Names are neutral: `person-a`, `agent-a`, `server-a`, "the maintainer". What belongs to one install
   is a setting with a neutral default.
 - Cookies, tokens and sign-in data live in the system's keychain, never in Git, logs or error
-  messages. Downloaded music never goes into Git.
+  messages. The one exception is the short-lived private file for the downloader (SECURITY.md). Downloaded music never goes into Git.
 
 ## Security
 
@@ -40,31 +40,36 @@ and is meant to become public later: write every file, commit and pull request a
 ## Before the repository becomes public
 
 That is the maintainer's decision, each time. First scan the full history for secrets and personal
-data, add a licence and both READMEs (English and Dutch), check the licences of bundled programs and
-the terms of the services used, and turn on CI with lint, tests, a secret scan and a dependency audit.
+data, add a licence, check the licences of bundled programs and
+the terms of the services used, and set the secrets that CI reads. CI starts by itself then.
 
 ## Checks to run
 
-Fill in with the first code: format, lint, tests, dependency audit, and a secret scan over the
-history (`gitleaks git`).
-# OffSync (by MegaVibe)
+```bash
+cd app-tauri
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test -p offsync-core --test programs -- --ignored   # with the real programs: first scripts/fetch-deps.py
+(cd ui-tests && npm ci --ignore-scripts && npm test)      # the page in Chromium, with axe
+cargo audit && npm audit --prefix ui-tests
+cd .. && gitleaks git
+NEUTRAL_NAMES=... python3 tools/check_names.py --base origin/main --source app-tauri/
+```
 
-Rust + Tauri app (Mac + Linux) die YouTube-playlists naar muziek ript
-en op een offline speler zet, zoals een Shokz (USB) of Garmin (MTP).
-Niet verbonden aan YouTube of Google.
-Legacy: shokz-sync.py + lokale webinterface, gedeelde config
-~/.config/shokz-sync/config.json.
+The tests use stand-ins for the downloader and the watch. A real download, the sign-in window, the
+Mac build, a USB player and a watch have to be tried on a computer that has them; say in the pull
+request which of these were not.
 
-- Interface volgt het design system (rvartanov/design-system): tokens en
-  base CSS zijn gevendord in `app-tauri/frontend/ds/` en `static/ds/`;
-  niet met de hand bewerken, opnieuw kopiëren bij een update.
-- Eigen OffSync-icoon in `brand/` (zie brand/README.md), MegaVibe als
-  paraplu in de voettekst. Interface tweetalig (nl/en).
-- Geen secrets of persoonsdata in deze repo: echte config en
-  YouTube-sessie staan lokaal, hier alleen `config.example.json`.
-  Repo is privé.
-- Neutrale namen in alle bestanden: geen personen, agents of machines.
-- Sidecars (yt-dlp/deno/ffmpeg/libmtp) via `app-tauri/scripts/fetch-deps.sh`,
-  versies in `app-tauri/deps.json`; nooit binaries committen.
-- Tests: `python3 -m pytest tests` (legacy), `cargo build` in
-  `app-tauri/src-tauri`.
+## Where things live
+
+- `app-tauri/core/`: everything OffSync does, without a window, so that it can be tested. `mirror.rs`
+  decides what a sync changes; `usb.rs` and `mtp.rs` carry it out.
+- `app-tauri/src-tauri/`: the window, the commands the page can call, and the keychain.
+- `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the
+  page and for the messages of `core/`. `ds/` is the design system, copied: never edit it; own styles
+  use its tokens only.
+- `app-tauri/ui-tests/`: the page in a browser. `app-tauri/deps.json`: the bundled programs.
+- `brand/`: artwork and icons ([brand/README.md](brand/README.md)); never draw a new logo.
+- `tools/check_names.py`: copied from the shared template, not edited here.
+- [docs/standards.md](docs/standards.md): which shared standards apply, and where OffSync differs.

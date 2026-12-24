@@ -1,0 +1,358 @@
+//! The YouTube sign-in. It lives in the keychain of the system, and only the cookies of YouTube
+//! itself are kept: a browser would not send the others there either.
+
+use crate::files::{private_dir, write_private};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct Cookie {
+    pub domain: String,
+    pub path: String,
+    pub name: String,
+    pub value: String,
+    pub secure: bool,
+}
+
+// By hand, so that a value can never reach a log through `{:?}`.
+impl std::fmt::Debug for Cookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Cookie({} for {})", self.name, self.domain)
+    }
+}
+
+/// The keychain of the system; a test uses memory.
+pub trait SecretStore: Send + Sync {
+    fn get(&self) -> Result<Option<String>, String>;
+    fn set(&self, secret: &str) -> Result<(), String>;
+    fn delete(&self) -> Result<(), String>;
+}
+
+fn is_youtube(domain: &str) -> bool {
+    let d = domain.trim_start_matches('.').to_lowercase();
+    d == "youtube.com" || d.ends_with(".youtube.com")
+}
+
+fn keep(cookies: Vec<Cookie>) -> Vec<Cookie> {
+    cookies
+        .into_iter()
+        .filter(|c| is_youtube(&c.domain) && !c.name.is_empty())
+        .filter(|c| {
+            [&c.domain, &c.path, &c.name, &c.value].iter().all(|t| !t.contains(['\t', '\n', '\r']))
+        })
+        .collect()
+}
+
+fn signing_id(cookies: &[Cookie]) -> Option<&str> {
+    ["SAPISID", "__Secure-3PAPISID"]
+        .iter()
+        .find_map(|n| cookies.iter().find(|c| c.name == *n))
+        .map(|c| c.value.as_str())
+}
+
+/// Is there a YouTube sign-in among these cookies?
+pub fn holds_sign_in(cookies: &[Cookie]) -> bool {
+    signing_id(&keep(cookies.to_vec())).is_some()
+}
+
+pub fn parse_cookie_file(text: &str) -> Vec<Cookie> {
+    text.lines()
+        .map(|l| l.strip_prefix("#HttpOnly_").unwrap_or(l))
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 7).then(|| Cookie {
+                domain: f[0].into(),
+                path: f[2].into(),
+                secure: f[3] == "TRUE",
+                name: f[5].into(),
+                value: f[6].into(),
+            })
+        })
+        .collect()
+}
+
+fn cookie_file(cookies: &[Cookie]) -> String {
+    let mut out = String::from("# Netscape HTTP Cookie File\n");
+    for c in cookies {
+        let domain = format!(".{}", c.domain.trim_start_matches('.'));
+        let secure = if c.secure { "TRUE" } else { "FALSE" };
+        out.push_str(&format!(
+            "{domain}\tTRUE\t{}\t{secure}\t4102444800\t{}\t{}\n",
+            c.path, c.name, c.value
+        ));
+    }
+    out
+}
+
+pub struct Session {
+    store: Box<dyn SecretStore>,
+    /// `None` until the keychain was read. It is asked once, because it can show a question.
+    cookies: Mutex<Option<Vec<Cookie>>>,
+    tmp: PathBuf,
+}
+
+impl Session {
+    /// `data` is the private folder of the app. What a crash left behind there is removed.
+    pub fn new(store: Box<dyn SecretStore>, data: &Path) -> Self {
+        let tmp = data.join("private-tmp");
+        let _ = fs::remove_dir_all(&tmp);
+        Session { store, cookies: Mutex::new(None), tmp }
+    }
+
+    pub fn cookies(&self) -> Vec<Cookie> {
+        let mut held = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
+        held.get_or_insert_with(|| {
+            let text = self.store.get().ok().flatten().unwrap_or_default();
+            serde_json::from_str(&text).map(keep).unwrap_or_default()
+        })
+        .clone()
+    }
+
+    pub fn signed_in(&self) -> bool {
+        signing_id(&self.cookies()).is_some()
+    }
+
+    /// Keep a new sign-in. `Ok(false)`: these cookies hold no sign-in, and the present one stays.
+    /// `Err`: the keychain refused; the sign-in then works until the app closes.
+    pub fn replace(&self, cookies: Vec<Cookie>) -> Result<bool, String> {
+        let cookies = keep(cookies);
+        if signing_id(&cookies).is_none() {
+            return Ok(false);
+        }
+        let text = serde_json::to_string(&cookies).map_err(|e| e.to_string())?;
+        *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(cookies);
+        self.store.set(&text).map(|()| true)
+    }
+
+    pub fn sign_out(&self) -> Result<(), String> {
+        *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(vec![]);
+        let _ = fs::remove_dir_all(&self.tmp);
+        self.store.delete()
+    }
+
+    /// An earlier version kept the sign-in in a plain file. Move it, and remove that file only when
+    /// the keychain has it.
+    pub fn take_over_file(&self, path: &Path) -> bool {
+        let Ok(text) = fs::read_to_string(path) else {
+            return false;
+        };
+        let cookies = parse_cookie_file(&text);
+        let new = !self.signed_in() && holds_sign_in(&cookies);
+        if new && self.replace(cookies).is_err() {
+            return false;
+        }
+        fs::remove_file(path).is_ok()
+    }
+
+    pub fn header(&self) -> String {
+        self.cookies()
+            .iter()
+            .filter(|c| c.path == "/")
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    pub fn authorization(&self, now: u64) -> Option<String> {
+        let cookies = self.cookies();
+        let sid = signing_id(&cookies)?;
+        let hash = Sha1::digest(format!("{now} {sid} https://music.youtube.com").as_bytes());
+        let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        Some(format!("SAPISIDHASH {now}_{hex}"))
+    }
+
+    /// The downloader reads cookies from a file only. It exists as long as the returned value.
+    pub fn lend(&self) -> io::Result<LentCookies<'_>> {
+        let file = self.private_file("cookies")?;
+        write_private(&file, cookie_file(&self.cookies()).as_bytes())?;
+        Ok(LentCookies { session: self, file, before: self.cookies() })
+    }
+
+    pub fn private_file(&self, name: &str) -> io::Result<PathBuf> {
+        private_dir(&self.tmp)?;
+        Ok(self.tmp.join(name))
+    }
+}
+
+pub struct LentCookies<'a> {
+    session: &'a Session,
+    pub file: PathBuf,
+    before: Vec<Cookie>,
+}
+
+impl Drop for LentCookies<'_> {
+    fn drop(&mut self) {
+        // YouTube renews cookies now and then, and the downloader writes them back.
+        let text = fs::read_to_string(&self.file).unwrap_or_default();
+        let _ = fs::remove_file(&self.file);
+        let written = parse_cookie_file(&text);
+        // Only new values of what was lent: the downloader also adds settings of its own.
+        let place = |c: &Cookie| {
+            let domain = c.domain.trim_start_matches('.').to_string();
+            (domain, c.path.clone(), c.name.clone())
+        };
+        let mut renewed = self.before.clone();
+        for c in renewed.iter_mut().filter(|c| c.name != "PREF") {
+            if let Some(w) = written.iter().find(|w| place(w) == place(c)) {
+                c.value = w.value.clone();
+            }
+        }
+        // Signed out or signed in again meanwhile: that wins.
+        if self.session.cookies() == self.before && renewed != self.before {
+            let _ = self.session.replace(renewed);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct MemoryStore(pub Mutex<Option<String>>);
+
+impl SecretStore for std::sync::Arc<MemoryStore> {
+    fn get(&self) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn set(&self, secret: &str) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(secret.into());
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), String> {
+        *self.0.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    fn cookie(domain: &str, name: &str, value: &str) -> Cookie {
+        Cookie {
+            domain: domain.into(),
+            path: "/".into(),
+            name: name.into(),
+            value: value.into(),
+            secure: true,
+        }
+    }
+
+    fn session(dir: &Path) -> (Session, Arc<MemoryStore>) {
+        let store = Arc::new(MemoryStore::default());
+        (Session::new(Box::new(store.clone()), dir), store)
+    }
+
+    #[test]
+    fn only_youtube_cookies_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, store) = session(dir.path());
+        let ok = s.replace(vec![
+            cookie(".youtube.com", "SAPISID", "made-up"),
+            cookie(".google.com", "SID", "mail-too"),
+            cookie("notyoutube.com", "A", "other-site"),
+        ]);
+        assert_eq!(ok, Ok(true));
+        let kept = store.0.lock().unwrap().clone().unwrap();
+        assert!(kept.contains("made-up"));
+        assert!(!kept.contains("mail-too") && !kept.contains("other-site"));
+        assert_eq!(s.header(), "SAPISID=made-up");
+    }
+
+    #[test]
+    fn a_failed_import_leaves_the_present_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = session(dir.path());
+        s.replace(vec![cookie("youtube.com", "SAPISID", "one")]).unwrap();
+        assert_eq!(s.replace(vec![]), Ok(false));
+        assert_eq!(s.replace(vec![cookie(".google.com", "SAPISID", "two")]), Ok(false));
+        assert_eq!(s.header(), "SAPISID=one");
+    }
+
+    #[test]
+    fn the_file_for_the_downloader_is_private_and_gone_afterwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, store) = session(dir.path());
+        s.replace(vec![cookie("youtube.com", "SAPISID", "one")]).unwrap();
+        let lent = s.lend().unwrap();
+        let file = lent.file.clone();
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let mut renewed = fs::read_to_string(&file).unwrap().replace("one", "renewed");
+        renewed.push_str(".youtube.com\tTRUE\t/\tTRUE\t0\tEXTRA\tadded\n");
+        fs::write(&file, renewed).unwrap();
+        drop(lent);
+        assert!(!file.exists());
+        let kept = store.0.lock().unwrap().clone().unwrap();
+        assert!(kept.contains("renewed") && !kept.contains("added"));
+    }
+
+    #[test]
+    fn signing_out_during_a_download_stays_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, store) = session(dir.path());
+        s.replace(vec![cookie("youtube.com", "SAPISID", "one")]).unwrap();
+        let lent = s.lend().unwrap();
+        s.sign_out().unwrap();
+        assert!(!lent.file.exists());
+        fs::create_dir_all(lent.file.parent().unwrap()).unwrap();
+        fs::write(&lent.file, ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tback\n").unwrap();
+        drop(lent);
+        assert!(!s.signed_in());
+        assert_eq!(*store.0.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn the_plain_file_of_an_earlier_version_moves_to_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, store) = session(dir.path());
+        let old = dir.path().join("cookies.txt");
+        fs::write(&old, "# x\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tmoved\n").unwrap();
+        assert!(s.take_over_file(&old));
+        assert!(!old.exists());
+        assert!(store.0.lock().unwrap().clone().unwrap().contains("moved"));
+        assert!(s.signed_in());
+    }
+
+    struct Refuses;
+    impl SecretStore for Refuses {
+        fn get(&self) -> Result<Option<String>, String> {
+            Err("no keychain".into())
+        }
+        fn set(&self, _: &str) -> Result<(), String> {
+            Err("no keychain".into())
+        }
+        fn delete(&self) -> Result<(), String> {
+            Err("no keychain".into())
+        }
+    }
+
+    #[test]
+    fn without_a_keychain_the_old_file_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::new(Box::new(Refuses), dir.path());
+        let old = dir.path().join("cookies.txt");
+        fs::write(&old, ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tx\n").unwrap();
+        assert!(!s.take_over_file(&old));
+        assert!(old.exists());
+    }
+
+    #[test]
+    fn a_cookie_value_never_shows_in_debug_output() {
+        assert!(!format!("{:?}", cookie("youtube.com", "SAPISID", "hidden")).contains("hidden"));
+    }
+
+    #[test]
+    fn a_crash_leaves_no_cookie_file_after_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = session(dir.path());
+        let left = s.private_file("cookies").unwrap();
+        fs::write(&left, "x").unwrap();
+        let _ = session(dir.path());
+        assert!(!left.exists());
+    }
+}

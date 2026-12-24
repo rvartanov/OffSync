@@ -1,7 +1,28 @@
 # Security policy
 
-Exposure tier: offline. OffSync is a desktop app: it runs on the user's own computer and opens no
-port to the network.
+Exposure tier: **offline**. OffSync is a desktop app: it runs on the user's own computer and opens no
+port. [docs/standards.md](docs/standards.md) says which security baseline it follows and where it
+differs.
+
+## What OffSync keeps and sends
+
+- **Sign-in.** The cookies of YouTube, and only those, are in the keychain of the system. Without a
+  usable keychain they stay in memory until OffSync closes. The downloader reads cookies from a file
+  only, so during a download there is a file that only the user can read, in the app's own folder; it
+  is removed after the download, when OffSync closes, or at the next start if the app was broken off. Anyone who can use
+  the user's account on the computer can use the sign-in, as with a browser. "Sign out" removes it.
+- **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
+  cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
+- **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. Nothing goes anywhere
+  else, and there are no statistics.
+- **The log** holds names of playlists and tracks, never cookies or the numbers of devices.
+- **The sign-in window** shows YouTube and cannot call the functions of the app. The app's own page
+  loads nothing from outside.
+- **Files.** Names from YouTube are cleaned before they become file names, and programs get them as
+  separate arguments, never through a shell. OffSync writes only to the chosen folders and paired
+  devices, and removes there only what it put there (README.md says how it knows).
+- **Bundled programs** are checked against the checksum in `app-tauri/deps.json` at build time. The
+  downloader can update itself from its official release, when the user asks for it.
 
 ## Reporting a vulnerability
 
@@ -11,6 +32,9 @@ problem, how to reproduce it and what an attacker gains.
 
 Never put real cookies, tokens, passwords, playlists or account details in a report, issue or pull
 request.
+
+NL: meld een probleem privé, via GitHub (Security, "Report a vulnerability") of bij de beheerder. Zet
+nooit echte cookies, sleutels, playlists of accountgegevens in een melding.
 
 ## Supported versions
 

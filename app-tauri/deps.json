@@ -1,1 +1,79 @@
-{"deno":{"update":"pin in scripts/fetch-deps.sh aanpassen en opnieuw bouwen","version":"2.9.10"},"ffmpeg":{"update":"redirect volgt laatste release; versie na bouw controleren","version":"9.1 (macOS arm64, martin-riedl)"},"libmtp":{"update":"statisch gebouwd in fetch-deps.sh; tools mtp-detect/files/folders/sendfile/delfile/newfolder gebundeld","version":"1.1.22"},"libusb":{"update":"statisch meegebouwd voor libmtp","version":"1.0.29"},"yt-dlp":{"update":"in de app via yt-dlp --update-to stable naar app-support; gebundelde versie hier pinnen bij nieuwe app-release","version":"2026.12.12"}}
+{
+  "yt-dlp": {
+    "version": "2026.12.12",
+    "files": {
+      "macos-arm64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+        "sha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+      },
+      "macos-x64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+        "sha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+      },
+      "linux-x64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux",
+        "sha256": "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64",
+        "sha256": "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a"
+      }
+    }
+  },
+  "deno": {
+    "version": "2.9.10",
+    "files": {
+      "macos-arm64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip",
+        "sha256": "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85"
+      },
+      "macos-x64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-apple-darwin.zip",
+        "sha256": "23cf3f22b41bed39eb3b417f75420125241a6813f82d2e13c582b3d7da54f26c"
+      },
+      "linux-x64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip",
+        "sha256": "8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-unknown-linux-gnu.zip",
+        "sha256": "1bd35139f9c0834e9b79d251584109cbe645954262f6378de313dae527d98e2c"
+      }
+    }
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "files": {
+      "macos-arm64": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+        "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"
+      },
+      "macos-x64": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+        "sha256": "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"
+      },
+      "linux-x64": {
+        "url": "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffmpeg.zip",
+        "sha256": "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e"
+      },
+      "linux-arm64": {
+        "url": "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffmpeg.zip",
+        "sha256": "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86"
+      }
+    }
+  },
+  "libusb": {
+    "version": "1.0.29",
+    "source": {
+      "url": "https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2",
+      "sha256": "5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85"
+    }
+  },
+  "libmtp": {
+    "version": "1.1.22",
+    "source": {
+      "url": "https://downloads.sourceforge.net/project/libmtp/libmtp/1.1.22/libmtp-1.1.22.tar.gz",
+      "sha256": "c3fcf411aea9cb9643590cbc9df99fa5fe30adcac695024442973d76fa5f87bc"
+    }
+  }
+}
