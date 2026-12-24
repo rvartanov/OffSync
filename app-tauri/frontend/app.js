@@ -2,6 +2,7 @@ const invoke = window.__TAURI__.core.invoke;
 let cfg = null;
 let status = null;
 let remote = [];
+let remoteStatus = '';
 
 const $ = (id) => document.getElementById(id);
 const L = (nl, en) => (cfg && cfg.language === 'en' ? en : nl);
@@ -82,9 +83,9 @@ function renderRemote() {
   $('remote-count').textContent = remote.length
     ? `${shown.length} ${L('van', 'of')} ${remote.length} · ${selected} ${L('aangevinkt', 'ticked')}` : '';
   $('remote-empty').textContent = remote.length === 0
-    ? L('Log eerst in en haal je playlists op; daarna kun je hier doorheen bladeren en aanvinken welke meedoen.',
-        'Log in first and fetch your playlists; then browse them here and tick the ones to include.')
-    : (shown.length === 0 ? L('Geen playlist gevonden voor deze zoekopdracht.', 'No playlist matches this search.') : '');
+    ? (remoteStatus || L('Log eerst in en haal je playlists op; daarna kun je hier doorheen bladeren en aanvinken welke meedoen.',
+        'Log in first and fetch your playlists; then browse them here and tick the ones to include.'))
+    : (shown.length === 0 ? L('Geen playlist gevonden voor deze zoekopdracht.', 'No playlist matches this search.') : remoteStatus);
   const box = $('remote-list');
   box.innerHTML = '';
   shown.forEach((pl) => {
@@ -205,13 +206,15 @@ async function autoFetchPlaylists() {
   if (autoFetched) return;
   autoFetched = true;
   try {
-    $('progress').textContent = L('Playlists ophalen…', 'Fetching playlists…');
-    remote = await invoke('fetch_playlists');
+    remoteStatus = L('Playlists ophalen…', 'Fetching playlists…');
     renderRemote();
-    $('progress').textContent = L('Klaar', 'Ready');
+    remote = await invoke('fetch_playlists');
+    remoteStatus = `${remote.length} ${L('playlists opgehaald', 'playlists fetched')}`;
+    renderRemote();
   } catch (e) {
     autoFetched = false;
-    $('progress').textContent = String(e);
+    remoteStatus = String(e);
+    renderRemote();
   }
 }
 
@@ -268,10 +271,14 @@ $('btn-login').addEventListener('click', () => invoke('open_login'));
 $('btn-logout').addEventListener('click', async () => { await invoke('logout'); refreshStatus(); });
 $('btn-fetch').addEventListener('click', async () => {
   try {
+    remoteStatus = L('Playlists ophalen…', 'Fetching playlists…');
+    renderRemote();
     remote = await invoke('fetch_playlists');
+    remoteStatus = `${remote.length} ${L('playlists opgehaald', 'playlists fetched')}`;
     renderRemote();
   } catch (e) {
-    $('progress').textContent = String(e);
+    remoteStatus = String(e);
+    renderRemote();
   }
 });
 $('btn-detect').addEventListener('click', refreshStatus);
