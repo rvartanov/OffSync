@@ -12,7 +12,7 @@ use crate::session::Session;
 use crate::state::{Running, State, Task};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
-use crate::usb::{self, Job};
+use crate::usb::{self, Job, Owner};
 use crate::ytm::{tracks, Browse};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -96,9 +96,9 @@ pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
 
 impl Target {
     /// Size of what OffSync put in a folder, or nothing when it never did.
-    fn filled_bytes(&self, env: &Env, folder: &Path) -> Option<u64> {
+    fn filled_bytes(&self, env: &Env, owner: &Owner, folder: &Path) -> Option<u64> {
         match &self.at {
-            At::Disk(path) => usb::filled_bytes(path, folder),
+            At::Disk(path) => usb::filled_bytes(owner, path, folder),
             At::Watch(w) => mtp::filled_bytes(env, &w.serial, &folder.to_string_lossy()),
         }
     }
@@ -233,10 +233,11 @@ impl Sync<'_> {
         running.progress(Msg::new("sync.reading").with("name", &rule.name));
         let music = self.music(&dir, rule, web);
         let filled = self.known.filled(&key, &shown);
+        let owner = self.known.owner();
         // A folder that this rule did not fill before, for example from before an update: look
         // first, remove from the next sync on.
         let own = filled.as_ref().is_some_and(|f| f.playlist == rule.id);
-        if !own && music.certain && target.filled_bytes(self.env, &folder).is_some() {
+        if !own && music.certain && target.filled_bytes(self.env, &owner, &folder).is_some() {
             self.state.note(Msg::new("sync.first").with("name", &rule.name));
         }
         let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
@@ -250,6 +251,7 @@ impl Sync<'_> {
         let job = Job {
             env: self.env,
             state: self.state,
+            owner: &owner,
             running,
             rule: (&rule.id, &key),
             name: &rule.name,
@@ -264,7 +266,7 @@ impl Sync<'_> {
             At::Watch(watch) => mtp::mirror(&job, watch, &shown),
         };
         if !preview && !self.state.is_broken(&rule.id, &key) {
-            if let Some(bytes) = target.filled_bytes(self.env, &folder) {
+            if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
                 self.known.fill(&key, &shown, &rule.id, bytes);
             }
         }

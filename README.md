@@ -40,7 +40,9 @@ After that:
 
 - On a device, OffSync removes or replaces only music that it put there itself. Other music stays,
   also when it has the name of a track; that track is then not copied, and OffSync says so.
-- What is on the device before OffSync's first sync is not its own, whatever its name. The first sync
+- What is on the device before OffSync's first sync is not its own, whatever its name. That goes for
+  music of an earlier install too: after a clean install OffSync leaves it alone, and the preview says
+  how many files that are. The first sync
   of a rule to a folder that OffSync filled before, for example with an earlier version, removes
   nothing either.
 - Removing a rule leaves all files, unless you tick that OffSync also deletes its own files on the

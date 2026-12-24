@@ -457,6 +457,7 @@ mod tests {
         dir: tempfile::TempDir,
         env: Env,
         state: State,
+        owner: crate::usb::Owner,
     }
 
     impl FakeWatch {
@@ -496,6 +497,7 @@ mod tests {
                     bins: vec![dir.path().join("bin")],
                 },
                 state: State::new(dir.path().join("x.log")),
+                owner: crate::usb::Owner { install: "one".into(), older: false },
                 dir,
             }
         }
@@ -527,6 +529,7 @@ mod tests {
             let job = Job {
                 env: &self.env,
                 state: &self.state,
+                owner: &self.owner,
                 running: &running,
                 rule: ("PL-a", "d1"),
                 name: folder,

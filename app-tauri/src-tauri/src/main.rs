@@ -82,6 +82,9 @@ impl App {
             news: AtomicBool::new(false),
             env: Env { home, data, bins },
         };
+        if app.store.is_older() {
+            app.known.follow_older_version();
+        }
         Ok(Some((app, lock)))
     }
 

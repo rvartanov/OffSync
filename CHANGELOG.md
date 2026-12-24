@@ -14,7 +14,7 @@
 - A rule that cannot work stays and says why, and nothing is removed. OffSync no longer makes a folder
   again that disappeared from the device.
 - Changed: a file that was on a device before the first sync is never removed or replaced, also when it
-  has the name of a download. The first sync of a rule to a folder that was filled before removes nothing.
+  has the name of a download or came from an earlier install. The first sync of a rule to a folder that was filled before removes nothing.
 - Settings of an earlier version become rules; the old file is kept as `config.before-rules.json`.
 - OffSync, a desktop app for macOS and Linux: sign in to YouTube, choose playlists, download them,
   and mirror them to a paired USB player or Garmin watch, with a preview, a bitrate per device and

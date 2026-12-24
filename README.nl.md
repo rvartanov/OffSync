@@ -44,7 +44,9 @@ Daarna:
 - Op een apparaat verwijdert of vervangt OffSync alleen muziek die het er zelf op zette. Andere
   muziek blijft staan, ook als die dezelfde naam heeft als een nummer; dat nummer wordt dan niet
   gekopieerd, en OffSync meldt dat.
-- Wat al op het apparaat stond voor de eerste sync is niet van OffSync, hoe het ook heet. Ook de
+- Wat al op het apparaat stond voor de eerste sync is niet van OffSync, hoe het ook heet. Dat geldt
+  ook voor muziek van een eerdere installatie: na een schone installatie blijft die staan, en het
+  voorbeeld zegt om hoeveel bestanden het gaat. Ook de
   eerste sync van een regel naar een map die OffSync eerder vulde, bijvoorbeeld met een oudere versie,
   haalt niets weg.
 - Verwijder je een regel, dan blijven alle bestanden staan, tenzij je aanvinkt dat OffSync ook zijn

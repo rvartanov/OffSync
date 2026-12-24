@@ -9,17 +9,41 @@ use crate::transcode::make;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What a USB player plays as it is.
 pub const PLAYS: [&str; 5] = ["m4a", "mp3", "aac", "flac", "wav"];
-const LIST: &str = ".offsync.json";
+/// The list of versions that did not number their installs.
+const OLDER_LIST: &str = ".offsync.json";
 const PART: &str = ".offsync-part";
+
+/// Which lists on a player are ours. After a clean install, those of the install before are not.
+#[derive(Clone, Debug)]
+pub struct Owner {
+    pub install: String,
+    /// Settings of a version with `OLDER_LIST` were taken over.
+    pub older: bool,
+}
+
+impl Owner {
+    fn list(&self, dest: &Path) -> PathBuf {
+        dest.join(format!(".offsync-{}.json", self.install))
+    }
+    /// The list to read: the own one, or once that of the version before.
+    fn list_to_read(&self, dest: &Path) -> PathBuf {
+        let own = self.list(dest);
+        if self.older && !own.exists() {
+            return dest.join(OLDER_LIST);
+        }
+        own
+    }
+}
 
 /// What to mirror, the same for a disk and a watch.
 pub struct Job<'a> {
     pub env: &'a Env,
     pub state: &'a State,
+    pub owner: &'a Owner,
     pub running: &'a Running<'a>,
     /// Playlist and device, for the reason when the rule is broken.
     pub rule: (&'a str, &'a str),
@@ -47,7 +71,11 @@ impl Job<'_> {
     }
 
     pub fn note_others(&self, target: &str, plan: &Plan) {
-        for (key, count) in [("sync.others", plan.others), ("sync.in_the_way", plan.blocked)] {
+        for (key, count) in [
+            ("sync.others", plan.others),
+            ("sync.found", plan.found),
+            ("sync.in_the_way", plan.blocked),
+        ] {
             if count > 0 {
                 self.state.note(Msg::new(key).with("target", target).with("count", count));
             }
@@ -124,18 +152,19 @@ fn present(dest: &Path) -> Vec<(String, u64)> {
 }
 
 /// Size of what OffSync put in a folder; `None` when it has no list there.
-pub fn filled_bytes(volume: &Path, folder: &Path) -> Option<u64> {
-    load_list(&volume.join(folder).join(LIST)).map(|ours| ours.values().map(|m| m.size).sum())
+pub fn filled_bytes(owner: &Owner, volume: &Path, folder: &Path) -> Option<u64> {
+    load_list(&owner.list_to_read(&volume.join(folder)))
+        .map(|ours| ours.values().map(|m| m.size).sum())
 }
 
 /// Remove what OffSync put in this folder, and nothing else. Returns how many files went, or `None`
 /// when something could not be removed.
-pub fn clear(volume: &Path, folder: &Path) -> Option<usize> {
+pub fn clear(owner: &Owner, volume: &Path, folder: &Path) -> Option<usize> {
     let dest = volume.join(folder);
     if !is_on_disk(volume, &dest) {
         return None;
     }
-    let list = dest.join(LIST);
+    let list = owner.list_to_read(&dest);
     let Some(mut ours) = load_list(&list) else {
         // No folder, or nothing of OffSync in it. A list that cannot be read is another matter.
         return (!list.exists()).then_some(0);
@@ -178,8 +207,8 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         return false;
     }
     let present = present(&dest);
-    let list = dest.join(LIST);
-    let mut ours = load_list(&list).unwrap_or_default();
+    let list = job.owner.list(&dest);
+    let mut ours = load_list(&job.owner.list_to_read(&dest)).unwrap_or_default();
     let plan = plan(job.wanted, &present, &ours, job.keep, job.may);
     job.note_others(&target, &plan);
     let Ok(free) = free_bytes(volume) else {
@@ -200,6 +229,9 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     if fs::create_dir_all(&dest).and_then(|()| save_list(&list, &ours)).is_err() {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
+    }
+    if job.owner.older {
+        let _ = fs::remove_file(dest.join(OLDER_LIST));
     }
     let _ = fs::remove_file(dest.join(PART));
     let mut removed = 0;
@@ -273,6 +305,7 @@ mod tests {
         dir: tempfile::TempDir,
         env: Env,
         state: State,
+        owner: Owner,
     }
 
     impl World {
@@ -284,6 +317,7 @@ mod tests {
             World {
                 env: Env { home: dir.path().into(), data: dir.path().join("data"), bins: vec![] },
                 state: State::new(dir.path().join("x.log")),
+                owner: Owner { install: "one".into(), older: false },
                 dir,
             }
         }
@@ -301,6 +335,7 @@ mod tests {
             let job = Job {
                 env: &self.env,
                 state: &self.state,
+                owner: &self.owner,
                 running: &running,
                 rule: ("PL-a", "d1"),
                 name: "Calm",
@@ -362,6 +397,42 @@ mod tests {
     }
 
     #[test]
+    fn after_a_clean_install_nothing_on_the_player_is_ours() {
+        let mut w = World::new();
+        let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
+        let left = w.put("rip/left.m4a", "ll");
+        assert!(w.sync(&[a.clone(), b.clone(), left], true, false, "Calm"));
+        // A list of a version without numbers says nothing here either.
+        let disk = w.dir.path().join("disk");
+        fs::copy(disk.join("Calm/.offsync-one.json"), disk.join("Calm/.offsync.json")).unwrap();
+        w.owner.install = "two".into();
+        fs::write(&b, "another download").unwrap();
+        assert!(w.sync(&[a.clone(), b.clone()], true, true, "Calm"));
+        for key in ["sync.found", "sync.others", "sync.in_the_way"] {
+            assert!(w.state.keys().contains(&key), "{key}");
+        }
+        for _ in 0..2 {
+            assert!(w.sync(&[a.clone(), b.clone()], true, false, "Calm"));
+        }
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
+        assert!(w.has("a.m4a") && w.has("left.m4a"));
+        assert_eq!(fs::read_to_string(disk.join("Calm/b.m4a")).unwrap(), "bb");
+    }
+
+    #[test]
+    fn after_an_update_the_list_of_the_version_before_is_taken_over() {
+        let mut w = World::new();
+        let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
+        assert!(w.sync(&[a.clone(), b], true, false, "Calm"));
+        let calm = w.dir.path().join("disk/Calm");
+        fs::rename(calm.join(".offsync-one.json"), calm.join(".offsync.json")).unwrap();
+        w.owner = Owner { install: "two".into(), older: true };
+        assert!(w.sync(&[a], true, false, "Calm"));
+        assert!(w.has("a.m4a") && !w.has("b.m4a"));
+        assert!(!w.has(".offsync.json") && w.has(".offsync-two.json"));
+    }
+
+    #[test]
     fn clearing_a_folder_leaves_what_is_not_ours() {
         let w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
@@ -369,19 +440,19 @@ mod tests {
         assert!(w.sync(&[a.clone(), b], true, false, "Calm"));
         w.put("disk/Calm/b.m4a", "replaced by hand");
         let disk = w.dir.path().join("disk");
-        assert_eq!(filled_bytes(&disk, Path::new("Calm")), Some(4));
-        assert_eq!(clear(&disk, Path::new("Calm")), Some(1));
+        assert_eq!(filled_bytes(&w.owner, &disk, Path::new("Calm")), Some(4));
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(1));
         assert!(!w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
         // A second time there is no list, so nothing is ours.
-        assert_eq!(clear(&disk, Path::new("Calm")), Some(0));
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
         assert!(w.has("b.m4a") && w.has("mine.mp3"));
         assert!(w.sync(&[a], true, false, "New"));
-        assert_eq!(clear(&disk, Path::new("New")), Some(1));
+        assert_eq!(clear(&w.owner, &disk, Path::new("New")), Some(1));
         assert!(!disk.join("New").exists());
-        w.put("disk/Calm/.offsync.json", "{broken");
-        assert_eq!(clear(&disk, Path::new("Calm")), None);
+        w.put("disk/Calm/.offsync-one.json", "{broken");
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), None);
         std::os::unix::fs::symlink(w.dir.path().join("rip"), disk.join("Link")).unwrap();
-        assert_eq!(clear(&disk, Path::new("Link")), None);
+        assert_eq!(clear(&w.owner, &disk, Path::new("Link")), None);
     }
 
     #[test]

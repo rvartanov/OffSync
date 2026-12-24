@@ -1,10 +1,12 @@
-//! What OffSync remembers of devices that may not be connected: which folders it filled there, and
+//! Which install this is, and what it remembers of devices that may not be connected: which folders it filled there, and
 //! how much room they had. Losing this list only means that nothing is removed once.
 
 use crate::files::{same_name_key, write_private};
+use crate::usb::Owner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
@@ -26,6 +28,10 @@ pub struct Room {
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 struct Data {
+    /// A made-up number. A list on a player is of this install only when it carries it.
+    install: String,
+    /// This install came after a version whose lists do not carry a number.
+    older: bool,
     folders: BTreeMap<String, Filled>,
     room: BTreeMap<String, Room>,
 }
@@ -39,10 +45,37 @@ fn key(device: &str, folder: &str) -> String {
     format!("{device}/{}", same_name_key(folder))
 }
 
+fn made_up_number() -> String {
+    let mut bytes = [0u8; 8];
+    // Without it the number is not saved as a good one, and nothing on a player counts as ours.
+    let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+    match read {
+        Ok(()) => bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        Err(_) => format!("unknown-{}", std::process::id()),
+    }
+}
+
 impl Known {
     pub fn load(path: PathBuf) -> Self {
         let text = fs::read_to_string(&path).unwrap_or_default();
-        Known { path, data: Mutex::new(serde_json::from_str(&text).unwrap_or_default()) }
+        let known =
+            Known { path, data: Mutex::new(serde_json::from_str(&text).unwrap_or_default()) };
+        let plain = |id: &str| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        let install = known.lock().install.clone();
+        if !plain(&install) {
+            known.change(|d| d.install = made_up_number());
+        }
+        known
+    }
+
+    /// The settings are of an earlier version, so its lists on a player are ours too.
+    pub fn follow_older_version(&self) {
+        self.change(|d| d.older = true);
+    }
+
+    pub fn owner(&self) -> Owner {
+        let data = self.lock();
+        Owner { install: data.install.clone(), older: data.older }
     }
 
     fn lock(&self) -> MutexGuard<'_, Data> {
@@ -101,6 +134,11 @@ mod tests {
         known.fill("d1", "Étude", "PL-a", 5);
         known.saw("d1", Room { free: 1, total: 2 });
         let again = Known::load(path.clone());
+        assert_eq!(again.owner().install, known.owner().install);
+        assert_ne!(
+            Known::load(dir.path().join("other.json")).owner().install,
+            known.owner().install
+        );
         assert_eq!(again.filled("d1", "E\u{301}TUDE").unwrap().bytes, 5);
         assert_eq!(again.filled("d2", "Étude"), None);
         assert_eq!(again.room("d1").unwrap().total, 2);

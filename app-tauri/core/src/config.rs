@@ -231,6 +231,12 @@ impl Store {
         Config::default()
     }
 
+    /// Are these still the settings of a version without rules?
+    pub fn is_older(&self) -> bool {
+        let text = [&self.path, &self.older].into_iter().find_map(|p| fs::read_to_string(p).ok());
+        text.and_then(|t| serde_json::from_str(&t).ok()).is_some_and(|v| older::is_older(&v))
+    }
+
     pub fn save(&self, cfg: &Config) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -295,8 +301,9 @@ mod tests {
         fs::create_dir_all(s.path.parent().unwrap()).unwrap();
         fs::write(&s.path, old).unwrap();
         let cfg = s.load();
-        assert!(cfg.paused);
+        assert!(cfg.paused && s.is_older());
         s.save(&cfg).unwrap();
+        assert!(!s.is_older());
         s.save(&Config::default()).unwrap();
         let copy = s.path.with_extension("before-rules.json");
         assert_eq!(fs::read_to_string(copy).unwrap(), old);

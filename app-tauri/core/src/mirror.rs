@@ -41,6 +41,8 @@ pub struct Plan {
     pub writes: u64,
     pub frees: u64,
     pub same: usize,
+    /// Of `same`: were there already, not put there by this install. They stay.
+    pub found: usize,
     /// The largest file to write.
     pub largest: u64,
     /// Music in the folder that is not ours. It stays.
@@ -107,6 +109,7 @@ pub fn plan(
         };
         if fresh {
             plan.same += 1;
+            plan.found += usize::from(!made.contains_key(&key));
             continue;
         }
         if size.is_some() && !made.contains_key(&key) {
@@ -184,7 +187,7 @@ mod tests {
         let there = on(&[("A.m4a", 9), ("b.m4a", 5)]);
         let w = [wanted("a.m4a", 5, 0), wanted("b.m4a", 5, 0)];
         let p = plan(&w, &there, &Ours::new(), &[], ALL);
-        assert_eq!((p.blocked, p.same, p.copy.len(), p.remove.len()), (1, 1, 0, 0));
+        assert_eq!((p.blocked, p.same, p.found, p.copy.len(), p.remove.len()), (1, 1, 1, 0, 0));
     }
 
     #[test]
