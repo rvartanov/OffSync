@@ -15,6 +15,3 @@ teken nooit een nieuw logo. Het icoon staat zichtbaar in de app
 MegaVibe is de paraplu: "OffSync by MegaVibe · Onderdeel van
 MegaVibe" staat in de voettekst van de app (interfaceregel 46,
 vectorstijl, geen pixelstijl).
-
-Het oude Shokz-sync-teken (`icon.svg`, geluidsbalken) blijft alleen
-voor de legacy webinterface in deze repo.

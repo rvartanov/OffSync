@@ -1,0 +1,201 @@
+//! Make a file smaller, or into a kind the player can play. The download itself never changes.
+
+use crate::config::ORIGINAL;
+use crate::files::{extension, file_name, private_dir};
+use crate::mirror::Wanted;
+use crate::proc::{run, run_until};
+use crate::tools::Env;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Bitrate of a file in kbps, as ffmpeg prints it.
+fn parse_rate(text: &str) -> Option<u32> {
+    let (_, rest) = text.split_once("bitrate: ")?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+#[derive(Default)]
+pub struct Rates(Mutex<HashMap<(PathBuf, u64), Option<u32>>>);
+
+impl Rates {
+    fn of(&self, env: &Env, file: &Path, size: u64) -> Option<u32> {
+        let key = (file.to_path_buf(), size);
+        if let Some(rate) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return *rate;
+        }
+        // ffmpeg only prints what it found and then stops: there is no output file.
+        let path = file.to_string_lossy();
+        let rate = env.tool("ffmpeg").and_then(|ffmpeg| {
+            let args = ["-hide_banner", "-nostdin", "-i", &path];
+            parse_rate(&run(&ffmpeg, &args, Duration::from_secs(20)).err)
+        });
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key, rate);
+        rate
+    }
+}
+
+/// How each file goes to the player. `plays`: the kinds of file it plays as they are.
+/// Files that cannot be made playable are left out.
+pub fn prepare(
+    env: &Env,
+    rates: &Rates,
+    files: &[PathBuf],
+    target: u32,
+    plays: &[&str],
+) -> Vec<Wanted> {
+    let can_convert = env.tool("ffmpeg").is_some();
+    files
+        .iter()
+        .filter_map(|file| {
+            let size = fs::metadata(file).ok()?.len();
+            let name = file_name(file);
+            let playable = plays.contains(&extension(&name).as_str());
+            let mut wanted = Wanted {
+                source: file.clone(),
+                name,
+                source_size: size,
+                bitrate: 0,
+                estimate: size,
+            };
+            if playable && (target >= ORIGINAL || !can_convert) {
+                return Some(wanted);
+            }
+            if !can_convert {
+                return None;
+            }
+            let rate = rates.of(env, file, size);
+            // Making a file again that is hardly larger costs quality and gains nothing.
+            if playable && rate.is_some_and(|r| r * 100 <= target * 115) {
+                return Some(wanted);
+            }
+            // Above 192 a file in another format gains size, not quality.
+            wanted.bitrate = if playable { target } else { target.min(192) };
+            wanted.name =
+                Path::new(&wanted.name).with_extension("m4a").to_string_lossy().into_owned();
+            if let Some(r) = rate.filter(|r| *r > 0) {
+                wanted.estimate = size * u64::from(wanted.bitrate) / u64::from(r);
+            }
+            Some(wanted)
+        })
+        .collect()
+}
+
+/// A converted copy under the name it has on the player, in a folder of its own.
+/// It is gone when the value goes away.
+pub struct Ready {
+    pub path: PathBuf,
+    folder: Option<PathBuf>,
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.folder {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+}
+
+pub fn make(env: &Env, wanted: &Wanted, cancelled: &dyn Fn() -> bool) -> Option<Ready> {
+    if wanted.bitrate == 0 && file_name(&wanted.source) == wanted.name {
+        return Some(Ready { path: wanted.source.clone(), folder: None });
+    }
+    let folder = env.data.join("converting");
+    let _ = fs::remove_dir_all(&folder);
+    private_dir(&folder).ok()?;
+    let ready = Ready { path: folder.join(&wanted.name), folder: Some(folder) };
+    let ffmpeg = env.tool("ffmpeg")?;
+    let rate = format!("{}k", wanted.bitrate);
+    let (from, to) = (wanted.source.to_string_lossy(), ready.path.to_string_lossy());
+    let args = [
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        &from,
+        "-vn",
+        "-map_metadata",
+        "0",
+        "-c:a",
+        "aac",
+        "-b:a",
+        &rate,
+        "-f",
+        "ipod",
+        &to,
+    ];
+    let r = run_until(&ffmpeg, &args, Duration::from_secs(900), cancelled);
+    let made = fs::metadata(&ready.path).map(|m| m.len()).unwrap_or(0);
+    (r.ok && made > 0).then_some(ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::is_executable;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A stand-in for ffmpeg: says a file has 256 kbps, and "converts" by writing "small".
+    fn env(dir: &Path) -> Env {
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("ffmpeg");
+        let script = "#!/bin/sh\nfor last; do :; done\ncase \"$*\" in\n\
+            *-b:a*) printf small > \"$last\" ;;\n\
+            *low*) echo '  Duration: 1, bitrate: 129 kb/s' >&2; exit 1 ;;\n\
+            *) echo '  Duration: 1, bitrate: 256 kb/s' >&2; exit 1 ;;\nesac\n";
+        fs::write(&exe, script).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable(&exe));
+        Env { home: dir.into(), data: dir.join("data"), bins: vec![bin] }
+    }
+
+    #[test]
+    fn only_what_gets_smaller_or_cannot_play_is_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let file = |n: &str| {
+            let p = dir.path().join(n);
+            fs::write(&p, vec![0; 1000]).unwrap();
+            p
+        };
+        let files = [file("high.m4a"), file("low.m4a"), file("other.opus")];
+        let rates = Rates::default();
+        let at = |target| {
+            prepare(&env, &rates, &files, target, &["m4a"])
+                .into_iter()
+                .map(|w| (w.name, w.bitrate, w.estimate))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            at(128),
+            [
+                ("high.m4a".into(), 128, 500),
+                ("low.m4a".into(), 0, 1000),
+                ("other.m4a".into(), 128, 500)
+            ]
+        );
+        assert_eq!(at(ORIGINAL)[0].1, 0);
+        assert_eq!(at(ORIGINAL)[2].0, "other.m4a");
+    }
+
+    #[test]
+    fn a_converted_copy_is_cleaned_up_and_the_download_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let source = dir.path().join("a.m4a");
+        fs::write(&source, "original").unwrap();
+        let wanted =
+            &prepare(&env, &Rates::default(), std::slice::from_ref(&source), 128, &["m4a"])[0];
+        let ready = make(&env, wanted, &|| false).unwrap();
+        let made = ready.path.clone();
+        assert_eq!(fs::read_to_string(&made).unwrap(), "small");
+        drop(ready);
+        assert!(!made.exists());
+        assert_eq!(fs::read_to_string(&source).unwrap(), "original");
+    }
+}

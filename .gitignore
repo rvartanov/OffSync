@@ -11,6 +11,11 @@ browser.json
 target/
 node_modules/
 dist/
+# Programs that scripts/fetch-deps.py puts here
+/app-tauri/bin/*
+!/app-tauri/bin/.gitkeep
+/app-tauri/src-tauri/gen/
+__pycache__/
 
 # Downloaded media
 *.mp3

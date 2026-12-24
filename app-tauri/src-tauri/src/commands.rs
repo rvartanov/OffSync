@@ -1,0 +1,397 @@
+//! What the page can ask. Everything that can take time runs outside the window's own thread.
+
+use crate::Shared;
+use offsync_core::config::{expand_home, Config};
+use offsync_core::device::{find_volume, is_paired_watch, Volume};
+use offsync_core::files::{audio_files, write_private};
+use offsync_core::i18n::Msg;
+use offsync_core::mtp::{self, Watch};
+use offsync_core::proc::run;
+use offsync_core::session::{parse_cookie_file, Cookie};
+use offsync_core::state::{Task, View};
+use offsync_core::tools::bundled_version;
+use offsync_core::ytm::{library, RemotePlaylist, Web};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+async fn background<T: Send + 'static>(
+    app: &State<'_, Shared>,
+    work: impl FnOnce(&crate::App) -> T + Send + 'static,
+) -> Result<T, String> {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || work(&app))
+        .await
+        .map_err(|_| "error.generic".to_string())
+}
+
+#[tauri::command]
+pub fn get_config(app: State<Shared>) -> Config {
+    app.store.load()
+}
+
+#[tauri::command]
+pub fn set_config(app: State<Shared>, cfg: Config) -> Result<Config, String> {
+    app.store.save_from_window(cfg).map_err(|e| {
+        app.state.write(&format!("settings not saved: {e}"));
+        Msg::new("save.failed").text(&app.lang())
+    })
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    signed_in: bool,
+    #[serde(flatten)]
+    view: View,
+    volumes: Vec<Volume>,
+    watch: Option<Watch>,
+    watch_error: Option<String>,
+    /// For each paired device, in the order of the settings: is it connected?
+    connected: Vec<bool>,
+}
+
+#[tauri::command]
+pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
+    // The first look at the sign-in asks the keychain, which can wait for the user.
+    background(&app, |app| {
+        let cfg = app.store.load();
+        let signed_in = app.session.signed_in();
+        let d = app.devices();
+        Status {
+            signed_in,
+            view: app.state.view(&cfg.language),
+            connected: cfg
+                .devices
+                .iter()
+                .map(|dev| {
+                    if dev.kind == "mtp" {
+                        d.watch.as_ref().is_some_and(|w| is_paired_watch(dev, w))
+                    } else {
+                        find_volume(dev, &d.volumes).is_some()
+                    }
+                })
+                .collect(),
+            volumes: d.volumes.clone(),
+            watch: d.watch.clone(),
+            watch_error: d.watch_error.as_ref().map(|m| m.text(&cfg.language)),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn find_devices(app: State<'_, Shared>) -> Result<(), String> {
+    background(&app, |app| {
+        app.look_for_volumes();
+        // Looking at the watch would break off a transfer.
+        if app.state.running(Task::Sync) {
+            return;
+        }
+        let (watch, error) = match mtp::detect(&app.env) {
+            Ok(w) => (w, None),
+            Err(e) => (None, Some(e)),
+        };
+        let mut d = app.devices();
+        d.watch = watch;
+        d.watch_error = error;
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn fetch_playlists(app: State<'_, Shared>) -> Result<Vec<RemotePlaylist>, String> {
+    background(&app, |app| {
+        let lang = app.lang();
+        library(&mut Web::new(&app.session, &lang)).map_err(|m| m.text(&lang))
+    })
+    .await?
+}
+
+#[derive(Serialize)]
+pub struct Folder {
+    name: String,
+    path: PathBuf,
+    tracks: usize,
+}
+
+#[derive(Serialize)]
+pub struct Folders {
+    path: PathBuf,
+    parent: Option<PathBuf>,
+    folders: Vec<Folder>,
+}
+
+/// The nearest folder that exists, starting from a path of the settings.
+fn existing(app: &crate::App, path: &str) -> PathBuf {
+    let mut at = expand_home(path, &app.env.home);
+    while !at.is_dir() {
+        if !at.pop() {
+            return app.env.home.clone();
+        }
+    }
+    if at.is_absolute() {
+        at
+    } else {
+        app.env.home.clone()
+    }
+}
+
+#[tauri::command]
+pub async fn list_folders(app: State<'_, Shared>, path: String) -> Result<Folders, String> {
+    background(&app, move |app| {
+        let path = existing(app, &path);
+        let mut folders: Vec<Folder> = std::fs::read_dir(&path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .filter(|(name, _)| !name.starts_with('.'))
+            .map(|(name, path)| Folder { tracks: audio_files(&path).len(), name, path })
+            .collect();
+        folders.sort_by_key(|f| f.name.to_lowercase());
+        Folders { parent: path.parent().map(Path::to_path_buf), path, folders }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_folder(app: State<'_, Shared>, start: String) -> Result<Option<String>, String> {
+    background(&app, move |app| {
+        let start = existing(app, &start);
+        let start = start.to_string_lossy();
+        // The path goes along as an argument, never as a part of the script.
+        let script = [
+            "-e",
+            "on run argv",
+            "-e",
+            "POSIX path of (choose folder with prompt \"OffSync\" default location (POSIX file (item 1 of argv)))",
+            "-e",
+            "end run",
+        ];
+        let choices: Vec<(&str, Vec<&str>)> = if cfg!(target_os = "macos") {
+            vec![("/usr/bin/osascript", [&script[..], &[&start]].concat())]
+        } else {
+            vec![
+                (
+                    "/usr/bin/zenity",
+                    vec!["--file-selection", "--directory", "--filename", &start],
+                ),
+                ("/usr/bin/kdialog", vec!["--getexistingdirectory", &start]),
+            ]
+        };
+        let (exe, args) = choices.into_iter().find(|(e, _)| Path::new(e).exists())?;
+        let r = run(Path::new(exe), &args, Duration::from_secs(600));
+        let picked = r.out.trim_end_matches('\n');
+        let picked = match picked.trim_end_matches('/') {
+            "" => picked,
+            shorter => shorter,
+        };
+        (r.ok && !picked.is_empty()).then(|| picked.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn start(app: State<Shared>, task: String) {
+    let app = app.inner().clone();
+    std::thread::spawn(move || match task.as_str() {
+        "download" => app.download(),
+        "sync" => app.sync(false),
+        "preview" => app.sync(true),
+        _ => {}
+    });
+}
+
+#[tauri::command]
+pub fn stop(app: State<Shared>, task: String) {
+    app.state.cancel(if task == "download" { Task::Download } else { Task::Sync });
+}
+
+/// Keep a sign-in and say how that went.
+fn keep_sign_in(app: &crate::App, cookies: Vec<Cookie>, done: Msg) -> bool {
+    match app.session.replace(cookies) {
+        Ok(false) => return false,
+        Ok(true) => app.state.note(done),
+        Err(e) => {
+            app.state.write(&format!("keychain: {e}"));
+            app.state.note(Msg::new("login.no_keychain"));
+        }
+    }
+    true
+}
+
+#[tauri::command]
+pub async fn open_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
+    if let Some(w) = handle.get_webview_window("login") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = "https://music.youtube.com/".parse().map_err(|_| "error.generic")?;
+    // `incognito`: nothing of this window is left on the disk when it closes.
+    let window = WebviewWindowBuilder::new(&handle, "login", WebviewUrl::External(url))
+        .title(Msg::new("login.title").text(&app.lang()))
+        .inner_size(900.0, 680.0)
+        .incognito(true)
+        .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank")
+        .user_agent(offsync_core::ytm::USER_AGENT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let app = app.inner().clone();
+    std::thread::spawn(move || {
+        let read = || -> Option<Vec<Cookie>> {
+            let cookies = window.cookies().ok()?;
+            Some(
+                cookies
+                    .iter()
+                    .map(|c| Cookie {
+                        domain: c.domain().unwrap_or_default().into(),
+                        path: c.path().unwrap_or("/").into(),
+                        name: c.name().into(),
+                        value: c.value().into(),
+                        secure: c.secure().unwrap_or(false),
+                    })
+                    .collect(),
+            )
+        };
+        // Until the window closes, or half an hour.
+        for _ in 0..900 {
+            std::thread::sleep(Duration::from_secs(2));
+            let Some(cookies) = read() else { return };
+            if !offsync_core::session::holds_sign_in(&cookies) {
+                continue;
+            }
+            // The last cookies arrive with the page that follows the sign-in.
+            std::thread::sleep(Duration::from_secs(3));
+            let cookies = read().unwrap_or(cookies);
+            if keep_sign_in(&app, cookies, Msg::new("login.done")) {
+                let _ = window.close();
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_chrome(app: State<'_, Shared>) -> Result<bool, String> {
+    background(&app, |app| {
+        let read = || -> Option<Vec<Cookie>> {
+            let downloader = app.env.tool("yt-dlp")?;
+            // The downloader writes the cookies of every site, so the file is private from the
+            // start and gone as soon as it is read.
+            let file = app.session.private_file("chrome").ok()?;
+            write_private(&file, b"# Netscape HTTP Cookie File\n").ok()?;
+            let path = file.to_string_lossy();
+            let args = [
+                "--ignore-config",
+                "--cookies-from-browser",
+                "chrome",
+                "--cookies",
+                &path,
+                "--skip-download",
+                "--flat-playlist",
+                "--playlist-items",
+                "0",
+                "--no-warnings",
+                "https://music.youtube.com/",
+            ];
+            run(&downloader, &args, Duration::from_secs(180));
+            let text = std::fs::read_to_string(&file);
+            let _ = std::fs::remove_file(&file);
+            Some(parse_cookie_file(&text.ok()?))
+        };
+        let ok = keep_sign_in(app, read().unwrap_or_default(), Msg::new("login.imported"));
+        if !ok {
+            app.state.note(Msg::new("login.not_imported"));
+        }
+        ok
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
+    app.state.cancel(Task::Download);
+    if let Some(w) = handle.get_webview_window("login") {
+        let _ = w.close();
+    }
+    // An earlier version left its sign-in in the shared storage of the windows.
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.clear_all_browsing_data();
+    }
+    background(&app, |app| {
+        let _ = std::fs::remove_file(app.env.data.join("cookies.txt"));
+        match app.session.sign_out() {
+            Ok(()) => app.state.note(Msg::new("login.out")),
+            Err(e) => {
+                app.state.write(&format!("keychain: {e}"));
+                app.state.note(Msg::new("login.not_out"));
+            }
+        }
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Version {
+    name: &'static str,
+    version: String,
+}
+
+#[tauri::command]
+pub async fn versions(app: State<'_, Shared>) -> Result<Vec<Version>, String> {
+    background(&app, |app| {
+        let mut list = vec![Version { name: "OffSync", version: env!("CARGO_PKG_VERSION").into() }];
+        for name in ["yt-dlp", "deno", "ffmpeg", "libmtp"] {
+            let version = match (name, app.env.tool(name)) {
+                ("yt-dlp", Some(t)) => {
+                    run(&t, &["--version"], Duration::from_secs(60)).out.trim().into()
+                }
+                _ => bundled_version(name),
+            };
+            list.push(Version { name, version });
+        }
+        list
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String> {
+    background(&app, |app| {
+        let latest = || -> Option<String> {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .https_only(true)
+                .user_agent("OffSync")
+                .build()
+                .ok()?;
+            let url = "https://api.github.com/repos/rvartanov/OffSync/releases/latest";
+            let answer: serde_json::Value =
+                client.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
+            Some(answer.get("tag_name")?.as_str()?.trim_start_matches('v').into())
+        };
+        let own = env!("CARGO_PKG_VERSION");
+        let mut notes = vec![match latest() {
+            Some(v) if v == own => Msg::new("update.current").with("version", own),
+            Some(v) => Msg::new("update.new").with("version", v),
+            None => Msg::new("update.unknown"),
+        }];
+        // The downloader checks the checksum of its own release before it replaces itself.
+        let updated = app.env.updatable_downloader().and_then(|t| {
+            let limit = Duration::from_secs(180);
+            let ok = run(&t, &["--ignore-config", "--update-to", "stable"], limit).ok;
+            let version = run(&t, &["--version"], limit).out.trim().to_string();
+            (ok && !version.is_empty()).then_some(version)
+        });
+        notes.push(match updated {
+            Some(v) => Msg::new("update.downloader").with("version", v),
+            None => Msg::new("update.downloader_failed"),
+        });
+        let lang = app.lang();
+        notes.iter().map(|m| m.text(&lang)).collect()
+    })
+    .await
+}
