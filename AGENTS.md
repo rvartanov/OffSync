@@ -51,7 +51,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p offsync-core --test programs -- --ignored   # with the real programs: first scripts/fetch-deps.py
-(cd ui-tests && npm ci --ignore-scripts && npm test)      # the page in Chromium, with axe
+(cd ui-tests && npm ci --ignore-scripts && npm test)      # the page in Chromium, with axe; BROWSER_CHANNEL=chrome uses an installed Chrome
 cargo audit && npm audit --prefix ui-tests
 cd .. && gitleaks git
 NEUTRAL_NAMES=... python3 tools/check_names.py --base origin/main --source app-tauri/
@@ -64,7 +64,8 @@ request which of these were not.
 ## Where things live
 
 - `app-tauri/core/`: everything OffSync does, without a window, so that it can be tested. `mirror.rs`
-  decides what a sync changes; `usb.rs` and `mtp.rs` carry it out.
+  decides what a sync changes; `usb.rs` and `mtp.rs` carry it out. `rules.rs` removes a rule and
+  estimates its size; `older.rs` turns settings of earlier versions into rules.
 - `app-tauri/src-tauri/`: the window, the commands the page can call, and the keychain.
 - `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the
   page and for the messages of `core/`. `ds/` is the design system, copied: never edit it; own styles

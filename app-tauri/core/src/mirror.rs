@@ -1,9 +1,8 @@
 //! What has to change on a player. Pure decisions; `usb` and `mtp` carry them out.
 //!
 //! The rule that matters: only files that OffSync put there are ever removed or replaced. A list of
-//! those is kept (on a USB player next to the music, for a watch in the app's own folder). At the
-//! first sync there is no list yet; then a file counts as ours when a file of the same name is in the
-//! download folder (`adopt`).
+//! those is kept (on a USB player next to the music, for a watch in the app's own folder). Without a
+//! list nothing on the player is ours.
 
 use crate::files::{is_audio_name, same_name_key, same_stem_key};
 use serde::{Deserialize, Serialize};
@@ -50,14 +49,13 @@ pub struct Plan {
     pub blocked: usize,
 }
 
-/// The list for a folder that has none yet.
-pub fn adopt(present: &[(String, u64)], known: &[String]) -> Ours {
-    let known: HashSet<String> = known.iter().map(|n| same_name_key(n)).collect();
-    present
-        .iter()
-        .filter(|(n, _)| known.contains(&same_name_key(n)))
-        .map(|(n, size)| (n.clone(), Made { source: 0, bitrate: 0, size: *size }))
-        .collect()
+/// What a sync may do besides adding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct May {
+    /// False when it is not certain what the playlist holds.
+    pub remove: bool,
+    /// Make a song again when only the bitrate changed.
+    pub convert: bool,
 }
 
 /// Put what is about to be written on the list, so that it is ours also after a break.
@@ -74,13 +72,13 @@ pub fn unclaim(ours: &mut Ours, begun: &HashSet<String>) {
 }
 
 /// `present`: name and size of what is on the player. `keep`: names, without extension, of songs that
-/// are in the playlist but have no download now. `remove`: false when it is not certain what the playlist holds.
+/// are in the playlist but have no download now.
 pub fn plan(
     wanted: &[Wanted],
     present: &[(String, u64)],
     ours: &Ours,
     keep: &[String],
-    remove: bool,
+    may: May,
 ) -> Plan {
     let mut plan = Plan::default();
     let there: HashMap<String, u64> = present.iter().map(|(n, s)| (same_name_key(n), *s)).collect();
@@ -103,7 +101,7 @@ pub fn plan(
         let fresh = match (size, made.get(&key)) {
             (None, _) => false,
             (Some(_), Some(m)) if m.source != 0 => {
-                m.source == w.source_size && m.bitrate == w.bitrate
+                m.source == w.source_size && (m.bitrate == w.bitrate || !may.convert)
             }
             (Some(size), _) => w.bitrate == 0 && size == w.source_size,
         };
@@ -128,9 +126,10 @@ pub fn plan(
         if names.contains(&key) || !is_audio_name(name) {
             continue;
         }
-        if !made.contains_key(&key) {
+        // Without a size it was never finished, and it could be another file by now.
+        if made.get(&key).is_none_or(|m| m.size == 0) {
             plan.others += 1;
-        } else if remove && !keep.contains(&same_stem_key(name)) {
+        } else if may.remove && !keep.contains(&same_stem_key(name)) {
             plan.remove.push(name.clone());
             plan.frees += size;
         }
@@ -161,6 +160,7 @@ mod tests {
             estimate: size,
         }
     }
+    const ALL: May = May { remove: true, convert: true };
     fn on(names: &[(&str, u64)]) -> Vec<(String, u64)> {
         names.iter().map(|(n, s)| (n.to_string(), *s)).collect()
     }
@@ -173,7 +173,7 @@ mod tests {
     fn music_that_is_not_ours_stays() {
         let ours = Ours::from([("old.m4a".into(), made(1, 0, 1))]);
         let there = on(&[("old.m4a", 1), ("own.mp3", 9), ("cover.jpg", 1)]);
-        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], true);
+        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], ALL);
         assert_eq!(p.remove, ["old.m4a"]);
         assert_eq!(p.others, 1);
         assert_eq!((p.writes, p.frees), (5, 1));
@@ -183,7 +183,7 @@ mod tests {
     fn a_file_that_is_not_ours_is_not_replaced() {
         let there = on(&[("A.m4a", 9), ("b.m4a", 5)]);
         let w = [wanted("a.m4a", 5, 0), wanted("b.m4a", 5, 0)];
-        let p = plan(&w, &there, &Ours::new(), &[], true);
+        let p = plan(&w, &there, &Ours::new(), &[], ALL);
         assert_eq!((p.blocked, p.same, p.copy.len(), p.remove.len()), (1, 1, 0, 0));
     }
 
@@ -191,23 +191,35 @@ mod tests {
     fn a_file_of_ours_that_was_replaced_by_hand_is_not_ours_any_more() {
         let ours = Ours::from([("a.m4a".into(), made(5, 0, 5)), ("b.m4a".into(), made(5, 0, 5))]);
         let there = on(&[("a.m4a", 7), ("b.m4a", 7)]);
-        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], true);
+        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], ALL);
         assert_eq!((p.blocked, p.others, p.copy.len(), p.remove.len()), (1, 1, 0, 0));
     }
 
     #[test]
-    fn the_first_sync_takes_over_what_has_the_name_of_a_download() {
-        let there = on(&[("a.m4a", 9), ("left.m4a", 2), ("own.mp3", 9)]);
-        let ours = adopt(&there, &["a.m4a".into(), "left.m4a".into()]);
-        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], true);
-        assert_eq!((p.copy.len(), p.remove, p.others), (1, vec!["left.m4a".to_string()], 1));
+    fn what_was_only_going_to_be_written_is_not_removed() {
+        let mut ours = Ours::new();
+        claim(&mut ours, &[wanted("b.m4a", 5, 0)]);
+        let p = plan(&[wanted("a.m4a", 5, 0)], &on(&[("b.m4a", 5)]), &ours, &[], ALL);
+        assert_eq!((p.remove.len(), p.others), (0, 1));
+    }
+
+    #[test]
+    fn another_bitrate_for_new_songs_only_leaves_the_others() {
+        let ours = Ours::from([("a.m4a".into(), made(9, 192, 4))]);
+        let w = [wanted("a.m4a", 9, 128), wanted("b.m4a", 9, 128)];
+        let may = May { convert: false, ..ALL };
+        let p = plan(&w, &on(&[("a.m4a", 4)]), &ours, &[], may);
+        assert_eq!((p.same, p.copy.len(), p.copy[0].name.as_str()), (1, 1, "b.m4a"));
+        // Another download is made again all the same.
+        let p = plan(&[wanted("a.m4a", 8, 128)], &on(&[("a.m4a", 4)]), &ours, &[], may);
+        assert_eq!(p.copy.len(), 1);
     }
 
     #[test]
     fn a_song_without_a_download_stays_on_the_player() {
         let ours = Ours::from([("b.m4a".into(), made(1, 0, 1)), ("c.m4a".into(), made(1, 0, 1))]);
         let there = on(&[("b.m4a", 1), ("c.m4a", 1)]);
-        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &["B".into()], true);
+        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &["B".into()], ALL);
         assert_eq!(p.remove, ["c.m4a"]);
     }
 
@@ -217,7 +229,7 @@ mod tests {
         claim(&mut ours, &[wanted("a.m4a", 5, 128), wanted("b.m4a", 5, 0)]);
         let there = on(&[("a.m4a", 4), ("b.m4a", 5)]);
         let w = [wanted("a.m4a", 5, 128), wanted("b.m4a", 5, 0)];
-        let p = plan(&w, &there, &ours, &[], true);
+        let p = plan(&w, &there, &ours, &[], ALL);
         assert_eq!((p.copy.len(), p.same, p.blocked), (1, 1, 0));
         unclaim(&mut ours, &HashSet::from(["b.m4a".to_string()]));
         assert_eq!(ours.keys().collect::<Vec<_>>(), ["b.m4a"]);
@@ -226,15 +238,21 @@ mod tests {
     #[test]
     fn nothing_is_removed_when_the_playlist_is_uncertain() {
         let ours = Ours::from([("b.m4a".into(), made(1, 0, 1))]);
-        let p = plan(&[wanted("a.m4a", 5, 0)], &on(&[("b.m4a", 1)]), &ours, &[], false);
+        let p = plan(
+            &[wanted("a.m4a", 5, 0)],
+            &on(&[("b.m4a", 1)]),
+            &ours,
+            &[],
+            May { remove: false, ..ALL },
+        );
         assert!(p.remove.is_empty());
     }
 
     #[test]
     fn the_same_name_in_other_letters_is_not_copied_again() {
         let there = on(&[("E\u{301}TUDE.M4A", 5)]);
-        let ours = adopt(&there, &["Étude.m4a".into()]);
-        let p = plan(&[wanted("Étude.m4a", 5, 0)], &there, &ours, &[], true);
+        let ours = Ours::from([("E\u{301}TUDE.M4A".into(), made(5, 0, 5))]);
+        let p = plan(&[wanted("Étude.m4a", 5, 0)], &there, &ours, &[], ALL);
         assert_eq!((p.same, p.copy.len(), p.remove.len()), (1, 0, 0));
     }
 
@@ -243,8 +261,8 @@ mod tests {
         let ours = |bitrate| Ours::from([("a.m4a".into(), made(9, bitrate, 4))]);
         let there = on(&[("a.m4a", 4)]);
         let w = [wanted("a.m4a", 9, 128)];
-        assert_eq!(plan(&w, &there, &ours(192), &[], true).copy.len(), 1);
-        assert_eq!(plan(&w, &there, &ours(128), &[], true).copy.len(), 0);
+        assert_eq!(plan(&w, &there, &ours(192), &[], ALL).copy.len(), 1);
+        assert_eq!(plan(&w, &there, &ours(128), &[], ALL).copy.len(), 0);
     }
 
     #[test]

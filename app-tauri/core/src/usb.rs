@@ -2,7 +2,7 @@
 
 use crate::files::{audio_files, file_name, is_plain_name, same_name_key, write_private};
 use crate::i18n::Msg;
-use crate::mirror::{adopt, claim, plan, shortage, unclaim, Made, Ours, Plan, Wanted};
+use crate::mirror::{claim, plan, shortage, unclaim, Made, May, Ours, Plan, Wanted};
 use crate::state::{Running, State};
 use crate::tools::Env;
 use crate::transcode::make;
@@ -21,15 +21,16 @@ pub struct Job<'a> {
     pub env: &'a Env,
     pub state: &'a State,
     pub running: &'a Running<'a>,
+    /// Playlist and device, for the reason when the rule is broken.
+    pub rule: (&'a str, &'a str),
     /// Name of the playlist, for messages.
     pub name: &'a str,
     pub wanted: &'a [Wanted],
-    /// Names in the download folder.
-    pub known: &'a [String],
     /// Songs of the playlist without a download: names without extension.
     pub keep: &'a [String],
-    /// False when the playlist is not certain; then nothing is removed.
-    pub certain: bool,
+    pub may: May,
+    /// OffSync filled this folder before. When it is gone, the user removed it.
+    pub filled: bool,
     pub preview: bool,
 }
 
@@ -51,6 +52,13 @@ impl Job<'_> {
                 self.state.note(Msg::new(key).with("target", target).with("count", count));
             }
         }
+    }
+
+    /// The folder disappeared: do not make it again, but leave the choice to the user.
+    pub fn folder_gone(&self, target: &str) {
+        let why = Msg::new("rule.folder_gone").with("folder", target);
+        self.state.note(Msg::new("rule.broken").with("name", self.name));
+        self.state.set_broken(self.rule.0, self.rule.1, Some(why));
     }
 
     pub fn too_little_room(&self, missing: u64) {
@@ -108,6 +116,51 @@ fn is_on_disk(volume: &Path, dest: &Path) -> bool {
     }
 }
 
+fn present(dest: &Path) -> Vec<(String, u64)> {
+    audio_files(dest)
+        .iter()
+        .map(|p| (file_name(p), fs::metadata(p).map(|m| m.len()).unwrap_or(0)))
+        .collect()
+}
+
+/// Size of what OffSync put in a folder; `None` when it has no list there.
+pub fn filled_bytes(volume: &Path, folder: &Path) -> Option<u64> {
+    load_list(&volume.join(folder).join(LIST)).map(|ours| ours.values().map(|m| m.size).sum())
+}
+
+/// Remove what OffSync put in this folder, and nothing else. Returns how many files went, or `None`
+/// when something could not be removed.
+pub fn clear(volume: &Path, folder: &Path) -> Option<usize> {
+    let dest = volume.join(folder);
+    if !is_on_disk(volume, &dest) {
+        return None;
+    }
+    let list = dest.join(LIST);
+    let Some(mut ours) = load_list(&list) else {
+        // No folder, or nothing of OffSync in it. A list that cannot be read is another matter.
+        return (!list.exists()).then_some(0);
+    };
+    let mut removed = 0;
+    for (name, size) in present(&dest) {
+        let key = same_name_key(&name);
+        if !ours.iter().any(|(n, m)| same_name_key(n) == key && m.size > 0 && m.size == size) {
+            continue;
+        }
+        if fs::remove_file(dest.join(&name)).is_err() {
+            let _ = save_list(&list, &ours);
+            return None;
+        }
+        removed += 1;
+        forget(&mut ours, &name);
+        let _ = fs::remove_file(dest.join(format!("._{name}")));
+    }
+    let _ = fs::remove_file(dest.join(PART));
+    fs::remove_file(&list).ok()?;
+    // Only goes when it is empty.
+    let _ = fs::remove_dir(&dest);
+    Some(removed)
+}
+
 /// `folder` is below the disk `volume`. Returns false when something could not be done.
 pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     let target = folder.to_string_lossy();
@@ -120,13 +173,14 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
     }
-    let present: Vec<(String, u64)> = audio_files(&dest)
-        .iter()
-        .map(|p| (file_name(p), fs::metadata(p).map(|m| m.len()).unwrap_or(0)))
-        .collect();
+    if job.filled && !dest.is_dir() {
+        job.folder_gone(&target);
+        return false;
+    }
+    let present = present(&dest);
     let list = dest.join(LIST);
-    let mut ours = load_list(&list).unwrap_or_else(|| adopt(&present, job.known));
-    let plan = plan(job.wanted, &present, &ours, job.keep, job.certain);
+    let mut ours = load_list(&list).unwrap_or_default();
+    let plan = plan(job.wanted, &present, &ours, job.keep, job.may);
     job.note_others(&target, &plan);
     let Ok(free) = free_bytes(volume) else {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
@@ -243,18 +297,17 @@ mod tests {
         }
         fn sync(&self, files: &[PathBuf], certain: bool, preview: bool, folder: &str) -> bool {
             let running = self.state.start(Task::Sync).unwrap();
-            let known: Vec<String> =
-                audio_files(&self.dir.path().join("rip")).iter().map(|p| file_name(p)).collect();
-            let wanted = prepare(&self.env, &Rates::default(), files, 256, &PLAYS);
+            let wanted = prepare(&self.env, &Rates::default(), files, 320, &PLAYS);
             let job = Job {
                 env: &self.env,
                 state: &self.state,
                 running: &running,
+                rule: ("PL-a", "d1"),
                 name: "Calm",
                 wanted: &wanted,
-                known: &known,
                 keep: &[],
-                certain,
+                may: May { remove: certain, convert: true },
+                filled: false,
                 preview,
             };
             mirror(&job, &self.dir.path().join("disk"), Path::new(folder))
@@ -292,6 +345,43 @@ mod tests {
         assert!(w.has("b.m4a"));
         assert!(!w.sync(&[], true, false, "Calm"));
         assert!(w.has("a.m4a") && w.has("b.m4a"));
+    }
+
+    #[test]
+    fn music_of_before_the_first_sync_stays_even_with_the_name_of_a_download() {
+        let w = World::new();
+        let (a, _left) = (w.put("rip/a.m4a", "aa"), w.put("rip/left.m4a", "ll"));
+        w.put("disk/Calm/left.m4a", "ll");
+        w.put("disk/Calm/a.m4a", "other");
+        for _ in 0..2 {
+            assert!(w.sync(std::slice::from_ref(&a), true, false, "Calm"));
+        }
+        assert!(w.has("left.m4a"));
+        let kept = fs::read_to_string(w.dir.path().join("disk/Calm/a.m4a")).unwrap();
+        assert_eq!(kept, "other");
+    }
+
+    #[test]
+    fn clearing_a_folder_leaves_what_is_not_ours() {
+        let w = World::new();
+        let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
+        w.put("disk/Calm/mine.mp3", "own");
+        assert!(w.sync(&[a.clone(), b], true, false, "Calm"));
+        w.put("disk/Calm/b.m4a", "replaced by hand");
+        let disk = w.dir.path().join("disk");
+        assert_eq!(filled_bytes(&disk, Path::new("Calm")), Some(4));
+        assert_eq!(clear(&disk, Path::new("Calm")), Some(1));
+        assert!(!w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
+        // A second time there is no list, so nothing is ours.
+        assert_eq!(clear(&disk, Path::new("Calm")), Some(0));
+        assert!(w.has("b.m4a") && w.has("mine.mp3"));
+        assert!(w.sync(&[a], true, false, "New"));
+        assert_eq!(clear(&disk, Path::new("New")), Some(1));
+        assert!(!disk.join("New").exists());
+        w.put("disk/Calm/.offsync.json", "{broken");
+        assert_eq!(clear(&disk, Path::new("Calm")), None);
+        std::os::unix::fs::symlink(w.dir.path().join("rip"), disk.join("Link")).unwrap();
+        assert_eq!(clear(&disk, Path::new("Link")), None);
     }
 
     #[test]

@@ -47,15 +47,7 @@
     <h2 class="ds-section-title" data-t="rules.title"></h2>
     <p class="ds-hint" id="rules-none" data-t="rules.none"></p>
     <div id="rules" class="stack"></div>
-
-    <h2 class="ds-section-title" data-t="lists.title"></h2>
-    <div id="remote-tools" class="line" hidden>
-      <label class="ds-field grow"><span class="ds-label" data-t="lists.search"></span>
-        <input class="ds-input" id="search" type="search" autocomplete="off"></label>
-      <span id="remote-count" class="ds-hint" role="status"></span>
-    </div>
-    <p id="remote-note" class="ds-hint"></p>
-    <ul id="remote" class="plain"></ul>
+    <p><button type="button" class="ds-btn ds-btn--primary" id="rule-new" data-t="rules.new"></button></p>
   </section>
 
   <section id="devices" hidden>
@@ -70,14 +62,6 @@
     <div id="disks" class="stack"></div>
     <h2 class="ds-section-title" data-t="dev.watches"></h2>
     <div id="watches" class="stack"></div>
-    <h2 class="ds-section-title" data-t="dev.quality"></h2>
-    <div class="ds-form-row">
-      <label class="ds-field"><span class="ds-label" data-t="dev.rate_player"></span>
-        <select class="ds-select" id="bitrate_shokz"></select></label>
-      <label class="ds-field"><span class="ds-label" data-t="dev.rate_watch"></span>
-        <select class="ds-select" id="bitrate_garmin"></select></label>
-    </div>
-    <p class="ds-hint" data-t="dev.rate_hint"></p>
   </section>
 
   <section id="settings" hidden>
@@ -89,9 +73,8 @@
       <button type="submit" class="ds-btn" data-t="act.save"></button>
     </form>
     <h2 class="ds-section-title" data-t="set.auto"></h2>
-    <label class="ds-check"><input type="checkbox" id="daily_rip"><span data-t="set.daily"></span></label>
+    <label class="ds-check"><input type="checkbox" id="live"><span data-t="set.live"></span></label>
     <label class="ds-check"><input type="checkbox" id="paused"><span data-t="set.paused"></span></label>
-    <label class="ds-check"><input type="checkbox" id="auto_eject"><span data-t="set.eject"></span></label>
     <label class="ds-check"><input type="checkbox" id="prune_rip"><span data-t="set.prune"></span></label>
     <label class="ds-field short"><span class="ds-label" data-t="set.language"></span>
       <select class="ds-select" id="language">
@@ -112,6 +95,11 @@
   </section>
 </main>
 
+<section id="storage" class="storage" data-t-label="room.title">
+  <h2 class="ds-section-title" data-t="room.title"></h2>
+  <div id="storage-list" class="storage__list"></div>
+</section>
+
 <footer class="ds-foot">
   <span data-t="app.umbrella"></span><br>
   <span data-t="app.independent"></span>
@@ -126,6 +114,58 @@
     <button type="button" class="ds-btn ds-btn--primary" id="folder-use" data-t="folder.use"></button>
     <button type="button" class="ds-btn" id="folder-system" data-t="folder.system"></button>
     <button type="button" class="ds-btn" id="folder-close" data-t="act.close"></button>
+  </div>
+</dialog>
+
+<dialog id="rule" class="ds-card" aria-labelledby="rule-title">
+  <form id="rule-form" novalidate>
+    <h2 id="rule-title"></h2>
+    <label class="ds-field"><span class="ds-label" data-t="lists.search"></span>
+      <input class="ds-input" id="search" type="search" autocomplete="off"></label>
+    <p id="remote-note" class="ds-hint" role="status"></p>
+    <fieldset class="choices">
+      <legend class="ds-label" data-t="rule.playlist"></legend>
+      <ul id="remote" class="plain"></ul>
+    </fieldset>
+    <div class="ds-form-row">
+      <label class="ds-field"><span class="ds-label" data-t="rule.device"></span>
+        <select class="ds-select" id="rule-device"></select></label>
+      <label class="ds-field"><span class="ds-label" data-t="rule.limit"></span>
+        <input class="ds-input" id="rule-limit" type="number" min="1" max="100000" step="1"></label>
+    </div>
+    <p id="rule-room" role="status"></p>
+    <p id="rule-moves" class="ds-hint" data-t="rule.moves" hidden></p>
+    <p id="rule-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div class="line">
+      <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
+      <button type="button" class="ds-btn" id="rule-cancel" data-t="act.cancel"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="remove" class="ds-card" aria-labelledby="remove-title">
+  <form id="remove-form">
+    <h2 id="remove-title"></h2>
+    <p data-t="remove.text"></p>
+    <label class="ds-check"><input type="checkbox" id="remove-device"><span data-t="remove.device"></span></label>
+    <label class="ds-check"><input type="checkbox" id="remove-downloads"><span data-t="remove.downloads"></span></label>
+    <p class="ds-hint" data-t="remove.only_own"></p>
+    <p id="remove-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div class="line">
+      <button type="submit" class="ds-btn" id="remove-go" data-t="remove.go"></button>
+      <button type="button" class="ds-btn" id="remove-cancel" data-t="act.cancel"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="rate" class="ds-card" aria-labelledby="rate-title">
+  <h2 id="rate-title"></h2>
+  <p data-t="rate.text"></p>
+  <p id="rate-room" role="status"></p>
+  <div class="line">
+    <button type="button" class="ds-btn" id="rate-all" data-t="rate.all"></button>
+    <button type="button" class="ds-btn" id="rate-new" data-t="rate.new"></button>
+    <button type="button" class="ds-btn" id="rate-cancel" data-t="act.cancel"></button>
   </div>
 </dialog>
 <script src="app.js"></script>

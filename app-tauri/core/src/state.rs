@@ -2,10 +2,12 @@
 
 use crate::i18n::Msg;
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Task {
@@ -25,6 +27,11 @@ struct Shared {
     download: Job,
     sync: Job,
     log: Vec<(String, Msg)>,
+    /// Why a rule does not work now, by playlist and device. The device is empty when the reason is
+    /// the playlist itself.
+    broken: BTreeMap<(String, String), Msg>,
+    /// Songs that could not be downloaded, and when.
+    failed: HashMap<String, Instant>,
 }
 
 impl Shared {
@@ -48,7 +55,15 @@ pub struct JobView {
 }
 
 #[derive(Serialize)]
+pub struct Broken {
+    pub id: String,
+    pub device: String,
+    pub why: String,
+}
+
+#[derive(Serialize)]
 pub struct View {
+    pub broken: Vec<Broken>,
     pub download: JobView,
     pub sync: JobView,
     pub log: Vec<String>,
@@ -121,10 +136,43 @@ impl State {
             progress: j.progress.as_ref().map(|m| m.text(lang)).unwrap_or_default(),
         };
         View {
+            broken: s
+                .broken
+                .iter()
+                .map(|((id, device), why)| Broken {
+                    id: id.clone(),
+                    device: device.clone(),
+                    why: why.text(lang),
+                })
+                .collect(),
             download: job(&s.download),
             sync: job(&s.sync),
             log: s.log.iter().map(|(t, m)| format!("{t}  {}", m.text(lang))).collect(),
         }
+    }
+
+    /// Returns true when this is news.
+    pub fn set_broken(&self, playlist: &str, device: &str, why: Option<Msg>) -> bool {
+        let mut s = self.lock();
+        let key = (playlist.to_string(), device.to_string());
+        let before = match &why {
+            Some(why) => s.broken.insert(key, why.clone()),
+            None => s.broken.remove(&key),
+        };
+        before != why
+    }
+
+    pub fn is_broken(&self, playlist: &str, device: &str) -> bool {
+        self.lock().broken.contains_key(&(playlist.to_string(), device.to_string()))
+    }
+
+    pub fn failed(&self, song: &str) {
+        self.lock().failed.insert(song.into(), Instant::now());
+    }
+
+    pub fn failed_lately(&self, song: &str) -> bool {
+        const DAY: Duration = Duration::from_secs(24 * 3600);
+        self.lock().failed.get(song).is_some_and(|at| at.elapsed() < DAY)
     }
 
     /// The keys of the messages so far, for tests.

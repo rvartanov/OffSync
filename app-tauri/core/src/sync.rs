@@ -2,13 +2,14 @@
 
 use crate::config::{Config, Device, Rule, Store};
 use crate::device::{eject, find_volume, is_paired_watch, volumes};
-use crate::files::{audio_files, file_name, relative_folder, same_name_key, sanitize};
+use crate::files::{audio_files, relative_folder, same_name_key, sanitize};
 use crate::i18n::Msg;
+use crate::known::Known;
 use crate::library::{in_order, match_existing, Index};
-use crate::mirror::Wanted;
+use crate::mirror::{May, Wanted};
 use crate::mtp::{self, Watch};
 use crate::session::Session;
-use crate::state::{State, Task};
+use crate::state::{Running, State, Task};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::usb::{self, Job};
@@ -22,11 +23,11 @@ pub struct Sync<'a> {
     pub store: &'a Store,
     pub session: &'a Session,
     pub rates: &'a Rates,
+    pub known: &'a Known,
 }
 
 struct Music {
     files: Vec<PathBuf>,
-    known: Vec<String>,
     /// Songs of the playlist without a download: names without extension.
     keep: Vec<String>,
     /// The playlist was read completely just now.
@@ -34,85 +35,120 @@ struct Music {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum How {
+pub enum How<'a> {
     /// Everything that is paired and connected.
     All,
     /// The same, but only say what would change.
     Preview,
-    /// The USB player that was connected just now.
-    Player,
+    /// These devices, by `Device::key`.
+    Only(&'a [String]),
 }
 
-/// What is connected and paired.
-#[derive(Default)]
-pub struct Targets {
-    pub disk: Option<(PathBuf, String)>,
-    pub watch: Option<Watch>,
+/// A paired device that is connected.
+pub struct Target {
+    pub device: Device,
+    pub at: At,
+}
+
+pub enum At {
+    Disk(PathBuf),
+    Watch(Watch),
+}
+
+/// The paired devices that are connected, of those that `wants` picks.
+pub fn connected(
+    env: &Env,
+    state: &State,
+    cfg: &Config,
+    wants: &dyn Fn(&Device) -> bool,
+) -> Vec<Target> {
+    let mut found = vec![];
+    let mut disks = None;
+    let mut watch = None;
+    for d in cfg.devices.iter().filter(|d| wants(d)) {
+        let at = if d.kind == "mtp" {
+            let seen = watch.get_or_insert_with(|| {
+                mtp::detect(env).unwrap_or_else(|why| {
+                    state.note(why);
+                    None
+                })
+            });
+            seen.clone().filter(|w| is_paired_watch(d, w)).map(At::Watch)
+        } else {
+            let disks = disks.get_or_insert_with(volumes);
+            find_volume(d, disks).map(|v| At::Disk(v.path.clone()))
+        };
+        match at {
+            Some(at) => found.push(Target { device: d.clone(), at }),
+            None => state.note(Msg::new("sync.not_connected").with("name", &d.name)),
+        }
+    }
+    found
+}
+
+/// The folder of a rule as the device has it.
+pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
+    if device.kind == "mtp" {
+        return Some(PathBuf::from(sanitize(&rule.folder)));
+    }
+    relative_folder(&rule.folder)
+}
+
+impl Target {
+    /// Size of what OffSync put in a folder, or nothing when it never did.
+    fn filled_bytes(&self, env: &Env, folder: &Path) -> Option<u64> {
+        match &self.at {
+            At::Disk(path) => usb::filled_bytes(path, folder),
+            At::Watch(w) => mtp::filled_bytes(env, &w.serial, &folder.to_string_lossy()),
+        }
+    }
 }
 
 impl Sync<'_> {
-    fn paired<'c>(&self, cfg: &'c Config, kind: &str) -> Option<&'c Device> {
-        cfg.devices.iter().find(|d| d.kind == kind && d.enabled)
-    }
-
-    fn targets(&self, cfg: &Config, how: How) -> Targets {
-        let wants = |pick: fn(&Rule) -> bool| cfg.playlists.iter().any(|r| r.enabled && pick(r));
-        let mut found = Targets::default();
-        if let Some(d) = self.paired(cfg, "mass").filter(|_| wants(|r| r.to_shokz)) {
-            found.disk = find_volume(d, &volumes()).map(|v| (v.path.clone(), v.name.clone()));
-            if found.disk.is_none() {
-                self.state.note(Msg::new("sync.not_connected").with("name", &d.name));
-            }
-        }
-        // A watch only syncs when it is asked for.
-        if how == How::Player {
-            return found;
-        }
-        if let Some(d) = self.paired(cfg, "mtp").filter(|_| wants(|r| r.to_garmin)) {
-            match mtp::detect(self.env) {
-                Ok(watch) => {
-                    found.watch = watch.filter(|w| is_paired_watch(d, w));
-                    if found.watch.is_none() {
-                        self.state.note(Msg::new("sync.not_connected").with("name", &d.name));
-                    }
-                }
-                Err(why) => self.state.note(why),
-            }
-        }
-        found
+    fn targets(&self, cfg: &Config, how: How) -> Vec<Target> {
+        connected(self.env, self.state, cfg, &|d| {
+            let key = d.key();
+            let asked = match how {
+                How::Only(keys) => keys.contains(&key),
+                _ => true,
+            };
+            asked && d.enabled && cfg.playlists.iter().any(|r| r.enabled && r.device == key)
+        })
     }
 
     fn music(&self, dir: &Path, rule: &Rule, web: &mut dyn Browse) -> Music {
         let index = Index::load(dir);
-        let known = audio_files(dir).iter().map(|p| file_name(p)).collect();
-        if self.session.signed_in() {
-            if let Ok(listed) = tracks(web, &rule.id) {
-                let songs = &listed.tracks;
-                let found = match_existing(songs, dir, &index);
-                let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
-                let mut keep: Vec<String> = missing
-                    .clone()
-                    .chain(&listed.unplayable)
-                    .map(|t| sanitize(&t.display()))
-                    .collect();
-                let names = missing.filter_map(|t| index.files.get(&t.video_id));
-                keep.extend(names.filter_map(|n| Some(n.rsplit_once('.')?.0.to_string())));
-                // Another download folder than last time, or never downloaded: what the player has
-                // is all there is.
-                let certain = index.playlists.contains_key(&rule.id);
-                if !certain {
-                    self.state.note(Msg::new("sync.not_yet").with("name", &rule.name));
-                }
-                return Music { files: in_order(songs, &found), known, keep, certain };
+        let most = if rule.limit == 0 { usize::MAX } else { rule.limit as usize };
+        let listed = if self.session.signed_in() {
+            tracks(web, &rule.id)
+        } else {
+            Err(Msg::new("yt.signed_out"))
+        };
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(why) => {
+                self.state.set_broken(&rule.id, "", Some(why));
+                self.state.note(Msg::new("sync.uncertain").with("name", &rule.name));
+                let mut files = index.last_seen(&rule.id, dir).unwrap_or_else(|| audio_files(dir));
+                files.truncate(most);
+                return Music { files, keep: vec![], certain: false };
             }
+        };
+        self.state.set_broken(&rule.id, "", None);
+        let songs = &listed.tracks[..listed.tracks.len().min(most)];
+        let found = match_existing(songs, dir, &index);
+        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
+        let mut keep: Vec<String> =
+            missing.clone().chain(&listed.unplayable).map(|t| sanitize(&t.display())).collect();
+        let names = missing.filter_map(|t| index.files.get(&t.video_id));
+        keep.extend(names.filter_map(|n| Some(n.rsplit_once('.')?.0.to_string())));
+        // Another download folder than last time, or never downloaded: what the player has
+        // is all there is.
+        let certain = index.playlists.contains_key(&rule.id);
+        if !certain {
+            self.state.note(Msg::new("sync.not_yet").with("name", &rule.name));
         }
-        self.state.note(Msg::new("sync.uncertain").with("name", &rule.name));
-        Music {
-            files: index.last_seen(&rule.id, dir).unwrap_or_else(|| audio_files(dir)),
-            known,
-            keep: vec![],
-            certain: false,
-        }
+        Music { files: in_order(songs, &found), keep, certain }
     }
 
     /// Returns false when a sync runs already.
@@ -123,250 +159,350 @@ impl Sync<'_> {
         running.progress(Msg::new("sync.looking"));
         let cfg = self.store.load();
         let targets = self.targets(&cfg, how);
-        self.to(&cfg, targets, web, how == How::Preview, &running);
+        self.to(&cfg, &targets, web, how == How::Preview, &running);
         true
     }
 
     fn to(
         &self,
         cfg: &Config,
-        targets: Targets,
+        targets: &[Target],
         web: &mut dyn Browse,
         preview: bool,
-        running: &crate::state::Running,
+        running: &Running,
     ) {
-        if targets.disk.is_none() && targets.watch.is_none() {
-            if cfg.devices.iter().all(|d| !d.enabled) {
-                self.state.note(Msg::new("sync.no_device"));
-            }
-            return;
+        if targets.is_empty() && cfg.devices.iter().all(|d| !d.enabled) {
+            self.state.note(Msg::new("sync.no_device"));
         }
-        let mut folders = HashSet::new();
-        let mut disk_ok = true;
-        for rule in cfg.playlists.iter().filter(|r| r.enabled) {
-            let disk = targets.disk.as_ref().filter(|_| rule.to_shokz);
-            let watch = targets.watch.as_ref().filter(|_| rule.to_garmin);
-            if disk.is_none() && watch.is_none() {
-                continue;
-            }
-            if running.cancelled() {
-                disk_ok = false;
-                break;
-            }
-            let Some(dir) = cfg.rule_dir(rule, &self.env.home) else {
-                self.state.note(Msg::new("rip.bad_folder").with("name", &rule.name));
-                disk_ok = false;
-                continue;
-            };
-            running.progress(Msg::new("sync.reading").with("name", &rule.name));
-            let music = self.music(&dir, rule, web);
-            // Two playlists in one folder would remove each other's songs.
-            let mut free = |device: &str, folder: &str| {
-                let first = folders.insert((device.to_string(), same_name_key(folder)));
-                if !first {
-                    self.state.note(
-                        Msg::new("sync.same_folder")
-                            .with("name", &rule.name)
-                            .with("folder", folder),
-                    );
+        for target in targets {
+            let device = &target.device;
+            let key = device.key();
+            let mut folders = HashSet::new();
+            let mut all_ok = true;
+            for rule in cfg.playlists.iter().filter(|r| r.enabled && r.device == key) {
+                if running.cancelled() {
+                    all_ok = false;
+                    break;
                 }
-                first
-            };
-            let (for_disk, for_watch);
-            // What cannot be made playable now stays as it is on the player.
-            let keep = |wanted: &[Wanted]| -> Vec<String> {
-                let left = music.files.iter().filter(|f| wanted.iter().all(|w| w.source != **f));
-                let stems =
-                    left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned()));
-                music.keep.iter().cloned().chain(stems).collect()
-            };
-            let (keep_disk, keep_watch);
-            let job = |wanted, keep| Job {
-                env: self.env,
-                state: self.state,
-                running,
-                name: &rule.name,
-                wanted,
-                known: &music.known,
-                keep,
-                certain: music.certain,
-                preview,
-            };
-            if let Some((path, _)) = disk {
-                disk_ok &= match relative_folder(&rule.dest_dir) {
-                    None => {
-                        self.state.note(Msg::new("sync.bad_folder").with("name", &rule.name));
-                        false
-                    }
-                    Some(folder) if free("disk", &folder.to_string_lossy()) => {
-                        let rate = cfg.bitrate(rule, false);
-                        for_disk = prepare(self.env, self.rates, &music.files, rate, &usb::PLAYS);
-                        keep_disk = keep(&for_disk);
-                        usb::mirror(&job(&for_disk, &keep_disk), path, &folder)
-                    }
-                    Some(_) => false,
-                };
+                all_ok &= self.rule(cfg, target, rule, &mut folders, web, preview, running);
             }
-            if let Some(watch) = watch {
-                let folder = rule.watch_folder();
-                if free("watch", &folder) {
-                    let rate = cfg.bitrate(rule, true);
-                    for_watch = prepare(self.env, self.rates, &music.files, rate, &mtp::PLAYS);
-                    keep_watch = keep(&for_watch);
-                    mtp::mirror(&job(&for_watch, &keep_watch), watch, &folder);
-                }
-            }
-        }
-        if let Some((path, name)) = targets.disk {
             // After a problem the disk stays connected, so that it can be looked at.
-            if cfg.auto_eject && !preview && disk_ok {
-                self.state.note(if eject(&path) {
-                    Msg::new("sync.ejected").with("name", name)
+            if let (At::Disk(path), true, false, true) =
+                (&target.at, device.auto_eject, preview, all_ok)
+            {
+                self.state.note(if eject(path) {
+                    Msg::new("sync.ejected").with("name", &device.name)
                 } else {
-                    Msg::new("sync.not_ejected").with("name", name)
+                    Msg::new("sync.not_ejected").with("name", &device.name)
                 });
             }
         }
+    }
+
+    /// One playlist to one device. Returns false when something could not be done.
+    #[allow(clippy::too_many_arguments)]
+    fn rule(
+        &self,
+        cfg: &Config,
+        target: &Target,
+        rule: &Rule,
+        folders: &mut HashSet<String>,
+        web: &mut dyn Browse,
+        preview: bool,
+        running: &Running,
+    ) -> bool {
+        let device = &target.device;
+        let key = device.key();
+        let refuse = |why: &'static str| {
+            self.state.note(Msg::new(why).with("name", &rule.name));
+            false
+        };
+        let Some(dir) = cfg.rule_dir(rule, &self.env.home) else {
+            return refuse("rip.bad_folder");
+        };
+        let Some(folder) = device_folder(device, rule) else {
+            return refuse("sync.bad_folder");
+        };
+        let shown = folder.to_string_lossy();
+        // Two playlists in one folder would remove each other's songs.
+        if !folders.insert(same_name_key(&shown)) {
+            self.state
+                .note(Msg::new("sync.same_folder").with("name", &rule.name).with("folder", &shown));
+            return false;
+        }
+        running.progress(Msg::new("sync.reading").with("name", &rule.name));
+        let music = self.music(&dir, rule, web);
+        let filled = self.known.filled(&key, &shown);
+        // A folder that this rule did not fill before, for example from before an update: look
+        // first, remove from the next sync on.
+        let own = filled.as_ref().is_some_and(|f| f.playlist == rule.id);
+        if !own && music.certain && target.filled_bytes(self.env, &folder).is_some() {
+            self.state.note(Msg::new("sync.first").with("name", &rule.name));
+        }
+        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let wanted: Vec<Wanted> =
+            prepare(self.env, self.rates, &music.files, device.bitrate, plays);
+        // What cannot be made playable now stays as it is on the player.
+        let left = music.files.iter().filter(|f| wanted.iter().all(|w| w.source != **f));
+        let stems = left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned()));
+        let keep: Vec<String> = music.keep.iter().cloned().chain(stems).collect();
+        self.state.set_broken(&rule.id, &key, None);
+        let job = Job {
+            env: self.env,
+            state: self.state,
+            running,
+            rule: (&rule.id, &key),
+            name: &rule.name,
+            wanted: &wanted,
+            keep: &keep,
+            may: May { remove: music.certain && own, convert: !device.only_new },
+            filled: filled.is_some(),
+            preview,
+        };
+        let ok = match &target.at {
+            At::Disk(path) => usb::mirror(&job, path, &folder),
+            At::Watch(watch) => mtp::mirror(&job, watch, &shown),
+        };
+        if !preview && !self.state.is_broken(&rule.id, &key) {
+            if let Some(bytes) = target.filled_bytes(self.env, &folder) {
+                self.known.fill(&key, &shown, &rule.id, bytes);
+            }
+        }
+        ok
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::MemoryStore;
-    use crate::ytm::tests::Pages;
+    use crate::files::file_name;
+    use crate::session::{Cookie, MemoryStore};
+    use crate::ytm::tests::{first, item, Pages};
     use std::fs;
     use std::sync::Arc;
 
+    const PLAYER: &str = "mass:U-1";
+
+    struct World {
+        dir: tempfile::TempDir,
+        env: Env,
+        state: State,
+        store: Store,
+        session: Session,
+        rates: Rates,
+        known: Known,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("disk")).unwrap();
+            fs::create_dir(dir.path().join("data")).unwrap();
+            let env = Env { home: dir.path().into(), data: dir.path().join("data"), bins: vec![] };
+            World {
+                state: State::new(dir.path().join("x.log")),
+                store: Store { path: dir.path().join("c.json"), older: dir.path().join("d.json") },
+                session: Session::new(Box::new(Arc::new(MemoryStore::default())), &env.data),
+                rates: Rates::default(),
+                known: Known::load(env.data.join("known.json")),
+                env,
+                dir,
+            }
+        }
+        fn sign_in(&self) {
+            let cookie = Cookie {
+                domain: "youtube.com".into(),
+                path: "/".into(),
+                name: "SAPISID".into(),
+                value: "made-up".into(),
+                secure: true,
+            };
+            self.session.replace(vec![cookie]).unwrap();
+        }
+        fn sync(&self) -> Sync<'_> {
+            Sync {
+                env: &self.env,
+                state: &self.state,
+                store: &self.store,
+                session: &self.session,
+                rates: &self.rates,
+                known: &self.known,
+            }
+        }
+        /// A download folder with these songs, that OffSync has seen.
+        fn downloads(&self, playlist: &str, songs: &[&str]) -> PathBuf {
+            let music = self.dir.path().join("Music/OffSync").join(playlist);
+            fs::create_dir_all(&music).unwrap();
+            for n in songs {
+                fs::write(music.join(format!("Band - {n}.m4a")), n).unwrap();
+            }
+            let mut index = Index::load(&music);
+            index.playlists.insert(format!("PL-{playlist}"), vec![]);
+            index.save(&music).unwrap();
+            music
+        }
+        fn to(&self, cfg: &Config, answers: Vec<Result<serde_json::Value, Msg>>) {
+            let disk = self.dir.path().join("disk");
+            let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk) };
+            let running = self.state.start(Task::Sync).unwrap();
+            self.sync().to(cfg, &[target], &mut Pages(answers), false, &running);
+        }
+        fn on_disk(&self, folder: &str) -> Vec<String> {
+            let folder = self.dir.path().join("disk").join(folder);
+            audio_files(&folder).iter().map(|p| file_name(p)).collect()
+        }
+    }
+
+    fn rule(name: &str, folder: &str) -> Rule {
+        Rule {
+            name: name.into(),
+            id: format!("PL-{name}"),
+            device: PLAYER.into(),
+            folder: folder.into(),
+            rip_dir: name.into(),
+            ..Rule::default()
+        }
+    }
+    fn config(playlists: Vec<Rule>) -> Config {
+        let player = Device { kind: "mass".into(), uuid: "U-1".into(), ..Device::default() };
+        Config { devices: vec![player], playlists, ..Config::default() }
+    }
+    fn songs(titles: &[&str]) -> Result<serde_json::Value, Msg> {
+        Ok(first(titles.iter().map(|t| item(&format!("video-{t}"), t, "Band")).collect()))
+    }
+
     #[test]
     fn two_playlists_never_share_a_folder_on_the_player() {
-        let dir = tempfile::tempdir().unwrap();
-        let disk = dir.path().join("disk");
-        fs::create_dir(&disk).unwrap();
-        let env = Env { home: dir.path().into(), data: dir.path().join("data"), bins: vec![] };
-        let rule = |name: &str, dest: &str| {
-            let music = dir.path().join("Music/OffSync").join(name);
-            fs::create_dir_all(&music).unwrap();
-            fs::write(music.join(format!("{name}.m4a")), name).unwrap();
-            Rule {
-                name: name.into(),
-                id: format!("PL-{name}"),
-                rip_dir: name.into(),
-                dest_dir: dest.into(),
-                ..Rule::default()
-            }
-        };
-        let cfg = Config {
-            auto_eject: false,
-            playlists: vec![rule("one", "Mix"), rule("two", "mix"), rule("three", "../x")],
-            ..Config::default()
-        };
-        let state = State::new(dir.path().join("x.log"));
-        let store = Store { path: dir.path().join("c.json"), older: dir.path().join("d.json") };
-        let session = Session::new(Box::new(Arc::new(MemoryStore::default())), &env.data);
-        let sync = Sync {
-            env: &env,
-            state: &state,
-            store: &store,
-            session: &session,
-            rates: &Rates::default(),
-        };
-        let targets = Targets { disk: Some((disk.clone(), "PLAYER".into())), watch: None };
-        let running = state.start(Task::Sync).unwrap();
-        sync.to(&cfg, targets, &mut Pages(vec![]), false, &running);
-        assert!(disk.join("Mix/one.m4a").exists());
-        assert!(!disk.join("Mix/two.m4a").exists());
-        assert!(!dir.path().join("x").exists());
-        assert!(state.keys().contains(&"sync.same_folder"));
-        assert!(state.keys().contains(&"sync.bad_folder"));
-        // Not signed in: copied what is there, and said so.
-        assert!(state.keys().contains(&"sync.uncertain"));
+        let w = World::new();
+        for name in ["one", "two", "three"] {
+            // Never seen as a playlist: then all music of the download folder goes over.
+            let music = w.downloads(name, &[name]);
+            Index::default().save(&music).unwrap();
+        }
+        w.to(&config(vec![rule("one", "Mix"), rule("two", "mix"), rule("three", "../x")]), vec![]);
+        assert_eq!(w.on_disk("Mix"), ["Band - one.m4a"]);
+        assert!(!w.dir.path().join("x").exists());
+        for key in ["sync.same_folder", "sync.bad_folder", "sync.uncertain"] {
+            assert!(w.state.keys().contains(&key), "{key}");
+        }
     }
 
     #[test]
     fn a_song_whose_download_is_missing_stays_on_the_player() {
-        use crate::session::Cookie;
-        use crate::ytm::tests::{first, item};
-        let dir = tempfile::tempdir().unwrap();
-        let (disk, music) = (dir.path().join("disk"), dir.path().join("Music/OffSync/Calm"));
-        fs::create_dir_all(&disk).unwrap();
-        fs::create_dir_all(&music).unwrap();
-        for n in ["One", "Two", "Left"] {
-            fs::write(music.join(format!("Band - {n}.m4a")), n).unwrap();
-        }
-        let env = Env { home: dir.path().into(), data: dir.path().join("data"), bins: vec![] };
-        let rule = Rule {
-            name: "Calm".into(),
-            id: "PL-made-up".into(),
-            rip_dir: "Calm".into(),
-            dest_dir: "Calm".into(),
-            ..Rule::default()
-        };
-        let cfg = Config { auto_eject: false, playlists: vec![rule], ..Config::default() };
-        let state = State::new(dir.path().join("x.log"));
-        let store = Store { path: dir.path().join("c.json"), older: dir.path().join("d.json") };
-        let session = Session::new(Box::new(Arc::new(MemoryStore::default())), &env.data);
-        let cookie = |name: &str| Cookie {
-            domain: "youtube.com".into(),
-            path: "/".into(),
-            name: name.into(),
-            value: "made-up".into(),
-            secure: true,
-        };
-        session.replace(vec![cookie("SAPISID")]).unwrap();
-        let rates = Rates::default();
-        let sync =
-            Sync { env: &env, state: &state, store: &store, session: &session, rates: &rates };
-        let go = |songs: &[(&str, &str)]| {
-            let page = first(songs.iter().map(|(id, t)| item(id, t, "Band")).collect());
-            let targets = Targets { disk: Some((disk.clone(), "PLAYER".into())), watch: None };
-            let running = state.start(Task::Sync).unwrap();
-            sync.to(&cfg, targets, &mut Pages(vec![Ok(page)]), false, &running);
-            audio_files(&disk.join("Calm")).iter().map(|p| file_name(p)).collect::<Vec<_>>()
-        };
-        let all = [("video-0001", "One"), ("video-0002", "Two"), ("video-0003", "Left")];
-        assert_eq!(go(&all).len(), 3);
-        // Two is no longer downloaded, Left left the playlist, but nothing was recorded here yet.
+        let w = World::new();
+        w.sign_in();
+        let music = w.downloads("Calm", &["One", "Two", "Left"]);
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.to(&cfg, vec![songs(&["One", "Two", "Left"])]);
+        assert_eq!(w.on_disk("Calm").len(), 3);
+        // Two is no longer downloaded, Left left the playlist, but nothing was recorded here.
         fs::remove_file(music.join("Band - Two.m4a")).unwrap();
-        assert_eq!(go(&all[..2]).len(), 3);
-        assert!(state.keys().contains(&"sync.not_yet"));
-        let mut index = Index::load(&music);
-        index.playlists.insert("PL-made-up".into(), vec![]);
-        index.save(&music).unwrap();
-        assert_eq!(go(&all[..2]), ["Band - One.m4a", "Band - Two.m4a"]);
+        Index::default().save(&music).unwrap();
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("Calm").len(), 3);
+        assert!(w.state.keys().contains(&"sync.not_yet"));
+        w.downloads("Calm", &[]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a", "Band - Two.m4a"]);
         // A download that has to be converted, while the converter is missing.
         fs::write(music.join("Band - Two.opus"), "Two").unwrap();
-        assert_eq!(go(&all[..2]), ["Band - One.m4a", "Band - Two.m4a"]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a", "Band - Two.m4a"]);
     }
 
     #[test]
-    fn connecting_a_player_does_not_touch_the_watch() {
+    fn a_playlist_that_is_empty_partial_or_unreachable_removes_nothing_and_breaks_the_rule() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One", "Two"]);
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        let odd = serde_json::json!({"continuationViewModel": {"next": "t2"}});
+        let partial = first(vec![item("video-One", "One", "Band"), odd]);
+        let answers = [
+            (Err(Msg::new("yt.offline")), "yt.offline"),
+            (Err(Msg::new("yt.expired")), "yt.expired"),
+            (Ok(first(vec![])), "yt.empty"),
+            (Ok(partial), "yt.incomplete"),
+            (Ok(serde_json::json!({})), "yt.unexpected"),
+        ];
+        for (answer, why) in answers {
+            w.to(&cfg, vec![answer]);
+            assert_eq!(w.on_disk("Calm").len(), 2, "{why}");
+            assert_eq!(w.state.view("en").broken[0].why, Msg::new(why).text("en"));
+        }
+        w.session.sign_out().unwrap();
+        w.to(&cfg, vec![]);
+        assert_eq!(w.on_disk("Calm").len(), 2);
+        assert_eq!(w.state.view("en").broken[0].why, Msg::new("yt.signed_out").text("en"));
+        // As soon as the playlist can be read again, the rule works again.
+        w.sign_in();
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a"]);
+        assert!(w.state.view("en").broken.is_empty());
+    }
+
+    #[test]
+    fn the_first_sync_after_an_update_removes_nothing() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One", "Two"]);
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        // The older version kept its list on the player, but not which folders it filled.
+        w.known.forget(PLAYER, "Calm");
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm").len(), 2);
+        assert!(w.state.keys().contains(&"sync.first"));
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm").len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_the_user_removed_breaks_the_rule_until_the_user_decides() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One"]);
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.to(&cfg, vec![songs(&["One"])]);
+        fs::remove_dir_all(w.dir.path().join("disk/Calm")).unwrap();
+        for _ in 0..2 {
+            w.to(&cfg, vec![songs(&["One"])]);
+            assert!(!w.dir.path().join("disk/Calm").exists());
+            assert!(w.state.is_broken("PL-Calm", PLAYER));
+        }
+        w.known.forget(PLAYER, "Calm");
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm").len(), 1);
+        assert!(!w.state.is_broken("PL-Calm", PLAYER));
+    }
+
+    #[test]
+    fn only_the_first_songs_go_to_the_device() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One", "Two"]);
+        let mut cfg = config(vec![rule("Calm", "Calm")]);
+        w.to(&cfg, vec![songs(&["Two", "One"])]);
+        cfg.playlists[0].limit = 1;
+        w.to(&cfg, vec![songs(&["Two", "One"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - Two.m4a"]);
+    }
+
+    #[test]
+    fn only_the_devices_that_were_asked_for_are_touched() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let (asked, tool) = (dir.path().join("asked"), dir.path().join("mtp-detect"));
+        let mut w = World::new();
+        let (asked, tool) = (w.dir.path().join("asked"), w.dir.path().join("mtp-detect"));
         fs::write(&tool, format!("#!/bin/sh\ntouch '{}'\n", asked.display())).unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-        let env =
-            Env { home: dir.path().into(), data: dir.path().into(), bins: vec![dir.path().into()] };
-        let cfg = Config {
-            devices: vec![Device {
-                kind: "mtp".into(),
-                serial: "000EXAMPLE".into(),
-                enabled: true,
-                ..Device::default()
-            }],
-            playlists: vec![Rule { to_garmin: true, ..Rule::default() }],
-            ..Config::default()
-        };
-        let state = State::new(dir.path().join("x.log"));
-        let store = Store { path: dir.path().join("c.json"), older: dir.path().join("d.json") };
-        let session = Session::new(Box::new(Arc::new(MemoryStore::default())), &env.data);
-        let rates = Rates::default();
-        let sync =
-            Sync { env: &env, state: &state, store: &store, session: &session, rates: &rates };
-        sync.targets(&cfg, How::Player);
+        w.env.bins = vec![w.dir.path().into()];
+        let watch = Device { kind: "mtp".into(), serial: "000EXAMPLE".into(), ..Device::default() };
+        let mut cfg = config(vec![Rule { device: watch.key(), ..rule("Calm", "Calm") }]);
+        cfg.devices.push(watch);
+        w.sync().targets(&cfg, How::Only(&[PLAYER.into()]));
         assert!(!asked.exists());
-        sync.targets(&cfg, How::All);
+        w.sync().targets(&cfg, How::All);
         assert!(asked.exists());
     }
 }

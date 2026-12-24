@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Sync rules: choose a playlist and a paired device, see the estimated size and the room that is left
+  before you save, and change or remove the rule later. Removing asks whether the files go too. Several
+  players can be paired, and the room on each is always visible.
+- Playlists are followed every 15 minutes instead of once a day. "Pause automatic sync" now stops
+  automatic downloads too. Syncing when connected and ejecting are switches of each device; a watch
+  can sync when connected as well.
+- The bitrate belongs to the device (128, 192, 256, or 320 kbps: as downloaded) and no longer to a
+  playlist. Changing it asks whether to convert what is there. 256 kbps, which meant "as downloaded",
+  becomes 320.
+- A rule that cannot work stays and says why, and nothing is removed. OffSync no longer makes a folder
+  again that disappeared from the device.
+- Changed: a file that was on a device before the first sync is never removed or replaced, also when it
+  has the name of a download. The first sync of a rule to a folder that was filled before removes nothing.
+- Settings of an earlier version become rules; the old file is kept as `config.before-rules.json`.
 - OffSync, a desktop app for macOS and Linux: sign in to YouTube, choose playlists, download them,
   and mirror them to a paired USB player or Garmin watch, with a preview, a bitrate per device and
   per playlist, automatic sync and eject. Interface in Dutch and English.

@@ -14,6 +14,7 @@ pub struct Volume {
     pub uuid: String,
     pub path: PathBuf,
     pub free: u64,
+    pub total: u64,
 }
 
 const SHORT: Duration = Duration::from_secs(20);
@@ -68,8 +69,10 @@ pub fn volumes() -> Vec<Volume> {
         .into_iter()
         .filter_map(|path| {
             let uuid = volume_id(&path)?;
-            let free = rustix::fs::statvfs(&path).map(|s| s.f_bavail * s.f_frsize).unwrap_or(0);
-            Some(Volume { name: crate::files::file_name(&path), uuid, path, free })
+            let (free, total) = rustix::fs::statvfs(&path)
+                .map(|s| (s.f_bavail * s.f_frsize, s.f_blocks * s.f_frsize))
+                .unwrap_or_default();
+            Some(Volume { name: crate::files::file_name(&path), uuid, path, free, total })
         })
         .collect()
 }
@@ -85,6 +88,28 @@ pub fn find_volume<'a>(device: &Device, volumes: &'a [Volume]) -> Option<&'a Vol
         (Some(v), None) => Some(v),
         _ => None,
     }
+}
+
+/// Is a Garmin on the USB bus? Asking the watch itself would take it from other programs.
+pub fn watch_on_usb() -> bool {
+    if cfg!(target_os = "macos") {
+        let r = run(Path::new("/usr/sbin/ioreg"), &["-p", "IOUSB", "-l", "-w", "0"], SHORT);
+        return garmin_in(&r.out);
+    }
+    let vendor = |e: fs::DirEntry| fs::read_to_string(e.path().join("idVendor")).ok();
+    fs::read_dir("/sys/bus/usb/devices")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(vendor)
+        .any(|v| v.trim() == "091e")
+}
+
+/// 2334 is the number of Garmin, 091e, as `ioreg` writes it.
+fn garmin_in(ioreg: &str) -> bool {
+    ioreg
+        .lines()
+        .any(|l| l.split_once("\"idVendor\" = ").is_some_and(|(_, number)| number.trim() == "2334"))
 }
 
 pub fn is_paired_watch(device: &Device, watch: &Watch) -> bool {
@@ -111,7 +136,13 @@ mod tests {
     use super::*;
 
     fn volume(name: &str, uuid: &str) -> Volume {
-        Volume { name: name.into(), uuid: uuid.into(), path: PathBuf::from("/x"), free: 0 }
+        Volume {
+            name: name.into(),
+            uuid: uuid.into(),
+            path: PathBuf::from("/x"),
+            free: 0,
+            total: 0,
+        }
     }
 
     #[test]
@@ -125,8 +156,15 @@ mod tests {
     }
 
     #[test]
+    fn a_garmin_is_recognised_on_the_usb_bus() {
+        assert!(garmin_in("  | |   \"idProduct\" = 1\n  | |   \"idVendor\" = 2334\n"));
+        assert!(!garmin_in("  | |   \"idVendor\" = 23345\n  \"idProduct\" = 2334\n"));
+    }
+
+    #[test]
     fn a_watch_of_the_same_model_is_not_the_paired_watch() {
-        let watch = Watch { label: "Garmin Example".into(), serial: "2".into(), free: None };
+        let watch =
+            Watch { label: "Garmin Example".into(), serial: "2".into(), ..Watch::default() };
         let mut d =
             Device { name: "Garmin Example".into(), serial: "1".into(), ..Device::default() };
         assert!(!is_paired_watch(&d, &watch));

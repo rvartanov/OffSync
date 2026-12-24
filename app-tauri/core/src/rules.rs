@@ -1,0 +1,325 @@
+//! What the user does with a rule besides syncing it: see how much room it takes, and remove it.
+
+use crate::config::{Config, Device, Rule, Store};
+use crate::files::{file_name, same_name_key};
+use crate::i18n::Msg;
+use crate::known::Known;
+use crate::library::Index;
+use crate::state::{State, Task};
+use crate::sync::{connected, device_folder, At};
+use crate::tools::Env;
+use crate::transcode::{prepare, Rates};
+use crate::{mtp, usb};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+/// Bytes of an average song of four minutes, for songs that were not downloaded yet.
+fn guess(bitrate: u32) -> u64 {
+    // A download itself has 256 kbps at most.
+    u64::from(bitrate.min(256)) * 1000 / 8 * 240
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Space {
+    pub device: String,
+    /// What the rules of this device need together.
+    pub needs: u64,
+    /// What OffSync put there for these rules already.
+    pub filled: u64,
+    /// For each rule of this device: playlist and size.
+    pub rules: Vec<(String, u64)>,
+}
+
+pub struct Rules<'a> {
+    pub env: &'a Env,
+    pub state: &'a State,
+    pub store: &'a Store,
+    pub rates: &'a Rates,
+    pub known: &'a Known,
+}
+
+impl Rules<'_> {
+    fn size(
+        &self,
+        cfg: &Config,
+        device: &Device,
+        rule: &Rule,
+        counts: &HashMap<String, u32>,
+    ) -> u64 {
+        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let dir = cfg.rule_dir(rule, &self.env.home);
+        let index = dir.as_deref().map(Index::load).unwrap_or_default();
+        let listed = index.playlists.get(&rule.id).map(Vec::len);
+        let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize)).unwrap_or(0);
+        let songs = if rule.limit == 0 { all } else { all.min(rule.limit as usize) };
+        let mut files =
+            dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
+        files.truncate(songs);
+        let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
+        let missing = (songs - files.len()) as u64;
+        ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(device.bitrate)
+    }
+
+    /// How much room the rules of these settings take on each device. `counts`: songs in a playlist
+    /// that was not downloaded yet.
+    pub fn space(&self, cfg: &Config, counts: &HashMap<String, u32>) -> Vec<Space> {
+        cfg.devices
+            .iter()
+            .map(|device| {
+                let key = device.key();
+                let of = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
+                let filled = of.clone().filter_map(|r| {
+                    self.known.filled(&key, &device_folder(device, r)?.to_string_lossy())
+                });
+                let filled = filled.map(|f| f.bytes).sum();
+                let rules: Vec<_> =
+                    of.map(|r| (r.id.clone(), self.size(cfg, device, r, counts))).collect();
+                Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules }
+            })
+            .collect()
+    }
+
+    /// Remove a rule. Files go only when the user asked for that, and only those of OffSync. When
+    /// that fails, the rule stays.
+    pub fn remove(
+        &self,
+        playlist: &str,
+        device: &str,
+        on_device: bool,
+        downloads: bool,
+    ) -> Result<Config, Msg> {
+        let busy = || Msg::new("rule.busy");
+        let _sync = self.state.start(Task::Sync).ok_or_else(busy)?;
+        let _download = self.state.start(Task::Download).ok_or_else(busy)?;
+        let mut cfg = self.store.load();
+        let at = cfg.playlists.iter().position(|r| r.id == playlist && r.device == device);
+        let Some(at) = at else {
+            return Ok(cfg);
+        };
+        let rule = cfg.playlists.remove(at);
+        // Another device can still need the downloads. Say so before anything is removed.
+        if downloads && cfg.playlists.iter().any(|r| r.id == rule.id) {
+            return Err(Msg::new("rule.shared"));
+        }
+        if on_device {
+            self.clear_device(&cfg, &rule)?;
+        }
+        if downloads {
+            self.clear_downloads(&cfg, &rule)?;
+        }
+        self.store.save(&cfg).map_err(|_| Msg::new("save.failed"))?;
+        self.state.set_broken(playlist, device, None);
+        if cfg.playlists.iter().all(|r| r.id != playlist) {
+            self.state.set_broken(playlist, "", None);
+        }
+        self.state.note(Msg::new("rule.removed").with("name", &rule.name));
+        Ok(cfg)
+    }
+
+    /// Forget that a folder was filled before, so that the next sync makes it again.
+    pub fn start_again(&self, playlist: &str, device: &str) {
+        let cfg = self.store.load();
+        let paired = cfg.devices.iter().find(|d| d.key() == device);
+        let rule = cfg.playlists.iter().find(|r| r.id == playlist && r.device == device);
+        let folder = paired.zip(rule).and_then(|(d, r)| device_folder(d, r));
+        if let Some(folder) = folder {
+            self.known.forget(device, &folder.to_string_lossy());
+        }
+        self.state.set_broken(playlist, device, None);
+    }
+
+    fn clear_device(&self, cfg: &Config, rule: &Rule) -> Result<(), Msg> {
+        let absent = || Msg::new("rule.connect_first");
+        let wants = |d: &Device| d.key() == rule.device;
+        let target = connected(self.env, self.state, cfg, &wants).pop().ok_or_else(absent)?;
+        let folder = device_folder(&target.device, rule)
+            .ok_or_else(|| Msg::new("sync.bad_folder").with("name", &rule.name))?;
+        let shown = folder.to_string_lossy();
+        // Older settings could give two playlists the same folder.
+        let shared = cfg.playlists.iter().filter(|r| r.device == rule.device).any(|r| {
+            device_folder(&target.device, r)
+                .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
+        });
+        if shared {
+            return Err(Msg::new("rule.shared"));
+        }
+        let removed = match &target.at {
+            At::Disk(path) => {
+                usb::clear(path, &folder).ok_or_else(|| Msg::new("rule.not_cleared"))?
+            }
+            At::Watch(watch) => mtp::clear(self.env, watch, &shown)?,
+        };
+        self.known.forget(&rule.device, &shown);
+        self.say_cleared(&target.device.name, removed);
+        Ok(())
+    }
+
+    fn clear_downloads(&self, cfg: &Config, rule: &Rule) -> Result<(), Msg> {
+        let dir = cfg
+            .rule_dir(rule, &self.env.home)
+            .ok_or_else(|| Msg::new("rip.bad_folder").with("name", &rule.name))?;
+        let removed = clear_folder(&dir, &rule.id).ok_or_else(|| Msg::new("rule.not_cleared"))?;
+        self.say_cleared(&file_name(&dir), removed);
+        Ok(())
+    }
+
+    fn say_cleared(&self, place: &str, count: usize) {
+        self.state.note(Msg::new("rule.cleared").with("target", place).with("count", count));
+    }
+}
+
+/// Remove the downloads that OffSync made for a playlist and that no other playlist in this folder has.
+fn clear_folder(dir: &Path, playlist: &str) -> Option<usize> {
+    if !dir.is_dir() {
+        return Some(0);
+    }
+    let mut index = Index::load(dir);
+    let names = index.update(playlist, &[]);
+    index.playlists.remove(playlist);
+    let mut removed = 0;
+    for name in names {
+        match fs::remove_file(dir.join(&name)) {
+            Ok(()) => removed += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+        index.made.remove(&name);
+    }
+    index.save(dir).ok()?;
+    Some(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::known::Room;
+    use std::path::PathBuf;
+
+    struct World {
+        dir: tempfile::TempDir,
+        env: Env,
+        state: State,
+        store: Store,
+        rates: Rates,
+        known: Known,
+    }
+
+    impl World {
+        fn new(cfg: &Config) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let env = Env { home: dir.path().into(), data: dir.path().into(), bins: vec![] };
+            let store = Store { path: dir.path().join("c.json"), older: dir.path().join("d.json") };
+            store.save(cfg).unwrap();
+            World {
+                env,
+                state: State::new(dir.path().join("x.log")),
+                store,
+                rates: Rates::default(),
+                known: Known::load(dir.path().join("known.json")),
+                dir,
+            }
+        }
+        fn rules(&self) -> Rules<'_> {
+            Rules {
+                env: &self.env,
+                state: &self.state,
+                store: &self.store,
+                rates: &self.rates,
+                known: &self.known,
+            }
+        }
+        fn downloads(&self) -> PathBuf {
+            let music = self.dir.path().join("Music/OffSync/Calm");
+            fs::create_dir_all(&music).unwrap();
+            for n in ["a.m4a", "b.m4a", "mine.m4a"] {
+                fs::write(music.join(n), "12345").unwrap();
+            }
+            fs::write(
+                music.join(".shokz-sync-index.json"),
+                r#"{"files":{"a":"a.m4a","b":"b.m4a","m":"mine.m4a"},
+                    "playlists":{"PL-a":["a","b","m"],"PL-other":["b"]},"made":["a.m4a","b.m4a"]}"#,
+            )
+            .unwrap();
+            music
+        }
+    }
+
+    fn config() -> Config {
+        let device = Device {
+            kind: "mass".into(),
+            name: "Not there".into(),
+            uuid: "U-1".into(),
+            bitrate: 128,
+            ..Device::default()
+        };
+        let rule = |id: &str, folder: &str| Rule {
+            name: folder.into(),
+            id: id.into(),
+            device: device.key(),
+            folder: folder.into(),
+            rip_dir: folder.into(),
+            ..Rule::default()
+        };
+        Config {
+            playlists: vec![rule("PL-a", "Calm"), rule("PL-new", "New")],
+            devices: vec![device.clone()],
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn the_size_of_a_choice_is_known_before_a_download() {
+        let mut cfg = config();
+        let w = World::new(&cfg);
+        w.downloads();
+        w.known.fill("mass:U-1", "Calm", "PL-a", 7);
+        w.known.saw("mass:U-1", Room { free: 1, total: 2 });
+        let counts = HashMap::from([("PL-new".to_string(), 10)]);
+        let song = 128_000 / 8 * 240;
+        let space = &w.rules().space(&cfg, &counts)[0];
+        assert_eq!((space.needs, space.filled), (15 + 10 * song, 7));
+        cfg.playlists[0].limit = 1;
+        cfg.playlists[1].limit = 3;
+        cfg.devices[0].bitrate = 256;
+        assert_eq!(w.rules().space(&cfg, &counts)[0].needs, 5 + 3 * song * 2);
+    }
+
+    #[test]
+    fn without_a_checkbox_files_stay() {
+        let w = World::new(&config());
+        let music = w.downloads();
+        let cfg = w.rules().remove("PL-a", "mass:U-1", false, false).unwrap();
+        assert_eq!((cfg.playlists.len(), &w.store.load()), (1, &cfg));
+        assert!(music.join("a.m4a").exists());
+    }
+
+    #[test]
+    fn only_downloads_of_offsync_go_that_no_other_playlist_has() {
+        let w = World::new(&config());
+        let music = w.downloads();
+        w.rules().remove("PL-a", "mass:U-1", false, true).unwrap();
+        let left = |n: &str| music.join(n).exists();
+        assert!(!left("a.m4a") && left("b.m4a") && left("mine.m4a"));
+    }
+
+    #[test]
+    fn a_rule_stays_when_its_files_cannot_be_removed() {
+        let mut cfg = config();
+        let twin = Rule { device: "mtp:1".into(), ..cfg.playlists[0].clone() };
+        cfg.playlists.push(twin);
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let refused = |on_device, downloads| {
+            w.rules().remove("PL-a", "mass:U-1", on_device, downloads).unwrap_err().key
+        };
+        assert_eq!(refused(true, false), "rule.connect_first");
+        assert_eq!(refused(false, true), "rule.shared");
+        let running = w.state.start(Task::Sync);
+        assert_eq!(refused(false, false), "rule.busy");
+        drop(running);
+        assert_eq!(w.store.load().playlists.len(), 3);
+        assert!(music.join("a.m4a").exists());
+    }
+}

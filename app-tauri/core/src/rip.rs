@@ -9,6 +9,7 @@ use crate::session::Session;
 use crate::state::{Running, State, Task};
 use crate::tools::Env;
 use crate::ytm::{tracks, Browse, Track};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +21,8 @@ pub struct Rip<'a> {
     pub session: &'a Session,
     /// Between two downloads, to be easy on YouTube.
     pub pause: Duration,
+    /// Started by OffSync itself: only say what changed, and leave songs that failed today.
+    pub quiet: bool,
 }
 
 fn part_name(track: &Track) -> String {
@@ -95,14 +98,27 @@ impl Rip<'_> {
         done.then_some(last)
     }
 
-    fn playlist(&self, cfg: &Config, rule: &Rule, web: &mut dyn Browse, running: &Running) -> bool {
+    /// Returns true when the playlist or its downloads changed. `limit`: only the first songs; 0 = all.
+    fn playlist(
+        &self,
+        cfg: &Config,
+        rule: &Rule,
+        limit: usize,
+        web: &mut dyn Browse,
+        running: &Running,
+    ) -> bool {
         let name = &rule.name;
         let listed = match tracks(web, &rule.id) {
-            Ok(t) => t,
+            Ok(t) => {
+                self.state.set_broken(&rule.id, "", None);
+                t
+            }
             Err(why) => {
-                self.state.note(
-                    Msg::new("rip.skipped").with("name", name).with("why", why.text(&cfg.language)),
-                );
+                let said = why.text(&cfg.language);
+                let news = self.state.set_broken(&rule.id, "", Some(why));
+                if news || !self.quiet {
+                    self.state.note(Msg::new("rip.skipped").with("name", name).with("why", said));
+                }
                 return false;
             }
         };
@@ -117,7 +133,9 @@ impl Rip<'_> {
         for (id, path) in &found {
             index.files.insert(id.clone(), file_name(path));
         }
+        let before = index.playlists.get(&rule.id).cloned();
         let mut gone = index.update(&rule.id, &songs);
+        let changed = before.as_ref() != index.playlists.get(&rule.id);
         // YouTube does not play these now, so they could not be downloaded again.
         let stays = |stem: &str| {
             listed.unplayable.iter().any(|t| {
@@ -136,8 +154,12 @@ impl Rip<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         }
-        let missing: Vec<&Track> =
-            songs.iter().filter(|t| !found.contains_key(&t.video_id)).collect();
+        let missing: Vec<&Track> = songs
+            .iter()
+            .take(if limit == 0 { usize::MAX } else { limit })
+            .filter(|t| !found.contains_key(&t.video_id))
+            .filter(|t| !self.quiet || !self.state.failed_lately(&t.video_id))
+            .collect();
         let (mut fresh, mut failed, mut present) = (0, 0, found.len());
         let lent = if missing.is_empty() { None } else { self.session.lend().ok() };
         for (i, track) in missing.iter().enumerate() {
@@ -171,9 +193,16 @@ impl Rip<'_> {
                     let _ = index.save(&dir);
                 }
                 None if running.cancelled() => break,
-                None => failed += 1,
+                None => {
+                    self.state.failed(&track.video_id);
+                    failed += 1;
+                }
             }
             std::thread::sleep(self.pause);
+        }
+        let news = fresh + removed + failed > 0;
+        if self.quiet && !news {
+            return changed;
         }
         self.state.note(
             Msg::new("rip.done")
@@ -183,35 +212,43 @@ impl Rip<'_> {
                 .with("removed", removed)
                 .with("failed", failed),
         );
-        true
+        changed || fresh + removed > 0
     }
 
-    /// Returns false when nothing was started.
-    pub fn run(&self, web: &mut dyn Browse) -> bool {
-        if !self.session.signed_in() {
-            self.state.note(Msg::new("yt.signed_out"));
-            return false;
-        }
-        let Some(running) = self.state.start(Task::Download) else {
-            return false;
-        };
+    /// `None` when nothing was started; otherwise, is there something new for the devices?
+    pub fn run(&self, web: &mut dyn Browse) -> Option<bool> {
         let cfg = self.store.load();
-        let mut any = false;
-        for rule in cfg.playlists.iter().filter(|r| r.enabled) {
+        let rules: Vec<&Rule> = cfg.playlists.iter().filter(|r| r.enabled).collect();
+        if !self.session.signed_in() {
+            let why = Msg::new("yt.signed_out");
+            let mut news = false;
+            for rule in &rules {
+                news |= self.state.set_broken(&rule.id, "", Some(why.clone()));
+            }
+            if news || !self.quiet {
+                self.state.note(why);
+            }
+            return None;
+        }
+        let running = self.state.start(Task::Download)?;
+        let mut changed = false;
+        let mut done = HashSet::new();
+        for rule in &rules {
             if running.cancelled() {
                 break;
             }
-            any |= self.playlist(&cfg, rule, web, &running);
+            if !done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
+                continue;
+            }
+            // Two devices can want a different part of the same playlist.
+            let limits = || rules.iter().filter(|r| r.id == rule.id).map(|r| r.limit);
+            let limit = if limits().any(|l| l == 0) { 0 } else { limits().max().unwrap_or(0) };
+            changed |= self.playlist(&cfg, rule, limit as usize, web, &running);
         }
         if running.cancelled() {
             self.state.note(Msg::new("rip.stopped"));
-        } else if any {
-            // Read again: the window may have changed something meanwhile.
-            let mut fresh = self.store.load();
-            fresh.last_rip = jiff::Timestamp::now().as_second().to_string();
-            let _ = self.store.save(&fresh);
         }
-        true
+        Some(changed)
     }
 }
 
@@ -287,6 +324,7 @@ mod tests {
             store: &store,
             session: &session,
             pause: Duration::ZERO,
+            quiet: false,
         };
         let page = first(vec![
             item("video-0001", "Old", "Band"),
@@ -295,7 +333,7 @@ mod tests {
             item("video-fail", "Broken", "Band"),
             item("", "Dead", "Band"),
         ]);
-        assert!(rip.run(&mut Pages(vec![Ok(page)])));
+        assert_eq!(rip.run(&mut Pages(vec![Ok(page.clone())])), Some(true));
         let mut names: Vec<String> = fs::read_dir(&music)
             .unwrap()
             .flatten()
@@ -315,7 +353,12 @@ mod tests {
             ]
         );
         assert_eq!(state.keys(), ["rip.done"]);
-        assert!(!store.load().last_rip.is_empty());
+        // By itself: nothing new, no second try of what failed, and no message.
+        let quiet = Rip { quiet: true, ..rip };
+        let calls = || fs::read_to_string(dir.path().join("calls")).unwrap().lines().count();
+        let before = calls();
+        assert_eq!(quiet.run(&mut Pages(vec![Ok(page)])), Some(false));
+        assert_eq!((calls(), state.keys().len()), (before, 1));
         let seen = fs::read_to_string(dir.path().join("seen-cookies")).unwrap();
         assert!(seen.contains("made-up"));
         assert!(!env.data.join("private-tmp/cookies").exists());
@@ -340,11 +383,39 @@ mod tests {
             store: &store,
             session: &session,
             pause: Duration::ZERO,
+            quiet: false,
         };
         for answer in [Err(Msg::new("yt.offline")), Ok(first(vec![])), Ok(serde_json::json!({}))] {
-            rip.run(&mut Pages(vec![answer]));
+            assert_eq!(rip.run(&mut Pages(vec![answer])), Some(false));
+            assert!(state.is_broken("PL-made-up", ""));
         }
         assert!(music.join("Band - Left.m4a").exists());
-        assert!(store.load().last_rip.is_empty());
+        session.sign_out().unwrap();
+        assert_eq!(rip.run(&mut Pages(vec![])), None);
+        assert_eq!(state.view("en").broken[0].why, Msg::new("yt.signed_out").text("en"));
+    }
+
+    #[test]
+    fn only_the_first_songs_are_downloaded_and_the_rest_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), true);
+        let mut cfg = store.load();
+        cfg.playlists[0].limit = 1;
+        store.save(&cfg).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: false,
+        };
+        let songs = |ids: &[&str]| first(ids.iter().map(|i| item(i, i, "Band")).collect());
+        rip.run(&mut Pages(vec![Ok(songs(&["video-0001", "video-0002"]))]));
+        let music = dir.path().join("Music/OffSync/Calm");
+        let count = || crate::files::audio_files(&music).len();
+        assert_eq!(count(), 1);
+        rip.run(&mut Pages(vec![Ok(songs(&["video-0002", "video-0001"]))]));
+        assert_eq!(count(), 2);
     }
 }

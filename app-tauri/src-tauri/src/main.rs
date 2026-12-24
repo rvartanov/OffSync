@@ -4,22 +4,28 @@
 mod commands;
 mod keychain;
 
+use offsync_core::config::Config;
 use offsync_core::config::Store;
-use offsync_core::device::{find_volume, mount_points, volumes, Volume};
+use offsync_core::device::{
+    find_volume, is_paired_watch, mount_points, volumes, watch_on_usb, Volume,
+};
 use offsync_core::i18n::Msg;
+use offsync_core::known::{Known, Room};
 use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
 use offsync_core::rip::Rip;
+use offsync_core::rules::Rules;
 use offsync_core::session::Session;
 use offsync_core::state::{State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
 use offsync_core::ytm::Web;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
 #[derive(Default)]
@@ -36,7 +42,10 @@ pub struct App {
     pub store: Store,
     pub session: Session,
     pub rates: Rates,
+    pub known: Known,
     devices: Mutex<Devices>,
+    /// A playlist changed since the last automatic sync.
+    news: AtomicBool,
 }
 
 pub type Shared = Arc<App>;
@@ -68,7 +77,9 @@ impl App {
             },
             session: Session::new(Box::new(keychain::Keychain), &data),
             rates: Rates::default(),
+            known: Known::load(data.join("known.json")),
             devices: Mutex::default(),
+            news: AtomicBool::new(false),
             env: Env { home, data, bins },
         };
         Ok(Some((app, lock)))
@@ -80,22 +91,68 @@ impl App {
 
     pub fn look_for_volumes(&self) {
         let found = volumes();
+        for d in &self.store.load().devices {
+            if let Some(v) = find_volume(d, &found).filter(|_| d.kind == "mass") {
+                self.known.saw(&d.key(), Room { free: v.free, total: v.total });
+            }
+        }
         self.devices().volumes = found;
+    }
+
+    /// Look at the watch itself, which other programs then cannot use for a moment.
+    pub fn look_for_watch(&self) {
+        let (watch, error) = match offsync_core::mtp::detect(&self.env) {
+            Ok(w) => (w, None),
+            Err(e) => (None, Some(e)),
+        };
+        if let Some((w, (free, total))) =
+            watch.as_ref().and_then(|w| Some((w, w.free.zip(w.total)?)))
+        {
+            let cfg = self.store.load();
+            for d in cfg.devices.iter().filter(|d| d.kind == "mtp" && is_paired_watch(d, w)) {
+                self.known.saw(&d.key(), Room { free, total });
+            }
+        }
+        let mut d = self.devices();
+        d.watch = watch;
+        d.watch_error = error;
+    }
+
+    pub fn rules(&self) -> Rules<'_> {
+        Rules {
+            env: &self.env,
+            state: &self.state,
+            store: &self.store,
+            rates: &self.rates,
+            known: &self.known,
+        }
+    }
+
+    /// Settings from the window, with folders for the rules that are new.
+    pub fn save(&self, cfg: Config) -> std::io::Result<Config> {
+        let mut cfg = cfg.tidy();
+        cfg.name_folders(|device, folder, playlist| {
+            self.known.filled(device, folder).is_some_and(|f| f.playlist != playlist)
+        });
+        self.store.save(&cfg)?;
+        Ok(cfg)
     }
 
     pub fn lang(&self) -> String {
         self.store.load().language
     }
 
-    pub fn download(&self) {
+    /// `quiet`: OffSync started this itself. Returns true when there is something new for the devices.
+    pub fn download(&self, quiet: bool) -> bool {
         let rip = Rip {
             env: &self.env,
             state: &self.state,
             store: &self.store,
             session: &self.session,
             pause: Duration::from_millis(1200),
+            quiet,
         };
-        rip.run(&mut Web::new(&self.session, &self.lang()));
+        rip.run(&mut Web::new(&self.session, &self.lang())).unwrap_or(false)
     }
 
     pub fn sync(&self, how: How) {
@@ -105,6 +162,7 @@ impl App {
             store: &self.store,
             session: &self.session,
             rates: &self.rates,
+            known: &self.known,
         };
         sync.run(&mut Web::new(&self.session, &self.lang()), how);
         self.look_for_volumes();
@@ -122,50 +180,72 @@ impl App {
         }
     }
 
-    /// Sync a paired disk when it is connected.
-    fn watch_disks(&self) {
-        let mut known: HashSet<PathBuf> = mount_points().into_iter().collect();
-        self.look_for_volumes();
-        let mut waiting = false;
+    /// The paired devices that are connected and sync by themselves.
+    fn ready(&self, cfg: &Config, watch: bool) -> BTreeSet<String> {
+        let volumes = &self.devices().volumes;
+        cfg.devices
+            .iter()
+            .filter(|d| d.enabled && d.auto_sync)
+            .filter(|d| if d.kind == "mtp" { watch } else { find_volume(d, volumes).is_some() })
+            .map(|d| d.key())
+            .collect()
+    }
+
+    /// Follow the playlists and download what is new, unless automatic sync is paused.
+    fn follow_playlists(&self) {
+        const EVERY: Duration = Duration::from_secs(15 * 60);
+        let mut looked: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_secs(4));
-            let now: HashSet<PathBuf> = mount_points().into_iter().collect();
-            if now != known {
-                self.look_for_volumes();
-                let cfg = self.store.load();
-                let paired = cfg.devices.iter().any(|d| {
-                    d.kind == "mass"
-                        && d.enabled
-                        && find_volume(d, &self.devices().volumes)
-                            .is_some_and(|v| !known.contains(&v.path))
-                });
-                if paired && cfg.paused {
-                    self.state.note(Msg::new("sync.paused"));
+            let cfg = self.store.load();
+            let due = looked.is_none_or(|at| at.elapsed() >= EVERY);
+            if due && cfg.live && !cfg.paused && !cfg.playlists.is_empty() {
+                looked = Some(Instant::now());
+                if self.download(true) {
+                    self.news.store(true, Ordering::Relaxed);
                 }
-                // A sync that is still busy, with a watch for example, goes first.
-                waiting |= paired && !cfg.paused;
-                known = now;
             }
-            if waiting && !self.state.running(Task::Sync) {
-                waiting = false;
-                self.sync(How::Player);
-            }
+            std::thread::sleep(Duration::from_secs(10));
         }
     }
 
-    fn download_daily(&self) {
+    /// Sync a paired device when it is connected, and again when its playlists changed, unless
+    /// automatic sync is paused.
+    fn follow_devices(&self) {
+        let mut mounted: HashSet<PathBuf> = mount_points().into_iter().collect();
+        self.look_for_volumes();
+        let cfg = self.store.load();
+        let watches =
+            |cfg: &Config| cfg.devices.iter().any(|d| d.kind == "mtp" && d.enabled && d.auto_sync);
+        // What was connected before OffSync started waits for "Sync now" or for a new song.
+        let mut before = self.ready(&cfg, watches(&cfg) && watch_on_usb());
+        let mut waiting = BTreeSet::new();
         loop {
-            let cfg = self.store.load();
-            let last: i64 = cfg.last_rip.parse().unwrap_or(0);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let due = now - last > 24 * 3600;
-            if cfg.daily_rip && due && !cfg.playlists.is_empty() && self.session.signed_in() {
-                self.download();
+            std::thread::sleep(Duration::from_secs(4));
+            let now: HashSet<PathBuf> = mount_points().into_iter().collect();
+            if now != mounted {
+                self.look_for_volumes();
+                mounted = now;
             }
-            std::thread::sleep(Duration::from_secs(3600));
+            let cfg = self.store.load();
+            let ready = self.ready(&cfg, watches(&cfg) && watch_on_usb());
+            let fresh: Vec<String> = ready.difference(&before).cloned().collect();
+            if !fresh.is_empty() && cfg.paused {
+                self.state.note(Msg::new("sync.paused"));
+            }
+            waiting.extend(fresh);
+            if self.news.swap(false, Ordering::Relaxed) {
+                waiting.extend(ready.iter().cloned());
+            }
+            waiting.retain(|d| ready.contains(d));
+            before = ready;
+            if cfg.paused {
+                waiting.clear();
+            }
+            // A sync or a removal that is still busy goes first.
+            if !waiting.is_empty() && !self.state.running(Task::Sync) {
+                let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
+                self.sync(How::Only(&devices));
+            }
         }
     }
 }
@@ -197,11 +277,11 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
-            let (disks, daily) = (app.clone(), app);
-            std::thread::spawn(move || disks.watch_disks());
+            let devices = app.clone();
+            std::thread::spawn(move || devices.follow_devices());
             std::thread::spawn(move || {
-                daily.tidy_up();
-                daily.download_daily();
+                app.tidy_up();
+                app.follow_playlists();
             });
             Ok(())
         })
@@ -213,6 +293,9 @@ fn main() {
             commands::fetch_playlists,
             commands::list_folders,
             commands::pick_folder,
+            commands::space,
+            commands::remove_rule,
+            commands::repair_rule,
             commands::start,
             commands::stop,
             commands::open_login,

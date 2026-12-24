@@ -13,25 +13,38 @@ of MegaVibe, and not affiliated with YouTube or Google.
 1. **Sign in** (Playlists): a separate YouTube window opens. The sign-in goes to the keychain of the
    computer. macOS can ask whether OffSync may use the keychain; choose "Always allow". Does Google
    refuse the window? Then use Settings, "Take over the sign-in from Chrome".
-2. **Choose playlists**: fetch them, tick the ones you want, and choose player, watch or both. Under
-   "Folders and bitrate" each playlist can have its own folders and bitrate.
-3. **Pair the device** (Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
-   only writes to a paired device, recognised by its own number.
-4. **Download**, then **Preview** to see what a sync would add and remove, then **Sync now**.
+2. **Pair the device** (Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
+   only writes to a paired device, recognised by its own number. Each device has its own bitrate, and
+   switches for "Sync when connected" and, for a player, "Eject after the sync".
+3. **Make a rule** (Playlists): choose a playlist and a device, and if you like only the first tracks.
+   OffSync estimates the size and says whether it fits before you save. The folders get the name of the
+   playlist; the folder for all downloads is in Settings.
+4. **Download**, then **Preview** (Devices) to see what a sync would add and remove, then **Sync now**.
 
 After that:
 
-- A paired USB player syncs by itself when you connect it while OffSync is open, and is ejected
-  afterwards. Both can be switched off. A watch syncs with "Sync now".
-- New tracks are downloaded once a day while OffSync is open. This can be switched off.
+- While OffSync is open it looks at the playlists every 15 minutes, downloads new tracks and brings
+  connected devices up to date. "Follow playlists" in Settings switches that off.
+- A paired USB player syncs when you connect it, and is ejected afterwards. For a watch, syncing when
+  connected is off until you switch it on.
+- "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
+  keep working.
+- Changing the bitrate of a device asks whether to convert the music that is there, or to use it for
+  new tracks only.
+- A rule that cannot work now stays, and says why: the playlist is empty, gone or not completely
+  readable, you are signed out, or its folder disappeared from the device. Then nothing is removed.
+  Try it again, change it or remove it.
 - Close Garmin Express before you sync a watch: only one program can use it at a time.
 
 ## What it removes, and what it leaves alone
 
 - On a device, OffSync removes or replaces only music that it put there itself. Other music stays,
   also when it has the name of a track; that track is then not copied, and OffSync says so.
-- At the first sync to a folder there is no list yet of what OffSync put there. Then a file counts as
-  its own when a file of the same name is in the download folder. Look at the preview first.
+- What is on the device before OffSync's first sync is not its own, whatever its name. The first sync
+  of a rule to a folder that OffSync filled before, for example with an earlier version, removes
+  nothing either.
+- Removing a rule leaves all files, unless you tick that OffSync also deletes its own files on the
+  device or its own downloads.
 - Nothing is removed when a playlist cannot be read completely, or was never downloaded to this
   folder. A track that is still in the playlist stays, also when its download is gone.
 - On the computer everything stays, unless "Remove downloads of tracks that left a playlist" is on.
@@ -50,6 +63,9 @@ After that:
 
 Settings of the older sync script (`~/.config/shokz-sync/config.json`) are read once and never
 changed. Do not use that script and OffSync at the same time.
+
+Settings from before the sync rules become rules by themselves, one for each playlist and device. The
+old file stays next to the new one as `config.before-rules.json`.
 
 ## Build
 

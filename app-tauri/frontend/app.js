@@ -2,7 +2,7 @@
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
 const VIEWS = ['playlists', 'devices', 'settings', 'log'];
-const RATES = [128, 192, 256]; // 256 is the download as it is
+const RATES = [128, 192, 256, 320]; // 320 is the download as it is
 
 const texts = {};
 let cfg = null;
@@ -10,6 +10,7 @@ let status = null;
 let remote = [];
 let remoteNote = null; // a key of the catalogue, or a message from the core
 let fetching = false;
+let space = []; // for each device what its rules need
 
 function t(key, values = {}) {
   const text = (texts[cfg ? cfg.language : 'nl'] || {})[key];
@@ -81,97 +82,230 @@ function showView() {
   if (now === 'devices' && !looked) { looked = true; findDevices(); }
 }
 
-// ---------- Playlists ----------
+// ---------- Room ----------
 
-function rateOptions(select, withDefault) {
-  const options = RATES.map((r) => el('option', {
-    value: String(r),
-    textContent: r === 256 ? t('rate.original') : t('rate.kbps', { rate: r }),
-  }));
-  if (withDefault) options.unshift(el('option', { value: '0', textContent: t('rules.device_default') }));
-  select.replaceChildren(...options);
+/** How a rule names its device; the same as `Device::key` in the core. */
+const keyOf = (d) => `${d.kind}:${(d.kind === 'mtp' ? d.serial : d.uuid) || d.name}`;
+const deviceOf = (key) => cfg.devices.find((d) => keyOf(d) === key);
+function size(bytes) {
+  const [n, unit] = bytes >= 1e9 ? [bytes / 1e9, 'GB'] : [bytes / 1e6, 'MB'];
+  return `${new Intl.NumberFormat(cfg.language, { maximumFractionDigits: unit === 'GB' ? 1 : 0 }).format(n)} ${unit}`;
 }
-const inRates = (rate) => String(RATES.find((r) => rate <= r) || 256);
+const roomOf = (key) => {
+  const i = cfg.devices.findIndex((d) => keyOf(d) === key);
+  return status && status.paired[i] ? status.paired[i].room : null;
+};
+const counts = () => Object.fromEntries(remote.filter((p) => p.count).map((p) => [p.id, p.count]));
+const measure = (next) => invoke('space', { cfg: next, counts: counts() });
 
-function setRule(id, change) {
-  return save((c) => { const r = c.playlists.find((p) => p.id === id); if (r) change(r); });
+/** Says what is left on a device with these settings. `asked`: the size of the choice itself. */
+function sayRoom(node, key, spaces, asked) {
+  const s = spaces.find((x) => x.device === key);
+  const room = roomOf(key);
+  const values = { size: size(asked === undefined ? s.needs : asked), device: deviceOf(key).name };
+  const left = room ? room.free + s.filled - s.needs : 0;
+  node.className = room && left < 0 ? 'ds-banner ds-banner--warn' : 'ds-hint';
+  if (!room) node.textContent = t('room.unknown', values);
+  else if (left < 0) node.textContent = t('room.no_fit', { ...values, short: size(-left) });
+  else node.textContent = t('room.fits', { ...values, left: size(left) });
+}
+let measuring = 0;
+/** Only the last question gets its answer on the page. */
+async function showRoom(node, next, key, playlist) {
+  const mine = ++measuring;
+  node.className = 'ds-hint';
+  node.textContent = t('room.measuring');
+  try {
+    const spaces = await measure(next);
+    if (mine !== measuring) return;
+    const own = playlist && spaces.find((x) => x.device === key).rules.find(([id]) => id === playlist);
+    sayRoom(node, key, spaces, own ? own[1] : undefined);
+  } catch {
+    if (mine === measuring) node.textContent = t('error.generic');
+  }
 }
 
+let measured = '';
+async function measureAll() {
+  const now = JSON.stringify([cfg, counts(), status && [status.paired, status.sync.running, status.download.running]]);
+  if (now === measured) return;
+  measured = now;
+  try { space = await measure(cfg); } catch { return; }
+  renderStorage();
+  renderRules();
+}
+function renderStorage() {
+  $('storage-list').replaceChildren(...(cfg.devices.length ? cfg.devices.map((dev, i) => {
+    const key = keyOf(dev);
+    const room = roomOf(key);
+    const on = Boolean(status && status.paired[i] && status.paired[i].connected);
+    const card = el('div', { className: 'ds-card' },
+      el('div', { className: 'name', textContent: dev.name }), connectedMark(on));
+    if (room) {
+      const text = t('room.used', { used: size(room.total - room.free), free: size(room.free) });
+      card.append(el('meter', { min: 0, max: room.total, value: room.total - room.free, 'aria-label': `${dev.name}: ${text}` }),
+        el('p', { className: 'ds-hint', textContent: text }));
+    }
+    const s = space.find((x) => x.device === key);
+    if (s && s.rules.length) {
+      const note = el('p');
+      sayRoom(note, key, space);
+      card.append(note);
+    }
+    return card;
+  }) : [el('p', { className: 'ds-hint', textContent: t('dev.none') })]));
+}
+const connectedMark = (on) => el('span', {},
+  el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
+  t(on ? 'dev.connected' : 'dev.absent'));
+
+// ---------- Rules ----------
+
+function whyBroken(rule) {
+  if (!deviceOf(rule.device)) return t('rule.no_device');
+  const found = status ? status.broken.filter((b) => b.id === rule.id && (!b.device || b.device === rule.device)) : [];
+  return found.map((b) => b.why).join(' ');
+}
 function ruleCard(rule) {
-  const check = (field, label) => {
-    const input = el('input', { type: 'checkbox', checked: rule[field] });
-    input.onchange = async () => {
-      const on = input.checked;
-      if (!await setRule(rule.id, (r) => { r[field] = on; })) input.checked = !on;
-    };
-    return el('label', { className: 'ds-check' }, input, el('span', { textContent: t(label) }));
-  };
-  const field = (name, label) => {
-    const input = el('input', { type: 'text', className: 'ds-input', value: rule[name], autocomplete: 'off', required: true });
-    return [input, el('label', { className: 'ds-field' }, el('span', { className: 'ds-label', textContent: t(label) }), input)];
-  };
-  const [dest, destField] = field('dest_dir', 'rules.dest');
-  const [garmin, garminField] = field('garmin_dir', 'rules.garmin_dir');
-  const rate = el('select', { className: 'ds-select' });
-  rateOptions(rate, true);
-  rate.value = rule.bitrate ? inRates(rule.bitrate) : '0';
-  rate.onchange = () => setRule(rule.id, (r) => { r.bitrate = Number(rate.value); });
-  const saved = el('span', { className: 'ds-hint', role: 'status' });
-  const where = el('span', { className: 'ds-hint grow name', textContent: rule.source_dir || rule.rip_dir });
-  const browse = button(t('act.browse'), () => chooseFolder(rule.source_dir || cfg.rip_base, async (path) => {
-    if (await setRule(rule.id, (r) => { r.source_dir = path; })) where.textContent = path;
-  }), { 'aria-label': `${t('act.browse')} ${t('rules.source')}` });
-  const form = el('form', { className: 'fields' },
-    el('div', { className: 'ds-form-row' }, destField, garminField),
-    el('div', { className: 'line' }, el('button', { type: 'submit', className: 'ds-btn', textContent: t('act.save') }), saved),
-    el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
-    el('div', { className: 'line' }, el('span', { className: 'ds-label', textContent: t('rules.source') }), where, browse));
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const ok = await setRule(rule.id, (r) => { r.dest_dir = dest.value.trim(); r.garmin_dir = garmin.value.trim(); });
-    saved.textContent = ok ? t('act.saved') : '';
-  };
-  form.oninput = () => { saved.textContent = ''; };
-  return el('div', { className: 'ds-card' },
-    el('h3', { className: 'name', textContent: rule.name }),
-    el('div', { className: 'line' }, check('to_shokz', 'rules.shokz'), check('to_garmin', 'rules.garmin')),
-    el('details', { className: 'ds-collapsible' }, el('summary', { textContent: t('rules.folders') }), form));
+  const device = deviceOf(rule.device);
+  const s = space.find((x) => x.device === rule.device);
+  const own = s && s.rules.find(([id]) => id === rule.id);
+  const facts = [rule.limit ? t('rule.first', { count: rule.limit }) : t('rule.all'), own ? size(own[1]) : '',
+    device ? t('rate.kbps', { rate: device.bitrate }) : ''].filter(Boolean).join(' · ');
+  const name = `${rule.name} → ${device ? device.name : t('rule.nowhere')}`;
+  const why = whyBroken(rule);
+  const buttons = [
+    button(t('act.change'), () => openRule(rule), { 'aria-label': `${t('act.change')}: ${name}` }),
+    button(t('act.remove'), () => openRemove(rule), { 'aria-label': `${t('act.remove')}: ${name}` }),
+  ];
+  if (why && device) {
+    buttons.unshift(button(t('act.again'), async () => {
+      await ask('repair_rule', { id: rule.id, device: rule.device });
+      await refresh();
+    }, { 'aria-label': `${t('act.again')}: ${name}` }));
+  }
+  const card = el('div', { className: 'ds-card' },
+    el('h3', { className: 'name', textContent: name }),
+    el('p', { className: 'ds-hint', textContent: facts }));
+  if (why) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('rule.why', { why }) }));
+  card.append(el('div', { className: 'line' }, ...buttons));
+  return card;
 }
+let drawnRules = '';
 function renderRules() {
+  // Drawn again only after a change, so that a button keeps the focus.
+  const now = JSON.stringify([cfg, space, status && status.broken]);
+  if (now === drawnRules) return;
+  drawnRules = now;
   $('rules-none').hidden = cfg.playlists.length > 0;
   $('rules').replaceChildren(...cfg.playlists.map(ruleCard));
 }
 
-const chosen = (id) => cfg.playlists.some((r) => r.id === id);
+let editing = null; // the rule that is changed, or nothing for a new one
+let picked = null; // the playlist: { id, title }
+function draft() {
+  const next = structuredClone(cfg);
+  const device = $('rule-device').value;
+  const limit = Math.min(1e5, Math.max(0, Math.floor(Number($('rule-limit').value) || 0)));
+  if (!picked || !device) return null;
+  const same = (r) => r.id === editing.id && r.device === editing.device;
+  const rule = { ...(editing || { enabled: true }), name: picked.title, id: picked.id, device, limit };
+  // The core gives new folders. A playlist never takes over the folder of another one.
+  if (!editing || editing.id !== rule.id) Object.assign(rule, { folder: '', rip_dir: '', source_dir: '' });
+  if (editing && editing.device !== rule.device) rule.folder = '';
+  if (editing) next.playlists = next.playlists.map((r) => (same(r) ? rule : r));
+  else next.playlists.push(rule);
+  return { next, rule };
+}
+function ruleProblem(message) {
+  $('rule-problem').textContent = message;
+  $('rule-problem').hidden = !message;
+}
+function ruleChanged() {
+  ruleProblem('');
+  const made = draft();
+  $('rule-moves').hidden = !(editing && made && (editing.id !== made.rule.id || editing.device !== made.rule.device));
+  if (!made) { measuring++; $('rule-room').textContent = ''; return; }
+  showRoom($('rule-room'), made.next, made.rule.device, made.rule.id);
+}
 function renderRemote() {
   const query = $('search').value.trim().toLowerCase();
-  const shown = remote.filter((p) => p.title.toLowerCase().includes(query));
-  $('remote-tools').hidden = remote.length === 0;
-  $('remote-count').textContent = t('lists.count',
-    { shown: shown.length, all: remote.length, chosen: remote.filter((p) => chosen(p.id)).length });
-  const note = remoteNote || (remote.length === 0 ? 'lists.empty' : shown.length === 0 ? 'lists.no_match' : '');
-  $('remote-note').textContent = note ? t(note) : '';
+  // The playlist of a rule stays a choice, also when YouTube does not show it any more.
+  const all = picked && !remote.some((p) => p.id === picked.id) ? [{ ...picked, count: null }, ...remote] : remote;
+  const shown = all.filter((p) => p.title.toLowerCase().includes(query));
+  setText($('remote-note'), remoteNote ? t(remoteNote)
+    : all.length === 0 ? t('lists.empty')
+      : shown.length === 0 ? t('lists.no_match') : t('lists.count', { shown: shown.length, all: all.length }));
   $('remote').replaceChildren(...shown.map((p) => {
-    const input = el('input', { type: 'checkbox', checked: chosen(p.id) });
-    input.onchange = async () => {
-      const on = input.checked;
-      const folder = p.title.replace(/[/\\:*?"<>|]/g, '-').trim();
-      const ok = await save((c) => {
-        c.playlists = c.playlists.filter((r) => r.id !== p.id);
-        if (on) {
-          c.playlists.push({ name: p.title, id: p.id, rip_dir: folder, dest_dir: folder, garmin_dir: folder });
-        }
-      });
-      if (!ok) { input.checked = !on; return; }
-      renderRules();
-      $('remote-count').textContent = t('lists.count',
-        { shown: shown.length, all: remote.length, chosen: remote.filter((x) => chosen(x.id)).length });
-    };
+    const input = el('input', { type: 'radio', name: 'playlist', checked: Boolean(picked) && picked.id === p.id });
+    input.onchange = () => { picked = { id: p.id, title: p.title }; ruleChanged(); };
     const count = p.count ? ` · ${t('lists.tracks', { count: p.count })}` : '';
     return el('li', {}, el('label', { className: 'ds-check' }, input,
       el('span', {}, p.title, el('span', { className: 'ds-hint', textContent: count }))));
   }));
 }
+function openRule(rule) {
+  editing = rule || null;
+  picked = rule ? { id: rule.id, title: rule.name } : null;
+  $('rule-title').textContent = t(rule ? 'rule.change' : 'rules.new');
+  $('search').value = '';
+  const options = cfg.devices.map((d) => el('option', { value: keyOf(d), textContent: d.name }));
+  if (!rule || !deviceOf(rule.device)) options.unshift(el('option', { value: '', textContent: t('rule.choose_device') }));
+  $('rule-device').replaceChildren(...options);
+  $('rule-device').value = rule && deviceOf(rule.device) ? rule.device : (!rule && cfg.devices.length === 1 ? keyOf(cfg.devices[0]) : '');
+  $('rule-limit').value = rule && rule.limit ? rule.limit : '';
+  renderRemote();
+  ruleChanged();
+  if (cfg.devices.length === 0) ruleProblem(t('rule.pair_first'));
+  $('rule').showModal();
+}
+async function saveRule(e) {
+  e.preventDefault();
+  const made = draft();
+  if (!made) { ruleProblem(t(picked ? 'rule.need_device' : 'rule.need_playlist')); return; }
+  const twice = made.next.playlists.filter((r) => r.id === made.rule.id && r.device === made.rule.device).length > 1;
+  if (twice) { ruleProblem(t('rule.exists')); return; }
+  try {
+    cfg = await invoke('set_config', { cfg: made.next });
+  } catch (error) {
+    ruleProblem(t(String(error)));
+    return;
+  }
+  $('rule').close();
+  renderRules();
+  measureAll();
+  $('rule-new').focus();
+}
+
+let removing = null;
+function openRemove(rule) {
+  removing = rule;
+  $('remove-title').textContent = t('remove.title', { name: rule.name });
+  $('remove-device').checked = false;
+  $('remove-downloads').checked = false;
+  $('remove-problem').hidden = true;
+  $('remove').showModal();
+}
+function removeRule(e) {
+  e.preventDefault();
+  return busy($('remove-go'), 'remove.busy', async () => {
+    try {
+      cfg = await invoke('remove_rule', {
+        id: removing.id, device: removing.device,
+        onDevice: $('remove-device').checked, downloads: $('remove-downloads').checked,
+      });
+    } catch (error) {
+      $('remove-problem').textContent = t(String(error));
+      $('remove-problem').hidden = false;
+      return;
+    }
+    $('remove').close();
+    renderRules();
+    await refresh();
+    $('rule-new').focus();
+  });
+}
+
 async function fetchPlaylists() {
   if (fetching) return;
   fetching = true;
@@ -185,53 +319,97 @@ async function fetchPlaylists() {
   }
   fetching = false;
   renderRemote();
+  if ($('rule').open) ruleChanged();
+  measureAll();
 }
 
 // ---------- Devices ----------
 
+const inRates = (rate) => String(RATES.find((r) => rate <= r) || 320);
 const kindName = (kind) => t(kind === 'mtp' ? 'dev.watch' : 'dev.player');
-const gigabytes = (bytes) => t('dev.free', {
-  gb: new Intl.NumberFormat(cfg.language, { maximumFractionDigits: 1 }).format(bytes / 1e9),
-});
+const free = (bytes) => t('dev.free', { size: size(bytes) });
 function row(name, detail, ...end) {
   return el('div', { className: 'ds-card line' },
     el('div', { className: 'grow' }, el('div', { className: 'name', textContent: name }),
       el('div', { className: 'ds-hint', textContent: detail })), ...end);
 }
 async function pair(device) {
+  const watch = device.kind === 'mtp';
   await save((c) => {
-    c.devices = c.devices.filter((d) => d.kind !== device.kind);
-    c.devices.push({ enabled: true, ...device });
+    c.devices = c.devices.filter((d) => keyOf(d) !== keyOf(device));
+    c.devices.push({ enabled: true, bitrate: watch ? 192 : 320, auto_sync: !watch, auto_eject: !watch, ...device });
   });
   await refresh();
 }
 function pairButton(device, label) {
-  const same = cfg.devices.some((d) => d.kind === device.kind
-    && (device.kind === 'mtp' ? d.serial === device.serial : d.uuid === device.uuid && d.name === device.name));
-  return same ? el('span', { textContent: t('dev.is_paired') })
+  return deviceOf(keyOf(device)) ? el('span', { textContent: t('dev.is_paired') })
     : button(t(label), () => pair(device), { 'aria-label': `${t(label)}: ${device.name}` });
+}
+const changeDevice = (key, change) => save((c) => {
+  const d = c.devices.find((x) => keyOf(x) === key);
+  if (d) change(d);
+});
+
+let rating = null; // { key, rate, select }
+function openRate(key, select) {
+  const rate = Number(select.value);
+  rating = { key, rate, select };
+  $('rate-title').textContent = t('rate.title', { device: deviceOf(key).name, rate });
+  const next = structuredClone(cfg);
+  next.devices.find((d) => keyOf(d) === key).bitrate = rate;
+  showRoom($('rate-room'), next, key);
+  $('rate').showModal();
+}
+async function setRate(onlyNew) {
+  const { key, rate } = rating;
+  await changeDevice(key, (d) => { d.bitrate = rate; d.only_new = onlyNew; });
+  $('rate').close();
+}
+function deviceCard(dev, on) {
+  const key = keyOf(dev);
+  const check = (field, label) => {
+    const input = el('input', { type: 'checkbox', checked: dev[field] });
+    input.onchange = async () => {
+      const now = input.checked;
+      if (!await changeDevice(key, (d) => { d[field] = now; })) input.checked = !now;
+    };
+    return el('label', { className: 'ds-check' }, input, el('span', { textContent: t(label) }));
+  };
+  const rate = el('select', { className: 'ds-select' }, ...RATES.map((r) => el('option', {
+    value: String(r), textContent: t(r === 320 ? 'rate.original' : 'rate.kbps', { rate: r }),
+  })));
+  rate.value = inRates(dev.bitrate);
+  rate.onchange = () => openRate(key, rate);
+  const switches = [check('enabled', 'dev.use'), check('auto_sync', 'dev.auto_sync')];
+  if (dev.kind !== 'mtp') switches.push(check('auto_eject', 'dev.auto_eject'));
+  return el('div', { className: 'ds-card' },
+    el('div', { className: 'line' },
+      el('div', { className: 'grow' }, el('h3', { className: 'name', textContent: dev.name }),
+        el('div', { className: 'ds-hint', textContent: kindName(dev.kind) })),
+      connectedMark(on),
+      button(t('dev.unpair'), async () => {
+        await save((c) => { c.devices = c.devices.filter((d) => keyOf(d) !== key); });
+        await refresh();
+        $('find').focus();
+      }, { 'aria-label': `${t('dev.unpair')}: ${dev.name}` })),
+    el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
+    ...switches);
 }
 let drawn = '';
 function renderDevices() {
   // Drawn again only after a change, so that a button keeps the focus.
-  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes, status.watch, status.watch_error, status.connected]);
+  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes, status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
   if (now === drawn) return;
   drawn = now;
   const hint = (key) => el('p', { className: 'ds-hint', textContent: t(key) });
-  $('paired').replaceChildren(...(cfg.devices.length ? cfg.devices.map((dev, i) => {
-    const on = Boolean(status.connected[i]);
-    const input = el('input', { type: 'checkbox', checked: dev.enabled });
-    input.onchange = () => save((c) => { c.devices[i].enabled = input.checked; });
-    return row(dev.name, kindName(dev.kind),
-      el('span', {}, el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
-        t(on ? 'dev.connected' : 'dev.absent')),
-      el('label', { className: 'ds-check' }, input, el('span', { textContent: t('dev.use') })));
-  }) : [hint('dev.none')]));
-  $('disks').replaceChildren(...(status.volumes.length ? status.volumes.map((v) => row(v.name, gigabytes(v.free),
+  $('paired').replaceChildren(...(cfg.devices.length
+    ? cfg.devices.map((dev, i) => deviceCard(dev, Boolean(status.paired[i] && status.paired[i].connected)))
+    : [hint('dev.none')]));
+  $('disks').replaceChildren(...(status.volumes.length ? status.volumes.map((v) => row(v.name, free(v.free),
     pairButton({ kind: 'mass', name: v.name, uuid: v.uuid, serial: '' }, 'dev.pair_player'))) : [hint('dev.no_disk')]));
   const w = status.watch;
   $('watches').replaceChildren(w
-    ? row(w.label, w.free === null ? '' : gigabytes(w.free),
+    ? row(w.label, w.free === null ? '' : free(w.free),
       pairButton({ kind: 'mtp', name: w.label, uuid: '', serial: w.serial }, 'dev.pair_watch'))
     : hint(status.watch_error || 'dev.no_watch'));
 }
@@ -264,15 +442,11 @@ async function chooseFolder(start, callback) {
 
 // ---------- Settings and status ----------
 
-const SWITCHES = ['daily_rip', 'paused', 'auto_eject', 'prune_rip'];
+const SWITCHES = ['live', 'paused', 'prune_rip'];
 function renderSettings() {
   $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
-  ['bitrate_shokz', 'bitrate_garmin'].forEach((name) => {
-    rateOptions($(name), false);
-    $(name).value = inRates(cfg[name]);
-  });
 }
 async function renderVersions() {
   const list = await ask('versions') || [];
@@ -304,6 +478,8 @@ async function refresh() {
   if (!status.signed_in && wasSignedIn) { remote = []; remoteNote = null; renderRemote(); }
   wasSignedIn = status.signed_in;
   renderDevices();
+  renderRules();
+  measureAll();
 }
 
 function renderAll() {
@@ -315,6 +491,7 @@ function renderAll() {
   showView();
   renderSettings();
   renderRules();
+  renderStorage();
   renderRemote();
 }
 
@@ -331,6 +508,21 @@ $('logout').onclick = () => busy($('logout'), '', async () => { await ask('logou
 $('fetch').onclick = fetchPlaylists;
 $('search').oninput = renderRemote;
 $('find').onclick = findDevices;
+$('rule-new').onclick = () => openRule(null);
+$('rule-form').onsubmit = saveRule;
+$('rule-device').onchange = ruleChanged;
+$('rule-limit').oninput = ruleChanged;
+$('rule-cancel').onclick = () => $('rule').close();
+$('remove-form').onsubmit = removeRule;
+$('remove-cancel').onclick = () => $('remove').close();
+$('rate-all').onclick = () => setRate(false);
+$('rate-new').onclick = () => setRate(true);
+$('rate-cancel').onclick = () => $('rate').close();
+// Also after Escape: the choice goes back to what is saved.
+$('rate').onclose = () => {
+  const dev = deviceOf(rating.key);
+  if (dev) rating.select.value = inRates(dev.bitrate);
+};
 $('chrome').onclick = () => busy($('chrome'), '', async () => { await ask('import_chrome'); await refresh(); });
 $('update').onclick = () => busy($('update'), 'set.updating', async () => {
   const notes = await ask('check_updates') || [];
@@ -351,9 +543,6 @@ SWITCHES.forEach((name) => {
     const on = $(name).checked;
     if (!await save((c) => { c[name] = on; })) $(name).checked = !on;
   };
-});
-['bitrate_shokz', 'bitrate_garmin'].forEach((name) => {
-  $(name).onchange = () => save((c) => { c[name] = Number($(name).value); });
 });
 $('language').onchange = async () => {
   if (await save((c) => { c.language = $('language').value; })) { renderAll(); await refresh(); }

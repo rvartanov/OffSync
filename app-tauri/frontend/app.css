@@ -18,3 +18,9 @@ input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: va
 dialog { color: var(--ink); width: min(640px, 92vw); max-height: 86vh; overflow: auto; }
 dialog::backdrop { background: var(--ink); opacity: .45; }
 .folder { justify-content: flex-start; width: 100%; margin-top: var(--space-1); }
+.choices { border: 0; margin: 0 0 var(--space-3); padding: 0; min-width: 0; }
+.choices ul { max-height: 32vh; overflow: auto; margin: 0; }
+input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(--action); }
+.storage { width: 100%; max-width: calc(var(--content) + 32px); margin: 0 auto; padding: 0 16px; }
+.storage__list { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.storage meter { width: 100%; }
