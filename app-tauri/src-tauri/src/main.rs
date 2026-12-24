@@ -131,14 +131,17 @@ impl App {
         }
     }
 
-    /// Settings from the window, with folders for the rules that are new.
-    pub fn save(&self, cfg: Config) -> std::io::Result<Config> {
-        let mut cfg = cfg.tidy();
-        cfg.name_folders(|device, folder, playlist| {
+    /// Settings from the window, with folders for the rules that are new. `None` when the window had
+    /// an older copy.
+    pub fn save(&self, cfg: Config) -> std::io::Result<Option<Config>> {
+        let used = |device: &str, folder: &str, playlist: &str| {
             self.known.filled(device, folder).is_some_and(|f| f.playlist != playlist)
-        });
-        self.store.save(&cfg)?;
-        Ok(cfg)
+        };
+        let saved = self.store.replace(cfg, |c| c.name_folders(used))?;
+        if saved.as_ref().is_some_and(|c| c.paused) {
+            self.state.pause();
+        }
+        Ok(saved)
     }
 
     pub fn lang(&self) -> String {
@@ -247,7 +250,7 @@ impl App {
             // A sync or a removal that is still busy goes first.
             if !waiting.is_empty() && !self.state.running(Task::Sync) {
                 let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
-                self.sync(How::Only(&devices));
+                self.sync(How::Automatic(&devices));
             }
         }
     }

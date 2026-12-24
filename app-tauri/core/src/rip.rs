@@ -144,7 +144,7 @@ impl Rip<'_> {
         };
         gone.retain(|n| !stays(&Path::new(n).file_stem().unwrap_or_default().to_string_lossy()));
         let mut removed = 0;
-        if cfg.prune_rip {
+        if cfg.prune_rip && !running.cancelled() {
             for file in &gone {
                 removed += usize::from(fs::remove_file(dir.join(file)).is_ok());
                 index.made.remove(file);
@@ -230,7 +230,14 @@ impl Rip<'_> {
             }
             return None;
         }
-        let running = self.state.start(Task::Download)?;
+        let running = if self.quiet {
+            self.state.start_automatic(Task::Download)?
+        } else {
+            self.state.start(Task::Download)?
+        };
+        if self.quiet && self.store.load().paused {
+            return None;
+        }
         let mut changed = false;
         let mut done = HashSet::new();
         for rule in &rules {
@@ -353,8 +360,12 @@ mod tests {
             ]
         );
         assert_eq!(state.keys(), ["rip.done"]);
-        // By itself: nothing new, no second try of what failed, and no message.
+        // Paused: nothing by itself.
+        store.change(|c| c.paused = true).unwrap();
         let quiet = Rip { quiet: true, ..rip };
+        assert_eq!(quiet.run(&mut Pages(vec![])), None);
+        store.change(|c| c.paused = false).unwrap();
+        // By itself: nothing new, no second try of what failed, and no message.
         let calls = || fs::read_to_string(dir.path().join("calls")).unwrap().lines().count();
         let before = calls();
         assert_eq!(quiet.run(&mut Pages(vec![Ok(page)])), Some(false));

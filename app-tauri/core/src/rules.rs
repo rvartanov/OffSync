@@ -109,7 +109,12 @@ impl Rules<'_> {
         if downloads {
             self.clear_downloads(&cfg, &rule)?;
         }
-        self.store.save(&cfg).map_err(|_| Msg::new("save.failed"))?;
+        // Clearing a watch takes long; the user can have changed something meanwhile.
+        let gone = |r: &Rule| r.id == playlist && r.device == device && r.folder == rule.folder;
+        let cfg = self
+            .store
+            .change(|c| c.playlists.retain(|r| !gone(r)))
+            .map_err(|_| Msg::new("save.failed"))?;
         self.state.set_broken(playlist, device, None);
         if cfg.playlists.iter().all(|r| r.id != playlist) {
             self.state.set_broken(playlist, "", None);

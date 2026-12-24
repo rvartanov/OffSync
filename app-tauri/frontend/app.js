@@ -45,14 +45,34 @@ async function ask(command, values) {
     return undefined;
   }
 }
+let saving = Promise.resolve();
+/** Change the settings as they are now, one change after the other. Throws when that fails. */
+function store(change) {
+  const work = async () => {
+    for (let left = 3; ; left -= 1) {
+      const next = change(await invoke('get_config'));
+      try {
+        cfg = await invoke('set_config', { cfg: next });
+        return;
+      } catch (e) {
+        // The core changed something in between.
+        if (String(e) !== 'save.stale' || left === 0) throw e;
+      }
+    }
+  };
+  const mine = saving.then(work);
+  saving = mine.catch(() => {});
+  return mine;
+}
 async function save(change) {
-  // From the settings as they are now: the core can have changed them since.
-  const next = await ask('get_config');
-  if (!next) return false;
-  change(next);
-  const saved = await ask('set_config', { cfg: next });
-  if (saved) cfg = saved;
-  return Boolean(saved);
+  try {
+    await store((next) => { change(next); return next; });
+    problem('');
+    return true;
+  } catch (e) {
+    problem(t(String(e)));
+    return false;
+  }
 }
 /** A button that is busy keeps its place and cannot be pressed twice. */
 async function busy(node, label, work) {
@@ -263,18 +283,14 @@ function openRule(rule) {
 }
 async function saveRule(e) {
   e.preventDefault();
-  let made = draft();
-  if (!made) { ruleProblem(t(picked ? 'rule.need_device' : 'rule.need_playlist')); return; }
+  if (!draft()) { ruleProblem(t(picked ? 'rule.need_device' : 'rule.need_playlist')); return; }
   try {
-    made = draft(await invoke('get_config'));
-  } catch (error) {
-    ruleProblem(t(String(error)));
-    return;
-  }
-  const twice = made.next.playlists.filter((r) => r.id === made.rule.id && r.device === made.rule.device).length > 1;
-  if (twice) { ruleProblem(t('rule.exists')); return; }
-  try {
-    cfg = await invoke('set_config', { cfg: made.next });
+    await store((now) => {
+      const { next, rule } = draft(now);
+      const twice = next.playlists.filter((r) => r.id === rule.id && r.device === rule.device).length > 1;
+      if (twice) throw 'rule.exists';
+      return next;
+    });
   } catch (error) {
     ruleProblem(t(String(error)));
     return;

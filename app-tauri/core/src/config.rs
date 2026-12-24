@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// The form of the settings file. Files without a number are from before the sync rules.
 pub const VERSION: u32 = 2;
@@ -89,6 +90,8 @@ impl Device {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    /// Goes up with every save, so that an older copy cannot undo a newer choice.
+    pub revision: u64,
     pub rip_base: String,
     /// Nothing happens by itself: no downloads and no sync.
     pub paused: bool,
@@ -104,6 +107,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             version: VERSION,
+            revision: 0,
             rip_base: "~/Music/OffSync".into(),
             paused: false,
             prune_rip: false,
@@ -231,10 +235,43 @@ impl Store {
         Config::default()
     }
 
-    /// Are these still the settings of a version without rules?
+    /// Are the app's own settings still those of a version without rules? The file of the script does
+    /// not count: it stays after a clean install.
     pub fn is_older(&self) -> bool {
-        let text = [&self.path, &self.older].into_iter().find_map(|p| fs::read_to_string(p).ok());
+        let text = fs::read_to_string(&self.path).ok();
         text.and_then(|t| serde_json::from_str(&t).ok()).is_some_and(|v| older::is_older(&v))
+    }
+
+    fn lock() -> MutexGuard<'static, ()> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Change the settings as they are now, whoever saved them last.
+    pub fn change(&self, work: impl FnOnce(&mut Config)) -> io::Result<Config> {
+        let _guard = Self::lock();
+        let mut cfg = self.load();
+        work(&mut cfg);
+        cfg.revision += 1;
+        self.save(&cfg)?;
+        Ok(cfg)
+    }
+
+    /// Take over a whole set of settings; `None` when they were made from an older copy.
+    pub fn replace(
+        &self,
+        cfg: Config,
+        work: impl FnOnce(&mut Config),
+    ) -> io::Result<Option<Config>> {
+        let _guard = Self::lock();
+        if cfg.revision != self.load().revision {
+            return Ok(None);
+        }
+        let mut cfg = cfg.tidy();
+        work(&mut cfg);
+        cfg.revision += 1;
+        self.save(&cfg)?;
+        Ok(Some(cfg))
     }
 
     pub fn save(&self, cfg: &Config) -> io::Result<()> {
@@ -285,6 +322,8 @@ mod tests {
             "playlists":[{"name":"Calm","id":"PLx","rip_dir":"Calm","dest_dir":"01-Calm","bitrate":320}]}"#;
         fs::write(&s.older, old).unwrap();
         let cfg = s.load();
+        // Lists on a player are not of this script, so they are not taken over.
+        assert!(!s.is_older());
         assert_eq!(cfg.devices[0].key(), "mass:U-1");
         assert_eq!(cfg.playlists[0].device, "mass:U-1");
         assert_eq!(cfg.playlists[0].folder, "01-Calm");
@@ -308,6 +347,19 @@ mod tests {
         let copy = s.path.with_extension("before-rules.json");
         assert_eq!(fs::read_to_string(copy).unwrap(), old);
         assert!(s.load().playlists.is_empty());
+    }
+
+    #[test]
+    fn an_older_copy_does_not_undo_a_newer_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        let window = s.load();
+        s.change(|c| c.paused = true).unwrap();
+        assert_eq!(s.replace(window, |_| {}).unwrap(), None);
+        assert!(s.load().paused);
+        let again = Config { language: "en".into(), ..s.load() };
+        assert!(s.replace(again, |_| {}).unwrap().unwrap().paused);
+        assert_eq!(s.load().language, "en");
     }
 
     #[test]

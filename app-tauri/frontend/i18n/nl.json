@@ -175,5 +175,6 @@
   "dev.auto_eject": "Na de sync ontkoppelen",
   "dev.unpair": "Koppeling verwijderen",
   "set.live": "Playlists volgen en nieuwe nummers downloaden",
-  "sync.found": "{target}: {count} nummers uit de playlist stonden er al en zijn niet door deze installatie gezet. Ze blijven staan, ook als ze later uit de playlist gaan."
+  "sync.found": "{target}: {count} nummers uit de playlist stonden er al en zijn niet door deze installatie gezet. Ze blijven staan, ook als ze later uit de playlist gaan.",
+  "save.stale": "De instellingen zijn intussen veranderd. Probeer het opnieuw."
 }

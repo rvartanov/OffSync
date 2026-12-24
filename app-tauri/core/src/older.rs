@@ -130,6 +130,7 @@ impl Config {
         }
         config::Config {
             version: config::VERSION,
+            revision: 0,
             rip_base: self.rip_base,
             paused: self.paused,
             prune_rip: self.prune_rip,

@@ -175,5 +175,6 @@
   "dev.auto_eject": "Eject after the sync",
   "dev.unpair": "Unpair",
   "set.live": "Follow playlists and download new tracks",
-  "sync.found": "{target}: {count} tracks of the playlist were there already and were not put there by this install. They stay, also when they leave the playlist later."
+  "sync.found": "{target}: {count} tracks of the playlist were there already and were not put there by this install. They stay, also when they leave the playlist later.",
+  "save.stale": "The settings changed in the meantime. Try again."
 }

@@ -18,6 +18,8 @@ pub enum Task {
 #[derive(Default)]
 struct Job {
     running: bool,
+    /// Started by OffSync itself.
+    automatic: bool,
     cancel: bool,
     progress: Option<Msg>,
 }
@@ -119,6 +121,23 @@ impl State {
         Some(Running { state: self, task })
     }
 
+    /// The same for what OffSync starts itself. Look at `paused` after this and not before: from here
+    /// on `pause` stops it.
+    pub fn start_automatic(&self, task: Task) -> Option<Running<'_>> {
+        let running = self.start(task)?;
+        self.lock().job(task).automatic = true;
+        Some(running)
+    }
+
+    /// Stop what OffSync started itself. What the user started goes on.
+    pub fn pause(&self) {
+        let mut s = self.lock();
+        for task in [Task::Download, Task::Sync] {
+            let job = s.job(task);
+            job.cancel |= job.automatic;
+        }
+    }
+
     pub fn cancel(&self, task: Task) {
         let mut s = self.lock();
         let job = s.job(task);
@@ -215,6 +234,11 @@ mod tests {
         state.cancel(Task::Sync);
         assert!(first.cancelled());
         drop(first);
+        let (by_user, automatic) =
+            (state.start(Task::Download).unwrap(), state.start_automatic(Task::Sync).unwrap());
+        state.pause();
+        assert!(automatic.cancelled() && !by_user.cancelled());
+        drop((by_user, automatic));
         let crashed = std::thread::scope(|s| {
             s.spawn(|| {
                 let _job = state.start(Task::Sync).unwrap();

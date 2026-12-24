@@ -272,6 +272,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let list = list_file(job.env, &watch.serial, folder);
     let mut ours = load_list(&list).unwrap_or_default();
     let plan = plan(job.wanted, &present, &ours, job.keep, job.may);
+    job.looked.set(true);
     job.note_others(&shown, &plan);
     // Only when the watch tells how much room it has.
     let missing = watch.free.map(|f| shortage(&plan, f)).unwrap_or(0);
@@ -306,6 +307,9 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     };
     let (mut added, mut removed, mut failed, mut in_a_row) = (0, 0, 0, 0);
     for name in &plan.remove {
+        if job.running.cancelled() {
+            break;
+        }
         if delete(name) {
             removed += 1;
             forget(&mut ours, name);
@@ -536,6 +540,7 @@ mod tests {
                 wanted: &wanted,
                 keep: &[],
                 may: May { remove: true, convert: true },
+                looked: Default::default(),
                 filled,
                 preview: false,
             };

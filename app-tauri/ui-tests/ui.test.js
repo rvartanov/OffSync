@@ -34,7 +34,7 @@ function core() {
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true, limit: 0 });
   w.cfg = {
-    version: 2, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, language: 'nl', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -53,7 +53,8 @@ function core() {
     get_config: () => w.cfg, get_status: () => w.state,
     set_config: ({ cfg }) => {
       if (w.refuse) throw 'Opslaan is niet gelukt.';
-      w.cfg = cfg;
+      if (cfg.revision !== w.cfg.revision) throw 'save.stale';
+      w.cfg = { ...cfg, revision: cfg.revision + 1 };
       return w.cfg;
     },
     // Made up: a song takes a thousand times the bitrate in bytes, times ten.
@@ -205,6 +206,20 @@ test('the room on the devices is always visible', async () => {
     await go(page, view);
     await page.locator('#storage').getByText('3 GB gebruikt, 1 GB vrij').waitFor();
   }
+  await page.close();
+});
+
+test('two quick changes and one of the core are all kept', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  await page.evaluate(() => {
+    window.cfg = { ...window.cfg, language: 'en', revision: 7 };
+    document.getElementById('paused').click();
+    document.getElementById('prune_rip').click();
+  });
+  await page.waitForFunction(() => window.cfg.revision === 9);
+  const cfg = await page.evaluate(() => window.cfg);
+  assert.deepEqual([cfg.paused, cfg.prune_rip, cfg.language], [true, true, 'en']);
   await page.close();
 });
 

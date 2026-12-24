@@ -6,6 +6,7 @@ use crate::mirror::{claim, plan, shortage, unclaim, Made, May, Ours, Plan, Wante
 use crate::state::{Running, State};
 use crate::tools::Env;
 use crate::transcode::make;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -55,6 +56,8 @@ pub struct Job<'a> {
     pub may: May,
     /// OffSync filled this folder before. When it is gone, the user removed it.
     pub filled: bool,
+    /// Set once the folder was read and compared.
+    pub looked: Cell<bool>,
     pub preview: bool,
 }
 
@@ -210,6 +213,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     let list = job.owner.list(&dest);
     let mut ours = load_list(&job.owner.list_to_read(&dest)).unwrap_or_default();
     let plan = plan(job.wanted, &present, &ours, job.keep, job.may);
+    job.looked.set(true);
     job.note_others(&target, &plan);
     let Ok(free) = free_bytes(volume) else {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
@@ -236,6 +240,9 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     let _ = fs::remove_file(dest.join(PART));
     let mut removed = 0;
     for name in &plan.remove {
+        if job.running.cancelled() {
+            break;
+        }
         if fs::remove_file(dest.join(name)).is_ok() {
             removed += 1;
             forget(&mut ours, name);
@@ -342,6 +349,7 @@ mod tests {
                 wanted: &wanted,
                 keep: &[],
                 may: May { remove: certain, convert: true },
+                looked: Default::default(),
                 filled: false,
                 preview,
             };

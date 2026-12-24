@@ -37,10 +37,15 @@ pub fn get_config(app: State<Shared>) -> Config {
 
 #[tauri::command]
 pub fn set_config(app: State<Shared>, cfg: Config) -> Result<Config, String> {
-    app.save(cfg).map_err(|e| {
-        app.state.write(&format!("settings not saved: {e}"));
-        Msg::new("save.failed").text(&app.lang())
-    })
+    match app.save(cfg) {
+        Ok(Some(saved)) => Ok(saved),
+        // The page tries again from the settings as they are now.
+        Ok(None) => Err("save.stale".into()),
+        Err(e) => {
+            app.state.write(&format!("settings not saved: {e}"));
+            Err(Msg::new("save.failed").text(&app.lang()))
+        }
+    }
 }
 
 #[derive(Serialize)]

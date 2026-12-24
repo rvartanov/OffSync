@@ -42,6 +42,8 @@ pub enum How<'a> {
     Preview,
     /// These devices, by `Device::key`.
     Only(&'a [String]),
+    /// The same, but OffSync starts it itself.
+    Automatic(&'a [String]),
 }
 
 /// A paired device that is connected.
@@ -109,7 +111,7 @@ impl Sync<'_> {
         connected(self.env, self.state, cfg, &|d| {
             let key = d.key();
             let asked = match how {
-                How::Only(keys) => keys.contains(&key),
+                How::Only(keys) | How::Automatic(keys) => keys.contains(&key),
                 _ => true,
             };
             asked && d.enabled && cfg.playlists.iter().any(|r| r.enabled && r.device == key)
@@ -153,11 +155,20 @@ impl Sync<'_> {
 
     /// Returns false when a sync runs already.
     pub fn run(&self, web: &mut dyn Browse, how: How) -> bool {
-        let Some(running) = self.state.start(Task::Sync) else {
+        let automatic = matches!(how, How::Automatic(_));
+        let started = if automatic {
+            self.state.start_automatic(Task::Sync)
+        } else {
+            self.state.start(Task::Sync)
+        };
+        let Some(running) = started else {
             return false;
         };
-        running.progress(Msg::new("sync.looking"));
         let cfg = self.store.load();
+        if automatic && cfg.paused {
+            return true;
+        }
+        running.progress(Msg::new("sync.looking"));
         let targets = self.targets(&cfg, how);
         self.to(&cfg, &targets, web, how == How::Preview, &running);
         true
@@ -240,6 +251,11 @@ impl Sync<'_> {
         if !own && music.certain && target.filled_bytes(self.env, &owner, &folder).is_some() {
             self.state.note(Msg::new("sync.first").with("name", &rule.name));
         }
+        // Older settings can give two playlists one folder. Then the songs of the other are there too.
+        let shared = cfg.playlists.iter().filter(|r| r.device == key && r.id != rule.id).any(|r| {
+            device_folder(device, r)
+                .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
+        });
         let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
         let wanted: Vec<Wanted> =
             prepare(self.env, self.rates, &music.files, device.bitrate, plays);
@@ -257,8 +273,9 @@ impl Sync<'_> {
             name: &rule.name,
             wanted: &wanted,
             keep: &keep,
-            may: May { remove: music.certain && own, convert: !device.only_new },
+            may: May { remove: music.certain && own && !shared, convert: !device.only_new },
             filled: filled.is_some(),
+            looked: Default::default(),
             preview,
         };
         let ok = match &target.at {
@@ -267,7 +284,13 @@ impl Sync<'_> {
         };
         if !preview && !self.state.is_broken(&rule.id, &key) {
             if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
-                self.known.fill(&key, &shown, &rule.id, bytes);
+                // Only a complete look at both sides makes the folder one of this rule.
+                let playlist = if music.certain && job.looked.get() {
+                    rule.id.clone()
+                } else {
+                    filled.map(|f| f.playlist).unwrap_or_default()
+                };
+                self.known.fill(&key, &shown, &playlist, bytes);
             }
         }
         ok
@@ -453,11 +476,39 @@ mod tests {
         w.to(&cfg, vec![songs(&["One", "Two"])]);
         // The older version kept its list on the player, but not which folders it filled.
         w.known.forget(PLAYER, "Calm");
+        // A sync that could not read the playlist does not count as the first.
+        w.to(&cfg, vec![Err(Msg::new("yt.offline"))]);
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!(w.on_disk("Calm").len(), 2);
         assert!(w.state.keys().contains(&"sync.first"));
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!(w.on_disk("Calm").len(), 1);
+    }
+
+    #[test]
+    fn a_rule_that_shares_its_folder_with_another_removes_nothing() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("One", &["One"]);
+        w.downloads("Two", &["Two"]);
+        let mut cfg = config(vec![rule("One", "Mix"), rule("Two", "Mix")]);
+        cfg.playlists[0].enabled = false;
+        w.to(&cfg, vec![songs(&["Two"])]);
+        cfg.playlists[0].enabled = true;
+        for _ in 0..3 {
+            w.to(&cfg, vec![songs(&["One"])]);
+        }
+        assert_eq!(w.on_disk("Mix"), ["Band - One.m4a", "Band - Two.m4a"]);
+    }
+
+    #[test]
+    fn an_automatic_sync_does_nothing_while_paused() {
+        let w = World::new();
+        w.store.save(&Config { paused: true, ..config(vec![rule("Calm", "Calm")]) }).unwrap();
+        w.sync().run(&mut Pages(vec![]), How::Automatic(&[PLAYER.into()]));
+        assert!(w.state.keys().is_empty());
+        w.sync().run(&mut Pages(vec![]), How::Only(&[PLAYER.into()]));
+        assert_eq!(w.state.keys(), ["sync.not_connected"]);
     }
 
     #[test]
