@@ -12,7 +12,7 @@ use offsync_core::proc::run;
 use offsync_core::rip::Rip;
 use offsync_core::session::Session;
 use offsync_core::state::{State, Task};
-use offsync_core::sync::Sync;
+use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
 use offsync_core::ytm::Web;
@@ -42,7 +42,8 @@ pub struct App {
 pub type Shared = Arc<App>;
 
 impl App {
-    fn new(bins: Vec<PathBuf>) -> Self {
+    /// `Ok(None)`: OffSync runs already. Two at once would work on the same player.
+    fn new(bins: Vec<PathBuf>) -> std::io::Result<Option<(Self, std::fs::File)>> {
         let home = dirs::home_dir().unwrap_or_default();
         let (data, log) = if cfg!(target_os = "macos") {
             (
@@ -53,8 +54,13 @@ impl App {
             let data = dirs::data_dir().unwrap_or_default().join("offsync");
             (data.clone(), data.join("offsync.log"))
         };
-        let _ = offsync_core::files::private_dir(&data);
-        App {
+        offsync_core::files::private_dir(&data)?;
+        // Before anything else: `Session` cleans up what an earlier run left.
+        let lock = std::fs::File::create(data.join("lock"))?;
+        if lock.try_lock().is_err() {
+            return Ok(None);
+        }
+        let app = App {
             state: State::new(log),
             store: Store {
                 path: data.join("config.json"),
@@ -64,7 +70,8 @@ impl App {
             rates: Rates::default(),
             devices: Mutex::default(),
             env: Env { home, data, bins },
-        }
+        };
+        Ok(Some((app, lock)))
     }
 
     pub fn devices(&self) -> MutexGuard<'_, Devices> {
@@ -91,7 +98,7 @@ impl App {
         rip.run(&mut Web::new(&self.session, &self.lang()));
     }
 
-    pub fn sync(&self, preview: bool) {
+    pub fn sync(&self, how: How) {
         let sync = Sync {
             env: &self.env,
             state: &self.state,
@@ -99,7 +106,7 @@ impl App {
             session: &self.session,
             rates: &self.rates,
         };
-        sync.run(&mut Web::new(&self.session, &self.lang()), preview);
+        sync.run(&mut Web::new(&self.session, &self.lang()), how);
         self.look_for_volumes();
     }
 
@@ -141,7 +148,7 @@ impl App {
             }
             if waiting && !self.state.running(Task::Sync) {
                 waiting = false;
-                self.sync(false);
+                self.sync(How::Player);
             }
         }
     }
@@ -178,14 +185,14 @@ fn main() {
                 let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
                 bins.push(here.join("../bin").join(arch));
             }
-            let app: Shared = Arc::new(App::new(bins));
-
-            // Two at once would work on the same player.
-            let lock = std::fs::File::create(app.env.data.join("lock"))?;
-            if lock.try_lock().is_err() {
+            if let (true, Ok(program)) = (cfg!(target_os = "linux"), std::env::current_exe()) {
+                bins.extend(program.parent().map(|p| p.join("bin").join(arch)));
+            }
+            let Some((app, lock)) = App::new(bins)? else {
                 eprintln!("OffSync is already running");
                 std::process::exit(0);
-            }
+            };
+            let app: Shared = Arc::new(app);
             tauri_app.manage(lock);
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
@@ -214,6 +221,19 @@ fn main() {
             commands::versions,
             commands::check_updates,
         ])
-        .run(tauri::generate_context!())
-        .expect("OffSync could not start");
+        .build(tauri::generate_context!())
+        .expect("OffSync could not start")
+        .run(|handle, event| {
+            // Stop what runs, so that no program goes on and no cookie file is left.
+            if let (tauri::RunEvent::Exit, Some(app)) = (event, handle.try_state::<Shared>()) {
+                let tasks = [Task::Download, Task::Sync];
+                tasks.iter().for_each(|t| app.state.cancel(*t));
+                for _ in 0..50 {
+                    if !tasks.iter().any(|t| app.state.running(*t)) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
 }

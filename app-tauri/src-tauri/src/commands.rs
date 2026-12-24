@@ -9,6 +9,7 @@ use offsync_core::mtp::{self, Watch};
 use offsync_core::proc::run;
 use offsync_core::session::{parse_cookie_file, Cookie};
 use offsync_core::state::{Task, View};
+use offsync_core::sync::How;
 use offsync_core::tools::bundled_version;
 use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
@@ -198,8 +199,8 @@ pub fn start(app: State<Shared>, task: String) {
     let app = app.inner().clone();
     std::thread::spawn(move || match task.as_str() {
         "download" => app.download(),
-        "sync" => app.sync(false),
-        "preview" => app.sync(true),
+        "sync" => app.sync(How::All),
+        "preview" => app.sync(How::Preview),
         _ => {}
     });
 }

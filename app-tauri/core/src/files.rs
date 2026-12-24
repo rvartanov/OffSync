@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 pub const AUDIO_EXTS: [&str; 7] = ["m4a", "mp3", "aac", "ogg", "opus", "flac", "wav"];
@@ -39,6 +40,11 @@ pub fn file_name(path: &Path) -> String {
 /// macOS can write an accent as a separate character.
 pub fn same_name_key(name: &str) -> String {
     name.nfc().collect::<String>().to_lowercase()
+}
+
+/// The same without the extension: a converted copy can have another one.
+pub fn same_stem_key(name: &str) -> String {
+    same_name_key(&Path::new(name).file_stem().unwrap_or_default().to_string_lossy())
 }
 
 /// A title as compared between YouTube and a file on disk.
@@ -109,6 +115,9 @@ pub fn is_plain_name(name: &str) -> bool {
 /// Write a file so that a crash leaves the old one or the new one, readable by this user only.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
+    // Two writers would share the temporary name.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = path.with_file_name(format!(".{}.new", file_name(path)));
     let _ = fs::remove_file(&tmp);
     let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;

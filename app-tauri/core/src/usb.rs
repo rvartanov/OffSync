@@ -2,7 +2,7 @@
 
 use crate::files::{audio_files, file_name, is_plain_name, same_name_key, write_private};
 use crate::i18n::Msg;
-use crate::mirror::{plan, shortage, Made, Ours, Wanted};
+use crate::mirror::{adopt, claim, plan, shortage, unclaim, Made, Ours, Plan, Wanted};
 use crate::state::{Running, State};
 use crate::tools::Env;
 use crate::transcode::make;
@@ -25,6 +25,8 @@ pub struct Job<'a> {
     pub wanted: &'a [Wanted],
     /// Names in the download folder.
     pub known: &'a [String],
+    /// Songs of the playlist without a download: names without extension.
+    pub keep: &'a [String],
     /// False when the playlist is not certain; then nothing is removed.
     pub certain: bool,
     pub preview: bool,
@@ -42,9 +44,11 @@ impl Job<'_> {
         );
     }
 
-    pub fn note_others(&self, target: &str, others: usize) {
-        if others > 0 {
-            self.state.note(Msg::new("sync.others").with("target", target).with("count", others));
+    pub fn note_others(&self, target: &str, plan: &Plan) {
+        for (key, count) in [("sync.others", plan.others), ("sync.in_the_way", plan.blocked)] {
+            if count > 0 {
+                self.state.note(Msg::new(key).with("target", target).with("count", count));
+            }
         }
     }
 
@@ -54,13 +58,11 @@ impl Job<'_> {
     }
 }
 
-pub fn load_list(path: &Path) -> Ours {
-    let mut ours: Ours = fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+/// `None`: there is no list, or it cannot be read.
+pub fn load_list(path: &Path) -> Option<Ours> {
+    let mut ours: Ours = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
     ours.retain(|name, _| is_plain_name(name));
-    ours
+    Some(ours)
 }
 
 pub fn save_list(path: &Path, ours: &Ours) -> io::Result<()> {
@@ -95,6 +97,16 @@ fn copy(from: &Path, dir: &Path, name: &str) -> io::Result<u64> {
     })
 }
 
+/// Does the folder, as far as it exists, really lie on the disk? A link could lead elsewhere.
+fn is_on_disk(volume: &Path, dest: &Path) -> bool {
+    let there = dest.ancestors().find(|p| p.symlink_metadata().is_ok());
+    let real = |p: &Path| p.canonicalize().ok();
+    match (there.and_then(real), real(volume)) {
+        (Some(at), Some(volume)) => at.starts_with(volume),
+        _ => false,
+    }
+}
+
 /// `folder` is below the disk `volume`. Returns false when something could not be done.
 pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     let target = folder.to_string_lossy();
@@ -103,14 +115,18 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         return false;
     }
     let dest = volume.join(folder);
+    if !is_on_disk(volume, &dest) {
+        job.state.note(Msg::new("sync.unreachable").with("name", job.name));
+        return false;
+    }
     let present: Vec<(String, u64)> = audio_files(&dest)
         .iter()
         .map(|p| (file_name(p), fs::metadata(p).map(|m| m.len()).unwrap_or(0)))
         .collect();
     let list = dest.join(LIST);
-    let mut ours = load_list(&list);
-    let plan = plan(job.wanted, &present, &ours, job.known, job.certain);
-    job.note_others(&target, plan.others);
+    let mut ours = load_list(&list).unwrap_or_else(|| adopt(&present, job.known));
+    let plan = plan(job.wanted, &present, &ours, job.keep, job.certain);
+    job.note_others(&target, &plan);
     let Ok(free) = free_bytes(volume) else {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
@@ -124,9 +140,9 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         job.summary(&target, plan.copy.len(), plan.remove.len(), plan.same);
         return true;
     }
-    let inside = fs::create_dir_all(&dest)
-        .and_then(|()| Ok(dest.canonicalize()?.starts_with(volume.canonicalize()?)));
-    if !matches!(inside, Ok(true)) {
+    claim(&mut ours, &plan.copy);
+    // Without a list on the player OffSync would not know its own files next time.
+    if fs::create_dir_all(&dest).and_then(|()| save_list(&list, &ours)).is_err() {
         job.state.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
     }
@@ -179,6 +195,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
             }
         }
     }
+    unclaim(&mut ours);
     let saved = save_list(&list, &ours).is_ok();
     job.summary(&target, added, removed, plan.same);
     if failed > 0 {
@@ -235,6 +252,7 @@ mod tests {
                 name: "Calm",
                 wanted: &wanted,
                 known: &known,
+                keep: &[],
                 certain,
                 preview,
             };
@@ -254,6 +272,13 @@ mod tests {
         assert!(w.sync(&[a], true, false, "Calm"));
         assert!(w.has("a.m4a") && !w.has("b.m4a") && w.has("mine.mp3"));
         assert!(w.state.keys().contains(&"sync.others"));
+        // Later put there by hand, with a name that OffSync wants to use: still not ours.
+        w.put("disk/Calm/c.m4a", "another recording");
+        let c = w.put("rip/c.m4a", "cc");
+        assert!(w.sync(&[c], true, false, "Calm"));
+        let kept = fs::read_to_string(w.dir.path().join("disk/Calm/c.m4a")).unwrap();
+        assert_eq!(kept, "another recording");
+        assert!(w.state.keys().contains(&"sync.in_the_way"));
     }
 
     #[test]
@@ -275,7 +300,8 @@ mod tests {
         let outside = w.dir.path().join("outside");
         fs::create_dir(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, w.dir.path().join("disk/Link")).unwrap();
-        assert!(!w.sync(&[a], true, false, "Link"));
+        assert!(!w.sync(std::slice::from_ref(&a), true, false, "Link"));
+        assert!(!w.sync(&[a], true, false, "Link/New/Deeper"));
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 
@@ -286,6 +312,6 @@ mod tests {
             "disk/Calm/.offsync.json",
             r#"{"../../rip/a.m4a":{"source":1,"bitrate":0,"size":1}}"#,
         );
-        assert!(load_list(&list).is_empty());
+        assert!(load_list(&list).unwrap().is_empty());
     }
 }

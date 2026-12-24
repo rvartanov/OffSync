@@ -3,7 +3,7 @@
 use crate::files::{audio_files, file_name, is_audio_name, normalize, write_private};
 use crate::ytm::Track;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,9 @@ pub struct Index {
     pub files: BTreeMap<String, String>,
     /// Playlist id to its songs, in order, as last seen.
     pub playlists: BTreeMap<String, Vec<String>>,
+    /// Files that OffSync downloaded itself. Only these are ever removed: `files` also has music
+    /// that was there already.
+    pub made: BTreeSet<String>,
 }
 
 impl Index {
@@ -27,7 +30,9 @@ impl Index {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         // The list decides what is removed, so it can only name music in this folder.
-        index.files.retain(|_, n| is_audio_name(n) && !n.contains(['/', '\\', '\0']));
+        let plain = |n: &String| is_audio_name(n) && !n.contains(['/', '\\', '\0']);
+        index.files.retain(|_, n| plain(n));
+        index.made.retain(plain);
         index
     }
 
@@ -37,22 +42,15 @@ impl Index {
     }
 
     /// Record the playlist as it is now and forget songs that no playlist here has any more.
-    /// Returns the files of those songs.
+    /// Returns the files of those songs that OffSync downloaded.
     pub fn update(&mut self, playlist: &str, tracks: &[Track]) -> Vec<String> {
-        let first_time = self.playlists.is_empty();
         let now: Vec<String> = tracks.iter().map(|t| t.video_id.clone()).collect();
-        let before = self.playlists.insert(playlist.into(), now);
-        let candidates: Vec<String> = match before {
-            Some(ids) => ids,
-            // A list from before playlists were recorded belongs to one playlist.
-            None if first_time => self.files.keys().cloned().collect(),
-            None => vec![],
-        };
+        let before = self.playlists.insert(playlist.into(), now).unwrap_or_default();
         let used: HashSet<&String> = self.playlists.values().flatten().collect();
-        let gone: Vec<String> = candidates.into_iter().filter(|id| !used.contains(id)).collect();
+        let gone: Vec<String> = before.into_iter().filter(|id| !used.contains(id)).collect();
         let names: Vec<String> = gone.iter().filter_map(|id| self.files.remove(id)).collect();
         let still: HashSet<&String> = self.files.values().collect();
-        names.into_iter().filter(|n| !still.contains(n)).collect()
+        names.into_iter().filter(|n| !still.contains(n) && self.made.contains(n)).collect()
     }
 
     /// The files of a playlist as last seen, for when YouTube cannot be asked.
@@ -70,8 +68,27 @@ impl Index {
     }
 }
 
-/// Find the file of each song: by the index, then by "artist - title", then by the title alone when
-/// exactly one file, not of another song, has it.
+/// Is this the file of the song, under a name that differs a little? The title has to be the same,
+/// and with an artist in the name, one word of it.
+fn is_song(stem: &str, t: &Track) -> bool {
+    let title = normalize(&t.title);
+    if title.is_empty() {
+        return false;
+    }
+    if normalize(stem) == title {
+        return true;
+    }
+    let stem = stem.replace(['–', '—'], "-");
+    let artist = normalize(&t.artist);
+    stem.match_indices(" - ").any(|(i, sep)| {
+        let before = normalize(&stem[..i]);
+        normalize(&stem[i + sep.len()..]) == title
+            && (artist.is_empty() || before.split(' ').any(|w| artist.split(' ').any(|a| a == w)))
+    })
+}
+
+/// Find the file of each song: by the index, then by "artist - title", then by a name that differs a
+/// little, when exactly one file, not of another song, has it.
 pub fn match_existing(tracks: &[Track], dir: &Path, index: &Index) -> HashMap<String, PathBuf> {
     let files = audio_files(dir);
     let stem = |p: &Path| normalize(&p.file_stem().unwrap_or_default().to_string_lossy());
@@ -89,15 +106,12 @@ pub fn match_existing(tracks: &[Track], dir: &Path, index: &Index) -> HashMap<St
     let of_others: HashSet<String> = index.files.values().cloned().collect();
     let mut taken: HashSet<PathBuf> = out.values().cloned().collect();
     for t in tracks {
-        let title = normalize(&t.title);
-        if title.is_empty() || out.contains_key(&t.video_id) {
+        if out.contains_key(&t.video_id) {
             continue;
         }
-        let ending = format!(" {title}");
-        let mut candidates = by_name
+        let mut candidates = files
             .iter()
-            .filter(|(k, _)| **k == title || k.ends_with(&ending))
-            .map(|(_, p)| *p)
+            .filter(|p| is_song(&p.file_stem().unwrap_or_default().to_string_lossy(), t))
             .filter(|p| !taken.contains(*p) && !of_others.contains(&file_name(p)));
         if let (Some(p), None) = (candidates.next().cloned(), candidates.next()) {
             taken.insert(p.clone());
@@ -160,10 +174,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_whose_name_only_ends_in_the_title_is_another_song() {
+        let dir = folder(&["Somebody - I Love.m4a", "Somebody - Love.m4a"]);
+        let found = match_existing(&[track("a", "Band", "Love")], dir.path(), &Index::default());
+        assert!(found.is_empty());
+    }
+
+    #[test]
     fn two_playlists_in_one_folder_do_not_remove_each_others_songs() {
         let mut index = Index::default();
         for id in ["a", "b", "c"] {
             index.files.insert(id.into(), format!("{id}.m4a"));
+            index.made.insert(format!("{id}.m4a"));
         }
         let of = |ids: &[&str]| ids.iter().map(|i| track(i, "x", i)).collect::<Vec<_>>();
         assert!(index.update("P1", &of(&["a", "b", "c"])).is_empty());
@@ -173,12 +195,17 @@ mod tests {
     }
 
     #[test]
-    fn a_list_from_an_earlier_version_still_finds_songs_that_left() {
+    fn a_list_from_an_earlier_version_gives_nothing_to_remove() {
         let dir = folder(&[]);
-        fs::write(dir.path().join(INDEX), r#"{"files":{"a":"a.m4a","b":"b.m4a","c":"../c.m4a"}}"#)
-            .unwrap();
+        fs::write(
+            dir.path().join(INDEX),
+            r#"{"files":{"a":"a.m4a","b":"b.m4a","c":"../c.m4a"},"playlists":{"P1":["a","b"]},
+                "made":["../b.m4a"]}"#,
+        )
+        .unwrap();
         let mut index = Index::load(dir.path());
-        assert!(!index.files.contains_key("c"));
-        assert_eq!(index.update("P1", &[track("a", "x", "a")]), ["b.m4a"]);
+        assert!(!index.files.contains_key("c") && index.made.is_empty());
+        // Which of these were there before OffSync is not known.
+        assert!(index.update("P1", &[track("a", "x", "a")]).is_empty());
     }
 }

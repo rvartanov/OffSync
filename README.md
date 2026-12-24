@@ -28,12 +28,15 @@ After that:
 
 ## What it removes, and what it leaves alone
 
-- On a device, OffSync removes only music that it put there itself and that has left the playlist.
-  Other music stays. Files from before OffSync kept a list count as its own when a file of the same
-  name is in the download folder.
-- When a playlist cannot be read completely, nothing is removed.
-- Downloads stay on the computer when a track leaves a playlist, unless "Remove downloads of tracks
-  that left a playlist" is on.
+- On a device, OffSync removes or replaces only music that it put there itself. Other music stays,
+  also when it has the name of a track; that track is then not copied, and OffSync says so.
+- At the first sync to a folder there is no list yet of what OffSync put there. Then a file counts as
+  its own when a file of the same name is in the download folder. Look at the preview first.
+- Nothing is removed when a playlist cannot be read completely, or was never downloaded to this
+  folder. A track that is still in the playlist stays, also when its download is gone.
+- On the computer everything stays, unless "Remove downloads of tracks that left a playlist" is on.
+  Then OffSync removes only files that it downloaded itself, not music that was already in the folder
+  or that an earlier version downloaded.
 - When a playlist does not fit, nothing changes on the device and OffSync says how much is missing.
 
 ## Where things are

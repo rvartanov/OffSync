@@ -1,7 +1,7 @@
 //! Download what is missing.
 
 use crate::config::{Config, Rule, Store};
-use crate::files::{file_name, sanitize};
+use crate::files::{file_name, same_name_key, same_stem_key, sanitize};
 use crate::i18n::Msg;
 use crate::library::{match_existing, Index};
 use crate::proc::run_until;
@@ -85,7 +85,7 @@ impl Rip<'_> {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let r = run_until(&downloader, &args, Duration::from_secs(900), &|| running.cancelled());
         let made = dir.join(format!("{part}.m4a"));
-        let last = dir.join(format!("{}.m4a", sanitize(&track.display())));
+        let last = dir.join(track.download_name());
         let done = r.ok && made.is_file() && !last.exists() && fs::rename(&made, &last).is_ok();
         remove_parts(dir, track);
         if !done && !running.cancelled() {
@@ -97,7 +97,7 @@ impl Rip<'_> {
 
     fn playlist(&self, cfg: &Config, rule: &Rule, web: &mut dyn Browse, running: &Running) -> bool {
         let name = &rule.name;
-        let songs = match tracks(web, &rule.id) {
+        let listed = match tracks(web, &rule.id) {
             Ok(t) => t,
             Err(why) => {
                 self.state.note(
@@ -106,6 +106,7 @@ impl Rip<'_> {
                 return false;
             }
         };
+        let songs = listed.tracks;
         let dir = cfg.rule_dir(rule, &self.env.home);
         let Some(dir) = dir.filter(|d| fs::create_dir_all(d).is_ok()) else {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
@@ -116,11 +117,16 @@ impl Rip<'_> {
         for (id, path) in &found {
             index.files.insert(id.clone(), file_name(path));
         }
-        let gone = index.update(&rule.id, &songs);
+        let mut gone = index.update(&rule.id, &songs);
+        // YouTube does not play these now, so they could not be downloaded again.
+        let stays: Vec<String> =
+            listed.unplayable.iter().map(|t| same_name_key(&sanitize(&t.display()))).collect();
+        gone.retain(|n| !stays.contains(&same_stem_key(n)));
         let mut removed = 0;
         if cfg.prune_rip {
             for file in &gone {
                 removed += usize::from(fs::remove_file(dir.join(file)).is_ok());
+                index.made.remove(file);
             }
         }
         if index.save(&dir).is_err() {
@@ -129,7 +135,7 @@ impl Rip<'_> {
         }
         let missing: Vec<&Track> =
             songs.iter().filter(|t| !found.contains_key(&t.video_id)).collect();
-        let (mut fresh, mut failed) = (0, 0);
+        let (mut fresh, mut failed, mut present) = (0, 0, found.len());
         let lent = if missing.is_empty() { None } else { self.session.lend().ok() };
         for (i, track) in missing.iter().enumerate() {
             let Some(cookies) = lent.as_ref().map(|l| l.file.as_path()) else {
@@ -146,10 +152,19 @@ impl Rip<'_> {
                     .with("of", missing.len())
                     .with("track", track.display()),
             );
+            // Another song of this run can have the same artist and title.
+            let same = dir.join(track.download_name());
+            if same.is_file() {
+                present += 1;
+                index.files.insert(track.video_id.clone(), file_name(&same));
+                let _ = index.save(&dir);
+                continue;
+            }
             match self.download(track, &dir, cookies, running) {
                 Some(path) => {
                     fresh += 1;
                     index.files.insert(track.video_id.clone(), file_name(&path));
+                    index.made.insert(file_name(&path));
                     let _ = index.save(&dir);
                 }
                 None if running.cancelled() => break,
@@ -161,7 +176,7 @@ impl Rip<'_> {
             Msg::new("rip.done")
                 .with("name", name)
                 .with("new", fresh)
-                .with("present", found.len())
+                .with("present", present)
                 .with("removed", removed)
                 .with("failed", failed),
         );
@@ -253,10 +268,14 @@ mod tests {
         fs::create_dir_all(&music).unwrap();
         fs::write(music.join("Band - Old.m4a"), "x").unwrap();
         fs::write(music.join("Band - Left.m4a"), "x").unwrap();
-        fs::write(music.join("Own.m4a"), "x").unwrap();
+        for own in ["Own", "Band - Dead", "Band - Mine", "Somebody - I New"] {
+            fs::write(music.join(format!("{own}.m4a")), "x").unwrap();
+        }
         fs::write(
             music.join(".shokz-sync-index.json"),
-            r#"{"files":{"video-left":"Band - Left.m4a"}}"#,
+            r#"{"files":{"video-left":"Band - Left.m4a","video-dead":"Band - Dead.m4a","video-mine":"Band - Mine.m4a"},
+                "playlists":{"PL-made-up":["video-left","video-dead","video-mine"]},
+                "made":["Band - Left.m4a","Band - Dead.m4a"]}"#,
         )
         .unwrap();
         let rip = Rip {
@@ -269,7 +288,9 @@ mod tests {
         let page = first(vec![
             item("video-0001", "Old", "Band"),
             item("video-0002", "New/..", "Band"),
+            item("video-0003", "New/..", "Band"),
             item("video-fail", "Broken", "Band"),
+            item("", "Dead", "Band"),
         ]);
         assert!(rip.run(&mut Pages(vec![Ok(page)])));
         let mut names: Vec<String> = fs::read_dir(&music)
@@ -280,7 +301,15 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            [".shokz-sync-index.json", "Band - New-.m4a", "Band - Old.m4a", "Own.m4a"]
+            [
+                ".shokz-sync-index.json",
+                "Band - Dead.m4a",
+                "Band - Mine.m4a",
+                "Band - New-.m4a",
+                "Band - Old.m4a",
+                "Own.m4a",
+                "Somebody - I New.m4a"
+            ]
         );
         assert_eq!(state.keys(), ["rip.done"]);
         assert!(!store.load().last_rip.is_empty());
@@ -298,7 +327,8 @@ mod tests {
         fs::write(music.join("Band - Left.m4a"), "x").unwrap();
         fs::write(
             music.join(".shokz-sync-index.json"),
-            r#"{"files":{"video-left":"Band - Left.m4a"}}"#,
+            r#"{"files":{"video-left":"Band - Left.m4a"},"playlists":{"PL-made-up":["video-left"]},
+                "made":["Band - Left.m4a"]}"#,
         )
         .unwrap();
         let rip = Rip {

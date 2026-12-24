@@ -2,6 +2,7 @@
 //! interface, so everything read from them is checked and an answer that is not understood is an
 //! error, never an empty playlist.
 
+use crate::files::sanitize;
 use crate::i18n::Msg;
 use crate::session::Session;
 use serde::Serialize;
@@ -24,6 +25,10 @@ pub struct Track {
 }
 
 impl Track {
+    /// Name of its file in the download folder.
+    pub fn download_name(&self) -> String {
+        format!("{}.m4a", sanitize(&self.display()))
+    }
     pub fn display(&self) -> String {
         if self.artist.is_empty() {
             self.title.clone()
@@ -243,22 +248,42 @@ fn next_page(list: &Value) -> Option<String> {
     token.map(String::from)
 }
 
+/// Does the list say that there is more, in a way that `next_page` does not know?
+fn has_unknown_rest(list: &Value) -> bool {
+    let odd = |v: &Value| {
+        v.as_object().is_some_and(|m| {
+            m.keys().any(|k| k != "continuationItems" && k.to_lowercase().contains("continuation"))
+        })
+    };
+    let items = ["contents", "continuationItems"].iter().filter_map(|k| list.get(k)?.as_array());
+    odd(list) || items.flatten().any(odd)
+}
+
+/// A row of the list. Without a usable id it is a song that cannot be played now.
 fn song(node: &Value) -> Option<Track> {
     let item = node.get("musicResponsiveListItemRenderer")?;
-    let id = item.pointer("/playlistItemData/videoId")?.as_str().filter(|i| is_id(i))?;
+    let id = item.pointer("/playlistItemData/videoId").and_then(Value::as_str);
+    let id = id.filter(|i| is_id(i)).unwrap_or_default();
     let cols = columns(item);
     let title = cols.first()?.trim().to_string();
     let artist = cols.get(1).and_then(|s| s.split(" • ").next()).unwrap_or_default();
     (!title.is_empty()).then(|| Track { video_id: id.into(), title, artist: artist.trim().into() })
 }
 
+#[derive(Debug, Default)]
+pub struct Songs {
+    pub tracks: Vec<Track>,
+    /// Still in the playlist, but YouTube does not play them now. What was downloaded stays.
+    pub unplayable: Vec<Track>,
+}
+
 /// All songs of a playlist, or an error. Never a part of it: what is missing here would be removed
 /// from the player.
-pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Vec<Track>, Msg> {
+pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Songs, Msg> {
     if !is_id(playlist) {
         return Err(Msg::new("yt.unexpected"));
     }
-    let mut out = Vec::new();
+    let mut out = Songs::default();
     let mut seen = HashSet::new();
     let mut asked = HashSet::new();
     let mut body = json!({"browseId": format!("VL{playlist}")});
@@ -267,13 +292,16 @@ pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Vec<Track>, Msg> {
         let list = song_list(&root).ok_or_else(|| Msg::new("yt.unexpected"))?;
         walk(list, &mut |node| {
             if let Some(t) = song(node) {
-                if seen.insert(t.video_id.clone()) {
-                    out.push(t);
+                if t.video_id.is_empty() {
+                    out.unplayable.push(t);
+                } else if seen.insert(t.video_id.clone()) {
+                    out.tracks.push(t);
                 }
             }
         });
         match next_page(list) {
-            None if out.is_empty() => return Err(Msg::new("yt.empty")),
+            None if has_unknown_rest(list) => return Err(Msg::new("yt.incomplete")),
+            None if out.tracks.is_empty() => return Err(Msg::new("yt.empty")),
             None => return Ok(out),
             Some(t) if !asked.insert(t.clone()) => return Err(Msg::new("yt.incomplete")),
             Some(t) => body = json!({"continuation": t}),
@@ -317,7 +345,7 @@ pub mod tests {
         ]);
         let got = tracks(&mut web, "PL-made-up").unwrap();
         assert_eq!(
-            got.iter().map(Track::display).collect::<Vec<_>>(),
+            got.tracks.iter().map(Track::display).collect::<Vec<_>>(),
             ["Band A - One", "Band B - Two"]
         );
     }
@@ -329,6 +357,9 @@ pub mod tests {
         assert_eq!(tracks(&mut offline, "PL-made-up").unwrap_err().key, "yt.offline");
         let mut again = Pages(vec![begin(), Ok(next(vec![more("t1")]))]);
         assert_eq!(tracks(&mut again, "PL-made-up").unwrap_err().key, "yt.incomplete");
+        let odd = json!({"continuationViewModel": {"next": "t2"}});
+        let mut unknown = Pages(vec![Ok(first(vec![item("video-0001", "One", "A"), odd]))]);
+        assert_eq!(tracks(&mut unknown, "PL-made-up").unwrap_err().key, "yt.incomplete");
         let mut other = Pages(vec![Ok(json!({"messageRenderer": {}}))]);
         assert_eq!(tracks(&mut other, "PL-made-up").unwrap_err().key, "yt.unexpected");
         let mut empty = Pages(vec![Ok(first(vec![]))]);
@@ -336,12 +367,13 @@ pub mod tests {
     }
 
     #[test]
-    fn an_id_that_could_be_a_path_is_left_out() {
+    fn a_song_without_a_usable_id_is_not_downloaded_but_still_in_the_playlist() {
         let mut web = Pages(vec![Ok(first(vec![
             item("../../etc/x", "Bad", "A"),
             item("video-0002", "Good", "A"),
         ]))]);
-        assert_eq!(tracks(&mut web, "PL-made-up").unwrap().len(), 1);
+        let got = tracks(&mut web, "PL-made-up").unwrap();
+        assert_eq!((got.tracks.len(), got.unplayable[0].title.as_str()), (1, "Bad"));
     }
 
     #[test]

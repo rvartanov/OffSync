@@ -3,7 +3,7 @@
 
 use crate::files::{is_audio_name, private_dir};
 use crate::i18n::Msg;
-use crate::mirror::{plan, shortage, Made};
+use crate::mirror::{adopt, claim, plan, shortage, unclaim, Made, Ours};
 use crate::proc::{run, run_until};
 use crate::tools::Env;
 use crate::transcode::make;
@@ -179,7 +179,9 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let sound = |r: &crate::proc::Output| r.ok && r.out.trim_end().ends_with("OK.");
     let same_watch =
         watch.serial.is_empty() || files.out.contains(&format!("[SN:{}]", watch.serial));
-    if !sound(&folders) || !sound(&files) || !same_watch {
+    // With two devices the numbers of one could be used on the other.
+    let one = files.out.matches("[SN:").count() == 1;
+    if !sound(&folders) || !sound(&files) || !same_watch || !one {
         state.note(Msg::new("watch.busy"));
         return false;
     }
@@ -198,10 +200,10 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let present: Vec<(String, u64)> =
         here.iter().filter(|f| is_audio_name(&f.name)).map(|f| (f.name.clone(), f.size)).collect();
     let list = list_file(job.env, &watch.serial, folder);
-    let mut ours = load_list(&list);
-    let plan = plan(job.wanted, &present, &ours, job.known, job.certain);
+    let mut ours = load_list(&list).unwrap_or_else(|| adopt(&present, job.known));
+    let plan = plan(job.wanted, &present, &ours, job.keep, job.certain);
     let shown = format!("{} / {folder}", watch.label);
-    job.note_others(&shown, plan.others);
+    job.note_others(&shown, &plan);
     // Only when the watch tells how much room it has.
     let missing = watch.free.map(|f| shortage(&plan, f)).unwrap_or(0);
     if missing > 0 {
@@ -220,7 +222,14 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         state.note(Msg::new("watch.no_folder").with("name", folder));
         return false;
     };
-    let _ = list.parent().map(private_dir);
+    claim(&mut ours, &plan.copy);
+    // Without a list OffSync would not know its own files next time.
+    let kept = list.parent().map(private_dir).is_some_and(|r| r.is_ok())
+        && save_list(&list, &ours).is_ok();
+    if !kept {
+        state.note(Msg::new("save.failed"));
+        return false;
+    }
     let delete = |name: &str| {
         here.iter()
             .filter(|f| crate::files::same_name_key(&f.name) == crate::files::same_name_key(name))
@@ -274,8 +283,10 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     }
     let mut playlist_ok = true;
     if !job.running.cancelled() && in_a_row < 3 {
-        playlist_ok = send_playlist(job, &tools, &files, music, folder);
+        playlist_ok = send_playlist(job, &tools, &files, (music, folder), (&list, &mut ours));
     }
+    unclaim(&mut ours);
+    playlist_ok &= save_list(&list, &ours).is_ok();
     job.summary(&shown, added, removed, plan.same);
     if failed > 0 || !playlist_ok {
         state.note(Msg::new("sync.failed").with("name", job.name).with("count", failed.max(1)));
@@ -287,7 +298,13 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
 }
 
 /// The playlist file next to the folder: the watch shows it as a playlist.
-fn send_playlist(job: &Job, tools: &Tools, files: &[File], music: u32, folder: &str) -> bool {
+fn send_playlist(
+    job: &Job,
+    tools: &Tools,
+    files: &[File],
+    (music, folder): (u32, &str),
+    (list, ours): (&Path, &mut Ours),
+) -> bool {
     let name = format!("{folder}.m3u8");
     let mut seen = HashSet::new();
     let mut text = String::from("#EXTM3U\n");
@@ -300,6 +317,16 @@ fn send_playlist(job: &Job, tools: &Tools, files: &[File], music: u32, folder: &
         .iter()
         .filter(|f| f.parent == music && f.name.eq_ignore_ascii_case(&name))
         .collect::<Vec<_>>();
+    if !ours.contains_key(&name) {
+        if !old.is_empty() {
+            job.state.write(&format!("not replaced, it is not from OffSync: {name}"));
+            return true;
+        }
+        ours.insert(name.clone(), Made { source: 1, bitrate: 0, size: 1 });
+        if save_list(list, ours).is_err() {
+            return false;
+        }
+    }
     let last = job.env.data.join("watch").join(&name);
     let unchanged = fs::read_to_string(&last).is_ok_and(|t| t == text);
     if unchanged && old.len() == 1 && old[0].size == text.len() as u64 {
@@ -420,6 +447,7 @@ mod tests {
                 name: folder,
                 wanted: &wanted,
                 known: &known,
+                keep: &[],
                 certain: true,
                 preview: false,
             };
@@ -472,5 +500,24 @@ mod tests {
         assert!(!w.sync(&["a.m4a"], "Calm", "OTHER"));
         assert!(w.content().is_empty());
         assert_eq!(w.state.keys(), ["watch.busy"]);
+    }
+
+    #[test]
+    fn a_playlist_file_of_the_user_stays() {
+        let w = FakeWatch::new();
+        w.put(50, 2, "Calm.m3u8", 7);
+        assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
+        assert!(w.dir.path().join("watch/50").exists());
+        assert_eq!(w.content(), list(&[(2, "Calm.m3u8"), (3, "a.m4a")]));
+    }
+
+    #[test]
+    fn with_two_devices_nothing_is_changed() {
+        let w = FakeWatch::new();
+        let tool = w.dir.path().join("bin/mtp-files");
+        let text = fs::read_to_string(&tool).unwrap();
+        fs::write(&tool, text.replace("echo OK.", "echo 'name: P [SN:PHONE]'; echo OK.")).unwrap();
+        assert!(!w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
+        assert!(w.content().is_empty());
     }
 }

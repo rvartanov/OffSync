@@ -20,6 +20,8 @@
   "sync.preview": "Preview for {name} on {target}: {added} to add, {removed} to remove, {same} unchanged.",
   "sync.failed": "{name}: {count} files failed. Try the sync again.",
   "sync.others": "{target}: {count} other music files stay. OffSync did not put them there.",
+  "sync.in_the_way": "{target}: {count} tracks were not copied, because another file with the same name is there.",
+  "sync.not_yet": "{name} was not downloaded to this folder before. Nothing is removed from the device.",
   "sync.no_room": "{name} does not fit: {mb} MB is missing. Choose a lower bitrate or fewer playlists. Nothing was changed.",
   "sync.nothing": "{name}: no music has been downloaded yet. Nothing was changed.",
   "sync.uncertain": "{name}: the playlist cannot be read now. OffSync uses the last known list and removes nothing.",

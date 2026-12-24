@@ -20,6 +20,8 @@
   "sync.preview": "Voorbeeld voor {name} op {target}: {added} toevoegen, {removed} verwijderen, {same} ongewijzigd.",
   "sync.failed": "{name}: {count} bestanden zijn mislukt. Probeer de sync opnieuw.",
   "sync.others": "{target}: {count} andere muziekbestanden blijven staan. OffSync heeft ze er niet op gezet.",
+  "sync.in_the_way": "{target}: {count} nummers zijn niet gekopieerd, omdat er al een ander bestand met die naam staat.",
+  "sync.not_yet": "{name} is nog niet eerder naar deze map gedownload. Er wordt niets van het apparaat gehaald.",
   "sync.no_room": "{name} past niet: er is {mb} MB te weinig ruimte. Kies een lagere bitrate of minder playlists. Er is niets gewijzigd.",
   "sync.nothing": "{name}: er is nog geen muziek gedownload. Er is niets gewijzigd.",
   "sync.uncertain": "{name}: de playlist is nu niet te lezen. OffSync gebruikt de laatst bekende lijst en verwijdert niets.",

@@ -9,8 +9,9 @@
   cookies of YouTube are kept. A sign-in file of an earlier version is moved there and removed.
 - Security: bundled programs have an exact version and are checked by checksum; `Cargo.lock` pins
   every Rust package.
-- Changed: a sync removes only music that OffSync put on the device, and nothing when the playlist
-  could not be read completely. Two playlists can no longer share one folder.
+- Changed: a sync removes or replaces only music that OffSync put on the device, and nothing when the
+  playlist could not be read completely. Cleaning up downloads removes only what OffSync downloaded.
+  Stopping a download also stops what the downloader started. Two playlists can no longer share one folder.
 - Changed: settings are in the app's own folder. The file of the older script is read once.
 - Fixed: sync to a Garmin watch, which could not find the music folder; sync on Linux, which always
   said that nothing fits; bitrate per playlist, which was not saved; unfinished downloads on the

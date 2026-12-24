@@ -1,6 +1,8 @@
 //! Run a bundled program: no shell, with a time limit, and stoppable.
 
+use rustix::process::{kill_process_group, Pid, Signal};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -27,6 +29,9 @@ pub fn run_until(
     let spawned = Command::new(exe)
         .args(args)
         .env("LANG", "en_US.UTF-8")
+        .env("DENO_NO_UPDATE_CHECK", "1")
+        // A program can start others, as the downloader does; as a group they stop together.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -53,7 +58,11 @@ pub fn run_until(
             Ok(Some(status)) => break status.success(),
             Ok(None) if start.elapsed() > limit || cancelled() => {
                 stopped = true;
-                let _ = child.kill();
+                let group = Pid::from_child(&child);
+                // A moment to clean up. The number stays ours until `wait`.
+                let _ = kill_process_group(group, Signal::TERM);
+                thread::sleep(Duration::from_millis(700));
+                let _ = kill_process_group(group, Signal::KILL);
                 let _ = child.wait();
                 break false;
             }
@@ -68,7 +77,6 @@ pub fn run_until(
         }
     };
     if stopped {
-        // A grandchild can keep the pipes open; do not wait for it.
         return Output { stopped, ..Output::default() };
     }
     Output { ok, out: out.join().unwrap_or_default(), err: err.join().unwrap_or_default(), stopped }
@@ -84,6 +92,16 @@ mod tests {
         let r = run(Path::new("/bin/sleep"), &["20"], Duration::from_millis(200));
         assert!(r.stopped && !r.ok);
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn what_a_program_started_stops_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = dir.path().join("late");
+        let script = format!("(trap '' TERM; sleep 2; echo x > '{}') & wait", late.display());
+        assert!(run(Path::new("/bin/sh"), &["-c", &script], Duration::from_millis(200)).stopped);
+        thread::sleep(Duration::from_millis(2200));
+        assert!(!late.exists());
     }
 
     #[test]

@@ -30,12 +30,17 @@ Daarna:
 
 ## Wat OffSync weghaalt en wat niet
 
-- Op een apparaat haalt OffSync alleen muziek weg die het er zelf op zette en die niet meer in de
-  playlist staat. Andere muziek blijft staan. Bestanden van voordat OffSync een lijst bijhield,
-  tellen als eigen als er een bestand met dezelfde naam in de downloadmap staat.
-- Kan een playlist niet helemaal gelezen worden, dan wordt er niets weggehaald.
-- Downloads blijven op de computer staan als een nummer uit een playlist verdwijnt, tenzij je in
-  Instellingen kiest om ze op te ruimen.
+- Op een apparaat verwijdert of vervangt OffSync alleen muziek die het er zelf op zette. Andere
+  muziek blijft staan, ook als die dezelfde naam heeft als een nummer; dat nummer wordt dan niet
+  gekopieerd, en OffSync meldt dat.
+- Bij de eerste sync naar een map is er nog geen lijst van wat OffSync daar neerzette. Dan telt een
+  bestand als eigen als er een bestand met dezelfde naam in de downloadmap staat. Bekijk dus eerst
+  het voorbeeld.
+- Er wordt niets weggehaald als een playlist niet helemaal gelezen kan worden, of nog nooit naar deze
+  map gedownload is. Een nummer dat nog in de playlist staat blijft, ook als de download weg is.
+- Op de computer blijft alles staan, tenzij je in Instellingen kiest om op te ruimen. Dan haalt
+  OffSync alleen bestanden weg die het zelf downloadde, niet muziek die al in de map stond of die een
+  eerdere versie downloadde.
 - Past een playlist niet, dan verandert er niets op het apparaat en zegt OffSync hoeveel er mist.
 
 ## Waar staat wat
