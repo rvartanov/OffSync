@@ -1,0 +1,10 @@
+{
+  "name": "Shokz-sync",
+  "short_name": "Shokz-sync",
+  "display": "standalone",
+  "icons": [
+    {"src": "/brand/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/brand/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/brand/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

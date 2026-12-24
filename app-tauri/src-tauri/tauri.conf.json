@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "height": 720,
+        "minHeight": 560,
+        "minWidth": 760,
+        "title": "OffSync",
+        "width": 980
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "build": {
+    "frontendDist": "../frontend"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Music",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
+    "longDescription": "Ript YouTube-playlists naar muziek en zet die op een offline speler, zoals een Shokz of Garmin-horloge. Onderdeel van MegaVibe. Niet verbonden aan YouTube of Google.",
+    "resources": {
+      "../bin": "bin",
+      "../deps.json": "deps.json"
+    },
+    "shortDescription": "YouTube-playlists rippen naar een offline speler (by MegaVibe)",
+    "targets": [
+      "app",
+      "dmg",
+      "deb",
+      "appimage"
+    ]
+  },
+  "identifier": "nl.megavibe.offsync",
+  "productName": "OffSync",
+  "version": "1.0.0"
+}
