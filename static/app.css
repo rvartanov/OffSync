@@ -1,0 +1,13 @@
+/* App-eigen aanvulling op het design system: alleen tokens, geen ruwe kleuren. */
+.app-top { display: flex; align-items: center; gap: var(--space-3); }
+.app-mark { border-radius: var(--radius-m); }
+.app-spacer { flex: 1; }
+.app-card { padding: var(--space-4); display: grid; gap: var(--space-3); }
+.app-actions { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-3); margin: var(--space-3) 0; }
+.app-rule { margin: 0 0 var(--space-4); }
+.app-rule-head { display: flex; align-items: center; gap: var(--space-3); }
+.app-rule-head .ds-check { margin-left: auto; }
+:focus-visible { outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--focus-ring-offset); }
+button, input, select { min-height: var(--target-min); }

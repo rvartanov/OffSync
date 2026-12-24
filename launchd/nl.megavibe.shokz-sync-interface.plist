@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>nl.megavibe.shokz-sync-interface</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>__INSTALL_DIR__/interface.py</string>
+    <string>--port</string><string>8766</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SHOKZ_SYNC_PYTHON</key><string>__PYTHON__</string>
+    <key>SHOKZ_SYNC_SCRIPT</key><string>__INSTALL_DIR__/shokz-sync.py</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/shokz-sync-interface.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/shokz-sync-interface.log</string>
+</dict>
+</plist>

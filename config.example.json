@@ -1,0 +1,12 @@
+{
+  "volume_name": "MY PLAYER",
+  "volume_uuid": "",
+  "rip_base": "~/Music/OffSync",
+  "auto_eject": true,
+  "paused": false,
+  "prune_rip": false,
+  "auth_file": "~/.local/share/applemusic-ytsync/browser.json",
+  "playlists": [
+    {"name": "Chill", "id": "PLxxxxxxxxxxxxxxxx", "rip_dir": "Voorbeeld - Chill", "source_dir": "", "dest_dir": "01-Chill", "enabled": true}
+  ]
+}

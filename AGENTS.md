@@ -47,3 +47,24 @@ the terms of the services used, and turn on CI with lint, tests, a secret scan a
 
 Fill in with the first code: format, lint, tests, dependency audit, and a secret scan over the
 history (`gitleaks git`).
+# OffSync (by MegaVibe)
+
+Rust + Tauri app (Mac + Linux) die YouTube-playlists naar muziek ript
+en op een offline speler zet, zoals een Shokz (USB) of Garmin (MTP).
+Niet verbonden aan YouTube of Google.
+Legacy: shokz-sync.py + lokale webinterface, gedeelde config
+~/.config/shokz-sync/config.json.
+
+- Interface volgt het design system (rvartanov/design-system): tokens en
+  base CSS zijn gevendord in `app-tauri/frontend/ds/` en `static/ds/`;
+  niet met de hand bewerken, opnieuw kopiëren bij een update.
+- Eigen OffSync-icoon in `brand/` (zie brand/README.md), MegaVibe als
+  paraplu in de voettekst. Interface tweetalig (nl/en).
+- Geen secrets of persoonsdata in deze repo: echte config en
+  YouTube-sessie staan lokaal, hier alleen `config.example.json`.
+  Repo is privé.
+- Neutrale namen in alle bestanden: geen personen, agents of machines.
+- Sidecars (yt-dlp/deno/ffmpeg/libmtp) via `app-tauri/scripts/fetch-deps.sh`,
+  versies in `app-tauri/deps.json`; nooit binaries committen.
+- Tests: `python3 -m pytest tests` (legacy), `cargo build` in
+  `app-tauri/src-tauri`.

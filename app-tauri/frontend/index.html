@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>OffSync</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="ds/tokens.css">
+<link rel="stylesheet" href="ds/base.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <img src="icon.png" alt="" width="40" height="40">
+  <div>
+    <h1>OffSync</h1>
+    <p class="sub" data-nl="YouTube-playlists naar een offline speler" data-en="YouTube playlists to an offline player">YouTube-playlists naar een offline speler</p>
+  </div>
+  <div class="spacer"></div>
+  <span id="busy" class="sub"></span>
+  <button id="btn-cancel-rip" hidden data-nl="Rip annuleren" data-en="Cancel rip">Rip annuleren</button>
+  <button id="btn-rip" data-nl="Verversen (rip)" data-en="Refresh (rip)">Verversen (rip)</button>
+  <button id="btn-sync" class="primary" data-nl="Sync nu" data-en="Sync now">Sync nu</button>
+</header>
+
+<nav>
+  <button data-tab="playlists" class="active">Playlists</button>
+  <button data-tab="devices" data-nl="Apparaten" data-en="Devices">Apparaten</button>
+  <button data-tab="settings" data-nl="Instellingen" data-en="Settings">Instellingen</button>
+  <button data-tab="log">Log</button>
+</nav>
+
+<main>
+  <section id="tab-playlists">
+    <div class="row card">
+      <span id="login-dot" class="dot warn"></span>
+      <span id="login-text"></span>
+      <div class="spacer"></div>
+      <button id="btn-fetch" data-nl="Playlists ophalen" data-en="Fetch playlists">Playlists ophalen</button>
+      <button id="btn-login" class="primary" data-nl="Inloggen" data-en="Log in">Inloggen</button>
+      <button id="btn-logout" data-nl="Uitloggen" data-en="Log out">Uitloggen</button>
+    </div>
+    <p class="hint" data-nl="Inloggen opent een YouTube-venster in de app. Blokkeert Google dat, importeer dan de sessie uit Chrome in Instellingen."
+       data-en="Log in opens a YouTube window inside the app. If Google blocks that, import the session from Chrome in Settings."></p>
+    <h2 id="remote-title" hidden data-nl="Vink aan welke playlists meedoen" data-en="Tick the playlists to include"></h2>
+    <div id="remote-tools" class="row" hidden>
+      <input id="remote-search" type="search" size="36">
+      <span id="remote-count" class="sub"></span>
+    </div>
+    <p id="remote-empty" class="hint"></p>
+    <div id="remote-list"></div>
+    <h2 data-nl="Sync-regels" data-en="Sync rules">Sync-regels</h2>
+    <div id="rules"></div>
+  </section>
+
+  <section id="tab-devices" hidden>
+    <div class="row">
+      <h2 data-nl="Gekoppelde apparaten" data-en="Paired devices">Gekoppelde apparaten</h2>
+      <div class="spacer"></div>
+      <button id="btn-detect" data-nl="Zoek apparaten" data-en="Find devices">Zoek apparaten</button>
+    </div>
+    <div id="paired"></div>
+    <h2 data-nl="Aangesloten volumes (Shokz e.d.)" data-en="Connected volumes (Shokz etc.)"></h2>
+    <div id="volumes"></div>
+    <h2 data-nl="Aangesloten MTP-apparaten (Garmin)" data-en="Connected MTP devices (Garmin)"></h2>
+    <div id="mtp"></div>
+    <p class="hint" data-nl="Garmin-horloges zijn op Mac en Linux geen schijf maar MTP. Muziek komt in GARMIN/Music, met een .m3u8-playlist per aangevinkte playlist."
+       data-en="Garmin watches are MTP devices, not disks, on Mac and Linux. Music goes to GARMIN/Music with one .m3u8 playlist per ticked playlist."></p>
+    <div class="row card">
+      <label>Bitrate Shokz
+        <select id="opt-bitrate-shokz">
+          <option value="128">128 kbps</option><option value="192">192 kbps</option>
+          <option value="256">256 kbps</option><option value="320">320 kbps</option>
+        </select></label>
+      <label>Bitrate Garmin
+        <select id="opt-bitrate-garmin">
+          <option value="128">128 kbps</option><option value="192">192 kbps</option>
+          <option value="256">256 kbps</option><option value="320">320 kbps</option>
+        </select></label>
+      <span class="hint" data-nl="De rip bewaart de beste kwaliteit lokaal; sync transcodeert naar de gekozen bitrate. Lager = meer nummers op het apparaat."
+            data-en="The rip keeps the best quality locally; sync transcodes to the chosen bitrate. Lower = more tracks on the device."></span>
+    </div>
+    <div class="row card">
+      <button id="btn-dry" data-nl="Voorbeeld (dry-run)" data-en="Preview (dry run)">Voorbeeld (dry-run)</button>
+      <label><input type="checkbox" id="opt-paused"> <span data-nl="Auto-sync pauzeren" data-en="Pause auto-sync"></span></label>
+      <label><input type="checkbox" id="opt-eject"> <span data-nl="Automatisch ontkoppelen na sync" data-en="Auto-eject after sync"></span></label>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <h2 data-nl="Syncfolder (lokale rip-map)" data-en="Sync folder (local rip folder)"></h2>
+    <div class="row">
+      <input id="opt-ripbase" type="text" size="48">
+      <button id="btn-ripbase-browse" data-nl="Bladeren…" data-en="Browse…">Bladeren…</button>
+      <button id="btn-ripbase-save" data-nl="Opslaan" data-en="Save">Opslaan</button>
+    </div>
+    <h3 data-nl="Mappen in de syncfolder" data-en="Folders in the sync folder">Mappen in de syncfolder</h3>
+    <div id="syncfolders"></div>
+    <label class="block"><input type="checkbox" id="opt-daily">
+      <span data-nl="Dagelijks automatisch controleren op nieuwe nummers" data-en="Check daily for new tracks automatically"></span></label>
+    <label class="block"><input type="checkbox" id="opt-prune">
+      <span data-nl="Verdwenen nummers ook uit de syncfolder verwijderen" data-en="Also remove vanished tracks from the sync folder"></span></label>
+    <div class="row">
+      <span data-nl="Taal" data-en="Language">Taal</span>
+      <select id="opt-lang"><option value="nl">Nederlands</option><option value="en">English</option></select>
+    </div>
+    <h2 data-nl="YouTube-sessie" data-en="YouTube session"></h2>
+    <button id="btn-chrome" data-nl="Sessie uit Chrome importeren" data-en="Import session from Chrome">Sessie uit Chrome importeren</button>
+    <h2 data-nl="Versies en updates" data-en="Versions and updates"></h2>
+    <div id="deps"></div>
+    <p id="update-note" class="hint"></p>
+    <button id="btn-updates" data-nl="Controleer op updates (app + yt-dlp)" data-en="Check for updates (app + yt-dlp)">Controleer op updates (app + yt-dlp)</button>
+  </section>
+
+  <section id="tab-log" hidden>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<footer>
+  <span id="progress"></span>
+  <span id="rip-progress" class="sub"></span>
+  <span id="sync-progress" class="sub"></span>
+  <div class="spacer"></div>
+  <span data-nl="OffSync by MegaVibe · Onderdeel van MegaVibe" data-en="OffSync by MegaVibe · Part of MegaVibe">OffSync by MegaVibe · Onderdeel van MegaVibe</span>
+</footer>
+<div id="folder-modal" hidden>
+  <div class="modal-card">
+    <div class="row">
+      <strong id="folder-modal-title"></strong>
+      <div class="spacer"></div>
+      <button id="folder-up" data-nl="Omhoog" data-en="Up">Omhoog</button>
+      <button id="folder-close" data-nl="Sluiten" data-en="Close">Sluiten</button>
+    </div>
+    <p id="folder-current" class="sub"></p>
+    <div id="folder-list"></div>
+    <div class="row">
+      <button id="folder-pick-native" data-nl="Kies via systeemvenster…" data-en="Pick via system dialog…">Kies via systeemvenster…</button>
+      <div class="spacer"></div>
+      <button id="folder-select" class="primary" data-nl="Gebruik deze map" data-en="Use this folder">Gebruik deze map</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
