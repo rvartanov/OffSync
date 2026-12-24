@@ -46,7 +46,9 @@ async function ask(command, values) {
   }
 }
 async function save(change) {
-  const next = structuredClone(cfg);
+  // From the settings as they are now: the core can have changed them since.
+  const next = await ask('get_config');
+  if (!next) return false;
   change(next);
   const saved = await ask('set_config', { cfg: next });
   if (saved) cfg = saved;
@@ -203,8 +205,8 @@ function renderRules() {
 
 let editing = null; // the rule that is changed, or nothing for a new one
 let picked = null; // the playlist: { id, title }
-function draft() {
-  const next = structuredClone(cfg);
+function draft(now = cfg) {
+  const next = structuredClone(now);
   const device = $('rule-device').value;
   const limit = Math.min(1e5, Math.max(0, Math.floor(Number($('rule-limit').value) || 0)));
   if (!picked || !device) return null;
@@ -261,8 +263,14 @@ function openRule(rule) {
 }
 async function saveRule(e) {
   e.preventDefault();
-  const made = draft();
+  let made = draft();
   if (!made) { ruleProblem(t(picked ? 'rule.need_device' : 'rule.need_playlist')); return; }
+  try {
+    made = draft(await invoke('get_config'));
+  } catch (error) {
+    ruleProblem(t(String(error)));
+    return;
+  }
   const twice = made.next.playlists.filter((r) => r.id === made.rule.id && r.device === made.rule.device).length > 1;
   if (twice) { ruleProblem(t('rule.exists')); return; }
   try {
