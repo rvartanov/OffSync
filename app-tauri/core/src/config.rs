@@ -1,27 +1,33 @@
 //! Settings, one JSON file for this user.
 
-use crate::files::{relative_folder, sanitize, write_private};
+use crate::files::{relative_folder, same_name_key, sanitize, write_private};
+use crate::older;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
+/// The form of the settings file. Files without a number are from before the sync rules.
+pub const VERSION: u32 = 2;
+
+/// Keep one playlist the same on one device.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Rule {
     pub name: String,
+    /// The playlist.
     pub id: String,
-    /// Folder below the sync folder. `source_dir`, a full path, wins when it is set.
+    /// `Device::key` of a paired device; empty when none was chosen yet.
+    pub device: String,
+    /// Folder on the device. OffSync names it after the playlist.
+    pub folder: String,
+    /// Folder below the sync folder. `source_dir`, a full path of older settings, wins when set.
     pub rip_dir: String,
     pub source_dir: String,
-    /// Folder on the USB player and on the watch.
-    pub dest_dir: String,
-    pub garmin_dir: String,
     pub enabled: bool,
-    pub to_shokz: bool,
-    pub to_garmin: bool,
-    /// 0 = the choice of the device.
-    pub bitrate: u32,
+    /// Only the first songs of the playlist; 0 = all.
+    pub limit: u32,
 }
 
 impl Default for Rule {
@@ -29,19 +35,17 @@ impl Default for Rule {
         Rule {
             name: String::new(),
             id: String::new(),
+            device: String::new(),
+            folder: String::new(),
             rip_dir: String::new(),
             source_dir: String::new(),
-            dest_dir: String::new(),
-            garmin_dir: String::new(),
             enabled: true,
-            to_shokz: true,
-            to_garmin: false,
-            bitrate: 0,
+            limit: 0,
         }
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Device {
     /// `mass` (a USB disk) or `mtp` (a watch).
@@ -49,91 +53,130 @@ pub struct Device {
     pub name: String,
     pub uuid: String,
     pub serial: String,
-    #[serde(default = "yes")]
     pub enabled: bool,
+    pub bitrate: u32,
+    /// After a change of the bitrate: leave what is on the device as it is.
+    pub only_new: bool,
+    /// Sync when it is connected.
+    pub auto_sync: bool,
+    pub auto_eject: bool,
 }
 
-fn yes() -> bool {
-    true
+impl Default for Device {
+    fn default() -> Self {
+        Device {
+            kind: String::new(),
+            name: String::new(),
+            uuid: String::new(),
+            serial: String::new(),
+            enabled: true,
+            bitrate: ORIGINAL,
+            only_new: false,
+            auto_sync: false,
+            auto_eject: false,
+        }
+    }
+}
+
+impl Device {
+    /// How a rule names its device: by its own number, or by name when it has none.
+    pub fn key(&self) -> String {
+        let number = if self.kind == "mtp" { &self.serial } else { &self.uuid };
+        format!("{}:{}", self.kind, if number.is_empty() { &self.name } else { number })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub volume_name: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub volume_uuid: String,
+    pub version: u32,
+    /// Goes up with every save, so that an older copy cannot undo a newer choice.
+    pub revision: u64,
     pub rip_base: String,
-    pub auto_eject: bool,
+    /// Nothing happens by itself: no downloads and no sync.
     pub paused: bool,
     pub prune_rip: bool,
     pub language: String,
-    pub daily_rip: bool,
-    /// Seconds since 1970, as text. Written by a download run only.
-    pub last_rip: String,
+    /// Look for changes in the playlists and download what is new.
+    pub live: bool,
     pub devices: Vec<Device>,
     pub playlists: Vec<Rule>,
-    pub bitrate_shokz: u32,
-    pub bitrate_garmin: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
-            volume_name: String::new(),
-            volume_uuid: String::new(),
+            version: VERSION,
+            revision: 0,
             rip_base: "~/Music/OffSync".into(),
-            auto_eject: true,
             paused: false,
             prune_rip: false,
             language: "nl".into(),
-            daily_rip: true,
-            last_rip: String::new(),
+            live: true,
             devices: vec![],
             playlists: vec![],
-            bitrate_shokz: ORIGINAL,
-            bitrate_garmin: 192,
         }
     }
 }
 
 /// From this bitrate on, the file goes to the player as it was downloaded.
-pub const ORIGINAL: u32 = 256;
+pub const ORIGINAL: u32 = 320;
+
+/// The first of `name`, `name (2)`, … that is free.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = sanitize(name);
+    let mut found = base.clone();
+    let mut n = 2;
+    while taken(&found) {
+        found = format!("{base} ({n})");
+        n += 1;
+    }
+    found
+}
 
 impl Config {
-    /// Bring older settings to the present form.
     pub fn tidy(mut self) -> Self {
-        if self.devices.is_empty() && !self.volume_name.is_empty() {
-            self.devices.push(Device {
-                kind: "mass".into(),
-                name: self.volume_name.clone(),
-                uuid: self.volume_uuid.clone(),
-                serial: String::new(),
-                enabled: true,
-            });
-        }
-        self.volume_name.clear();
-        self.volume_uuid.clear();
+        self.version = VERSION;
         if self.language != "en" {
             self.language = "nl".into();
         }
-        for r in &mut self.playlists {
-            if r.garmin_dir.is_empty() {
-                r.garmin_dir = r.name.clone();
-            }
-            r.bitrate = r.bitrate.min(ORIGINAL);
+        for d in &mut self.devices {
+            d.bitrate = d.bitrate.clamp(64, ORIGINAL);
         }
-        self.bitrate_shokz = self.bitrate_shokz.clamp(64, ORIGINAL);
-        self.bitrate_garmin = self.bitrate_garmin.clamp(64, ORIGINAL);
         self
     }
 
-    pub fn bitrate(&self, rule: &Rule, watch: bool) -> u32 {
-        match (rule.bitrate, watch) {
-            (0, true) => self.bitrate_garmin,
-            (0, false) => self.bitrate_shokz,
-            (own, _) => own,
+    /// Give each new rule its folders. `used(device, folder, playlist)`: music of another playlist
+    /// was put in that folder before, also when its rule is gone.
+    pub fn name_folders(&mut self, used: impl Fn(&str, &str, &str) -> bool) {
+        for i in 0..self.playlists.len() {
+            let rule = self.playlists[i].clone();
+            let others = || self.playlists.iter().enumerate().filter(|(n, _)| *n != i).map(|x| x.1);
+            let mut named = rule.clone();
+            if rule.folder.trim().is_empty() {
+                named.folder = free_name(&rule.name, |name| {
+                    let same = |o: &Rule| {
+                        o.device == rule.device && same_name_key(&o.folder) == same_name_key(name)
+                    };
+                    used(&rule.device, name, &rule.id) || others().any(same)
+                });
+            }
+            let has_downloads = |r: &Rule| !r.rip_dir.trim().is_empty() || !r.source_dir.is_empty();
+            if !has_downloads(&rule) {
+                // The same playlist on another device has the same downloads.
+                match others().find(|o| o.id == rule.id && has_downloads(o)) {
+                    Some(o) => {
+                        (named.rip_dir, named.source_dir) =
+                            (o.rip_dir.clone(), o.source_dir.clone())
+                    }
+                    None => {
+                        named.rip_dir = free_name(&rule.name, |name| {
+                            others().any(|o| same_name_key(&o.rip_dir) == same_name_key(name))
+                        })
+                    }
+                }
+            }
+            self.playlists[i] = named;
         }
     }
 
@@ -154,12 +197,6 @@ impl Config {
             return Some(base.join(exact));
         }
         relative_folder(&rule.rip_dir).map(|rel| base.join(rel))
-    }
-}
-
-impl Rule {
-    pub fn watch_folder(&self) -> String {
-        sanitize(if self.garmin_dir.is_empty() { &self.name } else { &self.garmin_dir })
     }
 }
 
@@ -185,34 +222,88 @@ impl Store {
             let Ok(text) = fs::read_to_string(path) else {
                 continue;
             };
-            match serde_json::from_str::<Config>(&text) {
-                Ok(cfg) => return cfg.tidy(),
-                Err(_) if path == &self.path => {
+            match read(&text) {
+                Some(cfg) => return cfg.tidy(),
+                None if path == &self.path => {
                     // Keep what cannot be read: the next save would overwrite it.
                     let _ = fs::copy(path, path.with_extension("unreadable.json"));
                     return Config::default();
                 }
-                Err(_) => {}
+                None => {}
             }
         }
         Config::default()
+    }
+
+    /// Are the app's own settings still those of a version without rules? The file of the script does
+    /// not count: it stays after a clean install.
+    pub fn is_older(&self) -> bool {
+        let text = fs::read_to_string(&self.path).ok();
+        text.and_then(|t| serde_json::from_str(&t).ok()).is_some_and(|v| older::is_older(&v))
+    }
+
+    fn lock() -> MutexGuard<'static, ()> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Change the settings as they are now, whoever saved them last.
+    pub fn change(&self, work: impl FnOnce(&mut Config)) -> io::Result<Config> {
+        let _guard = Self::lock();
+        let mut cfg = self.load();
+        work(&mut cfg);
+        cfg.revision += 1;
+        self.save(&cfg)?;
+        Ok(cfg)
+    }
+
+    /// Take over a whole set of settings; `None` when they were made from an older copy.
+    pub fn replace(
+        &self,
+        cfg: Config,
+        work: impl FnOnce(&mut Config),
+    ) -> io::Result<Option<Config>> {
+        let _guard = Self::lock();
+        if cfg.revision != self.load().revision {
+            return Ok(None);
+        }
+        let mut cfg = cfg.tidy();
+        work(&mut cfg);
+        cfg.revision += 1;
+        self.save(&cfg)?;
+        Ok(Some(cfg))
     }
 
     pub fn save(&self, cfg: &Config) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        self.keep_older()?;
         let text = serde_json::to_string_pretty(cfg).map_err(io::Error::other)?;
         write_private(&self.path, text.as_bytes())
     }
 
-    /// Settings from the window. The time of the last run belongs to the download, not to the window.
-    pub fn save_from_window(&self, cfg: Config) -> io::Result<Config> {
-        let mut cfg = cfg.tidy();
-        cfg.last_rip = self.load().last_rip;
-        self.save(&cfg)?;
-        Ok(cfg)
+    /// Before settings in an older form are overwritten for the first time, a copy stays next to
+    /// them. Without that copy nothing is saved.
+    fn keep_older(&self) -> io::Result<()> {
+        let copy = self.path.with_extension("before-rules.json");
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return Ok(());
+        };
+        let older = serde_json::from_str(&text).is_ok_and(|v| older::is_older(&v));
+        if older && !copy.exists() {
+            write_private(&copy, text.as_bytes())?;
+        }
+        Ok(())
     }
+}
+
+fn read(text: &str) -> Option<Config> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if older::is_older(&value) {
+        return serde_json::from_value::<older::Config>(value).ok().map(older::Config::renew);
+    }
+    serde_json::from_value(value).ok()
 }
 
 #[cfg(test)]
@@ -231,22 +322,68 @@ mod tests {
             "playlists":[{"name":"Calm","id":"PLx","rip_dir":"Calm","dest_dir":"01-Calm","bitrate":320}]}"#;
         fs::write(&s.older, old).unwrap();
         let cfg = s.load();
-        assert_eq!(cfg.devices[0].uuid, "U-1");
-        assert_eq!(cfg.playlists[0].garmin_dir, "Calm");
-        assert_eq!(cfg.playlists[0].bitrate, ORIGINAL);
+        // Lists on a player are not of this script, so they are not taken over.
+        assert!(!s.is_older());
+        assert_eq!(cfg.devices[0].key(), "mass:U-1");
+        assert_eq!(cfg.playlists[0].device, "mass:U-1");
+        assert_eq!(cfg.playlists[0].folder, "01-Calm");
         s.save(&cfg).unwrap();
         assert_eq!(s.load(), cfg);
         assert_eq!(fs::read_to_string(&s.older).unwrap(), old);
     }
 
     #[test]
-    fn the_window_does_not_turn_back_the_last_run() {
+    fn a_copy_of_settings_without_rules_is_kept_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        let old = r#"{"paused":true,"playlists":[{"name":"Calm","id":"PLx"}]}"#;
+        fs::create_dir_all(s.path.parent().unwrap()).unwrap();
+        fs::write(&s.path, old).unwrap();
+        let cfg = s.load();
+        assert!(cfg.paused && s.is_older());
+        s.save(&cfg).unwrap();
+        assert!(!s.is_older());
+        s.save(&Config::default()).unwrap();
+        let copy = s.path.with_extension("before-rules.json");
+        assert_eq!(fs::read_to_string(copy).unwrap(), old);
+        assert!(s.load().playlists.is_empty());
+    }
+
+    #[test]
+    fn an_older_copy_does_not_undo_a_newer_choice() {
         let dir = tempfile::tempdir().unwrap();
         let s = store(dir.path());
         let window = s.load();
-        s.save(&Config { last_rip: "42".into(), ..Config::default() }).unwrap();
-        s.save_from_window(window).unwrap();
-        assert_eq!(s.load().last_rip, "42");
+        s.change(|c| c.paused = true).unwrap();
+        assert_eq!(s.replace(window, |_| {}).unwrap(), None);
+        assert!(s.load().paused);
+        let again = Config { language: "en".into(), ..s.load() };
+        assert!(s.replace(again, |_| {}).unwrap().unwrap().paused);
+        assert_eq!(s.load().language, "en");
+    }
+
+    #[test]
+    fn a_new_rule_gets_folders_that_nothing_else_uses() {
+        let rule = |id: &str, device: &str| Rule {
+            name: "Mix/1".into(),
+            id: id.into(),
+            device: device.into(),
+            ..Rule::default()
+        };
+        let mut cfg = Config {
+            playlists: vec![rule("PL-a", "d1"), rule("PL-b", "d1"), rule("PL-a", "d2")],
+            ..Config::default()
+        };
+        cfg.name_folders(|device, folder, _| device == "d2" && folder == "Mix-1");
+        let folders: Vec<_> =
+            cfg.playlists.iter().map(|r| (r.folder.as_str(), r.rip_dir.as_str())).collect();
+        assert_eq!(
+            folders,
+            [("Mix-1", "Mix-1"), ("Mix-1 (2)", "Mix-1 (2)"), ("Mix-1 (2)", "Mix-1")]
+        );
+        let before = cfg.clone();
+        cfg.name_folders(|_, _, _| true);
+        assert_eq!(cfg, before);
     }
 
     #[test]

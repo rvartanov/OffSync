@@ -5,14 +5,17 @@ use offsync_core::config::{expand_home, Config};
 use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
 use offsync_core::i18n::Msg;
-use offsync_core::mtp::{self, Watch};
+use offsync_core::known::Room;
+use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
+use offsync_core::rules::Space;
 use offsync_core::session::{parse_cookie_file, Cookie};
 use offsync_core::state::{Task, View};
 use offsync_core::sync::How;
 use offsync_core::tools::bundled_version;
 use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -34,10 +37,15 @@ pub fn get_config(app: State<Shared>) -> Config {
 
 #[tauri::command]
 pub fn set_config(app: State<Shared>, cfg: Config) -> Result<Config, String> {
-    app.store.save_from_window(cfg).map_err(|e| {
-        app.state.write(&format!("settings not saved: {e}"));
-        Msg::new("save.failed").text(&app.lang())
-    })
+    match app.save(cfg) {
+        Ok(Some(saved)) => Ok(saved),
+        // The page tries again from the settings as they are now.
+        Ok(None) => Err("save.stale".into()),
+        Err(e) => {
+            app.state.write(&format!("settings not saved: {e}"));
+            Err(Msg::new("save.failed").text(&app.lang()))
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -48,8 +56,15 @@ pub struct Status {
     volumes: Vec<Volume>,
     watch: Option<Watch>,
     watch_error: Option<String>,
-    /// For each paired device, in the order of the settings: is it connected?
-    connected: Vec<bool>,
+    /// For each paired device, in the order of the settings.
+    paired: Vec<Paired>,
+}
+
+#[derive(Serialize)]
+pub struct Paired {
+    connected: bool,
+    /// As last seen, also when it is not connected now.
+    room: Option<Room>,
 }
 
 #[tauri::command]
@@ -62,15 +77,16 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
         Status {
             signed_in,
             view: app.state.view(&cfg.language),
-            connected: cfg
+            paired: cfg
                 .devices
                 .iter()
                 .map(|dev| {
-                    if dev.kind == "mtp" {
+                    let connected = if dev.kind == "mtp" {
                         d.watch.as_ref().is_some_and(|w| is_paired_watch(dev, w))
                     } else {
                         find_volume(dev, &d.volumes).is_some()
-                    }
+                    };
+                    Paired { connected, room: app.known.room(&dev.key()) }
                 })
                 .collect(),
             volumes: d.volumes.clone(),
@@ -89,13 +105,7 @@ pub async fn find_devices(app: State<'_, Shared>) -> Result<(), String> {
         if app.state.running(Task::Sync) {
             return;
         }
-        let (watch, error) = match mtp::detect(&app.env) {
-            Ok(w) => (w, None),
-            Err(e) => (None, Some(e)),
-        };
-        let mut d = app.devices();
-        d.watch = watch;
-        d.watch_error = error;
+        app.look_for_watch();
     })
     .await
 }
@@ -194,11 +204,52 @@ pub async fn pick_folder(app: State<'_, Shared>, start: String) -> Result<Option
     .await
 }
 
+/// How much room a choice takes, before it is saved.
+#[tauri::command]
+pub async fn space(
+    app: State<'_, Shared>,
+    cfg: Config,
+    counts: HashMap<String, u32>,
+) -> Result<Vec<Space>, String> {
+    background(&app, move |app| app.rules().space(&cfg.tidy(), &counts)).await
+}
+
+#[tauri::command]
+pub async fn remove_rule(
+    app: State<'_, Shared>,
+    id: String,
+    device: String,
+    on_device: bool,
+    downloads: bool,
+) -> Result<Config, String> {
+    background(&app, move |app| {
+        let done = app.rules().remove(&id, &device, on_device, downloads);
+        app.look_for_volumes();
+        done.map_err(|m| m.text(&app.lang()))
+    })
+    .await?
+}
+
+/// Try a broken rule again. A folder that disappeared from the device is then made again.
+#[tauri::command]
+pub fn repair_rule(app: State<Shared>, id: String, device: String) {
+    let app = app.inner().clone();
+    std::thread::spawn(move || {
+        if app.state.is_broken(&id, &device) {
+            app.rules().start_again(&id, &device);
+        }
+        app.download(false);
+        app.sync(How::Only(&[device]));
+    });
+}
+
 #[tauri::command]
 pub fn start(app: State<Shared>, task: String) {
     let app = app.inner().clone();
     std::thread::spawn(move || match task.as_str() {
-        "download" => app.download(),
+        "download" => {
+            app.download(false);
+        }
         "sync" => app.sync(How::All),
         "preview" => app.sync(How::Preview),
         _ => {}

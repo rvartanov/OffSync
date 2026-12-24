@@ -3,7 +3,7 @@
 
 use crate::files::{is_audio_name, private_dir};
 use crate::i18n::Msg;
-use crate::mirror::{adopt, claim, plan, shortage, unclaim, Made, Ours};
+use crate::mirror::{claim, plan, shortage, unclaim, Made, Ours};
 use crate::proc::{run, run_until};
 use crate::tools::Env;
 use crate::transcode::make;
@@ -24,6 +24,7 @@ pub struct Watch {
     pub label: String,
     pub serial: String,
     pub free: Option<u64>,
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -58,6 +59,7 @@ fn parse_watch(text: &str) -> Option<Watch> {
         label,
         serial: serial.unwrap_or_default(),
         free: field("FreeSpaceInBytes:").and_then(|v| v.parse().ok()),
+        total: field("MaxCapacity:").and_then(|v| v.parse().ok()),
     })
 }
 
@@ -162,6 +164,83 @@ impl Tools {
     }
 }
 
+/// What is on the watch, and where the music goes.
+struct Content {
+    files: Vec<File>,
+    music: u32,
+    /// The folder of the playlist, when it is there.
+    target: Option<u32>,
+}
+
+impl Content {
+    fn read(tools: &Tools, watch: &Watch, folder: &str) -> Result<Self, Msg> {
+        let (folders, files) = (run(&tools.folders, &[], LOOK), run(&tools.files, &[], LOOK));
+        // Without a complete list everything would be sent again. And the tools take the first device
+        // they find, so make sure that it is the watch that was paired.
+        let sound = |r: &crate::proc::Output| r.ok && r.out.trim_end().ends_with("OK.");
+        let same_watch =
+            watch.serial.is_empty() || files.out.contains(&format!("[SN:{}]", watch.serial));
+        // With two devices the numbers of one could be used on the other.
+        let one = files.out.matches("[SN:").count() == 1;
+        if !sound(&folders) || !sound(&files) || !same_watch || !one {
+            return Err(Msg::new("watch.busy"));
+        }
+        let (folders, files) = (parse_folders(&folders.out), parse_files(&files.out));
+        let at = |path: &[&str]| folders.iter().find(|f| f.path == path);
+        let music = at(&["garmin", "music"])
+            .or_else(|| at(&["music"]))
+            .ok_or_else(|| Msg::new("watch.no_music"))?;
+        let mut path = music.path.clone();
+        path.push(folder.to_lowercase());
+        let target = folders.iter().find(|f| f.path == path).map(|f| f.id);
+        Ok(Content { files, music: music.id, target })
+    }
+}
+
+/// Size of what OffSync put in a folder; `None` when it has no list of it.
+pub fn filled_bytes(env: &Env, serial: &str, folder: &str) -> Option<u64> {
+    load_list(&list_file(env, serial, folder)).map(|ours| ours.values().map(|m| m.size).sum())
+}
+
+/// Remove what OffSync put in this folder and its playlist file, and nothing else. Returns how many
+/// songs went. The empty folder stays.
+pub fn clear(env: &Env, watch: &Watch, folder: &str) -> Result<usize, Msg> {
+    let tools = tools(env).ok_or_else(|| Msg::new("watch.no_tools"))?;
+    let list = list_file(env, &watch.serial, folder);
+    let content = Content::read(&tools, watch, folder)?;
+    let Some(mut ours) = load_list(&list) else {
+        return if list.exists() { Err(Msg::new("rule.not_cleared")) } else { Ok(0) };
+    };
+    let name = format!("{folder}.m3u8");
+    let last = env.data.join("watch").join(&name);
+    let sent = fs::metadata(&last).map(|m| m.len()).ok();
+    let mut removed = 0;
+    for f in &content.files {
+        let same = crate::files::same_name_key(&f.name);
+        let own_song = Some(f.parent) == content.target
+            && is_audio_name(&f.name)
+            && ours.iter().any(|(n, m)| {
+                crate::files::same_name_key(n) == same && m.size > 0 && m.size == f.size
+            });
+        let own_list = f.parent == content.music
+            && f.name.eq_ignore_ascii_case(&name)
+            && ours.contains_key(&name)
+            && Some(f.size) == sent;
+        if !own_song && !own_list {
+            continue;
+        }
+        if !tools.delete(f.id) {
+            let _ = save_list(&list, &ours);
+            return Err(Msg::new("rule.not_cleared"));
+        }
+        removed += usize::from(own_song);
+        forget(&mut ours, &f.name);
+    }
+    let _ = fs::remove_file(last);
+    fs::remove_file(&list).map_err(|_| Msg::new("rule.not_cleared"))?;
+    Ok(removed)
+}
+
 /// `folder` is the name of the folder below the music folder of the watch.
 pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let state = job.state;
@@ -173,36 +252,27 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         state.note(Msg::new("sync.nothing").with("name", job.name));
         return false;
     }
-    let (folders, files) = (run(&tools.folders, &[], LOOK), run(&tools.files, &[], LOOK));
-    // Without a complete list everything would be sent again. And the tools take the first device
-    // they find, so make sure that it is the watch that was paired.
-    let sound = |r: &crate::proc::Output| r.ok && r.out.trim_end().ends_with("OK.");
-    let same_watch =
-        watch.serial.is_empty() || files.out.contains(&format!("[SN:{}]", watch.serial));
-    // With two devices the numbers of one could be used on the other.
-    let one = files.out.matches("[SN:").count() == 1;
-    if !sound(&folders) || !sound(&files) || !same_watch || !one {
-        state.note(Msg::new("watch.busy"));
+    let content = match Content::read(&tools, watch, folder) {
+        Ok(c) => c,
+        Err(why) => {
+            state.note(why);
+            return false;
+        }
+    };
+    let Content { files, music, mut target } = content;
+    let shown = format!("{} / {folder}", watch.label);
+    if job.filled && target.is_none() {
+        job.folder_gone(&shown);
         return false;
     }
-    let (folders, files) = (parse_folders(&folders.out), parse_files(&files.out));
-    let at = |path: &[&str]| folders.iter().find(|f| f.path == path).map(|f| f.id);
-    let Some(music) = at(&["garmin", "music"]).or_else(|| at(&["music"])) else {
-        state.note(Msg::new("watch.no_music"));
-        return false;
-    };
-    let base = folders.iter().find(|f| f.id == music).map(|f| &f.path);
-    let mut wanted_path = base.cloned().unwrap_or_default();
-    wanted_path.push(folder.to_lowercase());
-    let mut target = folders.iter().find(|f| f.path == wanted_path).map(|f| f.id);
 
     let here: Vec<&File> = files.iter().filter(|f| Some(f.parent) == target).collect();
     let present: Vec<(String, u64)> =
         here.iter().filter(|f| is_audio_name(&f.name)).map(|f| (f.name.clone(), f.size)).collect();
     let list = list_file(job.env, &watch.serial, folder);
-    let mut ours = load_list(&list).unwrap_or_else(|| adopt(&present, job.known));
-    let plan = plan(job.wanted, &present, &ours, job.keep, job.certain);
-    let shown = format!("{} / {folder}", watch.label);
+    let mut ours = load_list(&list).unwrap_or_default();
+    let plan = plan(job.wanted, &present, &ours, job.keep, job.may);
+    job.looked.set(true);
     job.note_others(&shown, &plan);
     // Only when the watch tells how much room it has.
     let missing = watch.free.map(|f| shortage(&plan, f)).unwrap_or(0);
@@ -237,6 +307,9 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     };
     let (mut added, mut removed, mut failed, mut in_a_row) = (0, 0, 0, 0);
     for name in &plan.remove {
+        if job.running.cancelled() {
+            break;
+        }
         if delete(name) {
             removed += 1;
             forget(&mut ours, name);
@@ -348,7 +421,7 @@ fn send_playlist(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::{audio_files, file_name};
+    use crate::mirror::May;
     use crate::state::{State, Task};
     use crate::transcode::{prepare, Rates};
     use std::os::unix::fs::PermissionsExt;
@@ -369,10 +442,15 @@ mod tests {
     fn a_watch_is_recognised() {
         let text = "Device 0 (VID=091e and PID=0000) is a Made up.\nDevice info:\n   \
             Manufacturer: Garmin\n   Model: Example\n   Serial number: 000EXAMPLE\n\
-            Storage Devices:\n      FreeSpaceInBytes: 5000\n";
+            Storage Devices:\n      MaxCapacity: 9000\n      FreeSpaceInBytes: 5000\n";
         assert_eq!(
             parse_watch(text).unwrap(),
-            Watch { label: "Garmin Example".into(), serial: "000EXAMPLE".into(), free: Some(5000) }
+            Watch {
+                label: "Garmin Example".into(),
+                serial: "000EXAMPLE".into(),
+                free: Some(5000),
+                total: Some(9000)
+            }
         );
         assert_eq!(parse_watch("No raw devices found.\n"), None);
     }
@@ -383,6 +461,7 @@ mod tests {
         dir: tempfile::TempDir,
         env: Env,
         state: State,
+        owner: crate::usb::Owner,
     }
 
     impl FakeWatch {
@@ -422,6 +501,7 @@ mod tests {
                     bins: vec![dir.path().join("bin")],
                 },
                 state: State::new(dir.path().join("x.log")),
+                owner: crate::usb::Owner { install: "one".into(), older: false },
                 dir,
             }
         }
@@ -440,26 +520,32 @@ mod tests {
             c
         }
         fn sync(&self, names: &[&str], folder: &str, serial: &str) -> bool {
+            self.sync_again(names, folder, serial, false)
+        }
+        fn sync_again(&self, names: &[&str], folder: &str, serial: &str, filled: bool) -> bool {
             let rip = self.dir.path().join("rip");
             let files: Vec<PathBuf> = names.iter().map(|n| rip.join(n)).collect();
             for f in &files {
                 fs::write(f, "music").unwrap();
             }
-            let known: Vec<String> = audio_files(&rip).iter().map(|p| file_name(p)).collect();
-            let wanted = prepare(&self.env, &Rates::default(), &files, 256, &PLAYS);
+            let wanted = prepare(&self.env, &Rates::default(), &files, 320, &PLAYS);
             let running = self.state.start(Task::Sync).unwrap();
             let job = Job {
                 env: &self.env,
                 state: &self.state,
+                owner: &self.owner,
                 running: &running,
+                rule: ("PL-a", "d1"),
                 name: folder,
                 wanted: &wanted,
-                known: &known,
                 keep: &[],
-                certain: true,
+                may: May { remove: true, convert: true },
+                looked: Default::default(),
+                filled,
                 preview: false,
             };
-            let watch = Watch { label: "Garmin Example".into(), serial: serial.into(), free: None };
+            let watch =
+                Watch { label: "Garmin Example".into(), serial: serial.into(), ..Watch::default() };
             mirror(&job, &watch, folder)
         }
     }
@@ -493,6 +579,28 @@ mod tests {
         let before = fs::read_to_string(w.dir.path().join("next")).unwrap();
         assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
         assert_eq!(fs::read_to_string(w.dir.path().join("next")).unwrap(), before);
+    }
+
+    #[test]
+    fn clearing_leaves_what_is_not_ours() {
+        let w = FakeWatch::new();
+        let watch = |serial: &str| Watch { serial: serial.into(), ..Watch::default() };
+        w.put(50, 3, "mine.mp3", 7);
+        w.put(51, 5, "a.m4a", 5);
+        assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
+        assert!(clear(&w.env, &watch("OTHER"), "Calm").is_err());
+        assert_eq!(w.content().len(), 5);
+        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm"), Ok(2));
+        assert_eq!(w.content(), list(&[(3, "mine.mp3"), (5, "a.m4a")]));
+        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm"), Ok(0));
+    }
+
+    #[test]
+    fn a_folder_that_was_filled_and_is_gone_is_not_made_again() {
+        let w = FakeWatch::new();
+        assert!(!w.sync_again(&["a.m4a"], "Run", "000EXAMPLE", true));
+        assert!(w.content().is_empty());
+        assert_eq!(w.state.view("en").broken[0].device, "d1");
     }
 
     #[test]

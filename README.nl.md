@@ -14,18 +14,29 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    van de computer. macOS kan vragen of OffSync de sleutelhanger mag gebruiken; kies "Sta altijd
    toe". Weigert Google het venster? Gebruik dan in Instellingen de knop om de login uit Chrome over
    te nemen.
-2. **Playlists kiezen**: haal ze op, vink aan wat je wilt en kies speler, horloge of beide. Per
-   playlist kun je eigen mappen en een eigen bitrate kiezen.
-3. **Apparaat koppelen** (Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
-   schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer.
-4. **Downloaden**, dan het **voorbeeld** bekijken (wat komt erbij, wat gaat eraf), dan
-   **synchroniseren**.
+2. **Apparaat koppelen** (Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
+   schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Elk apparaat heeft een
+   eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
+   ontkoppelen".
+3. **Regel maken** (Playlists): kies een playlist en een apparaat, en als je wilt alleen de eerste
+   nummers. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
+   van de playlist; de map voor alle downloads staat in Instellingen.
+4. **Downloaden**, dan het **voorbeeld** bekijken bij Apparaten (wat komt erbij, wat gaat eraf), dan
+   **Nu syncen**.
 
 Daarna:
 
-- Een gekoppelde USB-speler synct vanzelf als je hem aansluit terwijl OffSync open is, en wordt
-  daarna uitgeworpen. Beide kun je uitzetten. Een horloge sync je met de knop.
-- Nieuwe nummers worden eens per dag gedownload zolang OffSync open is. Ook dat kan uit.
+- Zolang OffSync open is, kijkt het elk kwartier naar de playlists, downloadt het nieuwe nummers en
+  werkt het aangesloten apparaten bij. Dat kan uit in Instellingen.
+- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna ontkoppeld. Bij een horloge
+  staat syncen bij aansluiten uit totdat je het aanzet.
+- "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
+  blijven werken.
+- Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet
+  omzetten, of alleen nieuwe nummers.
+- Een regel die nu niet kan werken blijft staan en zegt waarom: de playlist is leeg, weg of niet
+  helemaal te lezen, je bent uitgelogd, of de map is van het apparaat verdwenen. Dan wordt er niets
+  verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
 - Sluit Garmin Express voordat je een horloge synct: maar één programma tegelijk kan erbij.
 
 ## Wat OffSync weghaalt en wat niet
@@ -33,9 +44,13 @@ Daarna:
 - Op een apparaat verwijdert of vervangt OffSync alleen muziek die het er zelf op zette. Andere
   muziek blijft staan, ook als die dezelfde naam heeft als een nummer; dat nummer wordt dan niet
   gekopieerd, en OffSync meldt dat.
-- Bij de eerste sync naar een map is er nog geen lijst van wat OffSync daar neerzette. Dan telt een
-  bestand als eigen als er een bestand met dezelfde naam in de downloadmap staat. Bekijk dus eerst
-  het voorbeeld.
+- Wat al op het apparaat stond voor de eerste sync is niet van OffSync, hoe het ook heet. Dat geldt
+  ook voor muziek van een eerdere installatie: na een schone installatie blijft die staan, en het
+  voorbeeld zegt om hoeveel bestanden het gaat. Ook de
+  eerste sync van een regel naar een map die OffSync eerder vulde, bijvoorbeeld met een oudere versie,
+  haalt niets weg.
+- Verwijder je een regel, dan blijven alle bestanden staan, tenzij je aanvinkt dat OffSync ook zijn
+  eigen bestanden op het apparaat of zijn eigen downloads verwijdert.
 - Er wordt niets weggehaald als een playlist niet helemaal gelezen kan worden, of nog nooit naar deze
   map gedownload is. Een nummer dat nog in de playlist staat blijft, ook als de download weg is.
 - Op de computer blijft alles staan, tenzij je in Instellingen kiest om op te ruimen. Dan haalt
@@ -54,6 +69,9 @@ Daarna:
 
 Instellingen van het oudere syncscript (`~/.config/shokz-sync/config.json`) worden één keer gelezen
 en nooit gewijzigd. Gebruik dat script en OffSync niet tegelijk.
+
+Instellingen van voor de syncregels worden vanzelf regels, één per playlist en apparaat. Het oude
+bestand blijft ernaast staan als `config.before-rules.json`.
 
 ## Bouwen
 
