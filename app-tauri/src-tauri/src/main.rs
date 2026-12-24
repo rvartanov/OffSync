@@ -251,13 +251,25 @@ struct Ytm { api_key: Option<String>, client_version: String }
 impl Ytm {
     fn new() -> Self { Ytm { api_key: None, client_version: "1.20241201.01.00".into() } }
     fn cookie_header(&self) -> String {
-        read_cookies().iter()
-            .filter(|c| c.domain.contains("youtube.com") || c.domain.contains("google.com"))
-            .map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+        // Dubbele namen (google.com én youtube.com) breken de sessie:
+        // de server pakt dan mogelijk de google-variant terwijl de
+        // SAPISIDHASH met de youtube-variant is berekend. Youtube wint.
+        let mut by_name: HashMap<String, (bool, String)> = HashMap::new();
+        for c in read_cookies() {
+            let yt = c.domain.contains("youtube.com");
+            if !yt && !c.domain.contains("google.com") { continue; }
+            let entry = by_name.entry(c.name.clone()).or_insert((yt, c.value.clone()));
+            if yt && !entry.0 { *entry = (true, c.value.clone()); }
+        }
+        by_name.iter().map(|(n, (_, v))| format!("{n}={v}"))
+            .collect::<Vec<_>>().join("; ")
     }
     fn auth_header(&self) -> Option<String> {
         let cs = read_cookies();
-        let sid = cs.iter().find(|c| c.name == "SAPISID")
+        let sid = cs.iter().find(|c| c.name == "SAPISID" && c.domain.contains("youtube.com"))
+            .or_else(|| cs.iter().find(|c| c.name == "SAPISID"))
+            .or_else(|| cs.iter().find(|c| c.name == "__Secure-3PAPISID"
+                                          && c.domain.contains("youtube.com")))
             .or_else(|| cs.iter().find(|c| c.name == "__Secure-3PAPISID"))?;
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -312,6 +324,7 @@ impl Ytm {
         let mut found: HashMap<String, RemotePlaylist> = HashMap::new();
         walk(&root, &mut |node| {
             let item = node.get("musicTwoColumnItemRenderer")
+                .or_else(|| node.get("musicTwoRowItemRenderer"))
                 .or_else(|| node.get("musicResponsiveListItemRenderer"));
             let Some(item) = item else { return };
             let mut browse_id = String::new();
@@ -344,12 +357,21 @@ impl Ytm {
                     }
                 }
                 for text in texts {
-                    let digits: String = text.chars()
-                        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-                        .collect();
-                    if let Ok(n) = digits.replace(['.', ','], "").parse::<u32>() {
-                        if n > 0 { count = Some(n); break; }
+                    // Aantal kan vooraan staan ("123 nummers") of na de
+                    // eigenaar ("Naam • 44 tracks"); pak het getal dat
+                    // direct voor nummers/tracks/songs staat.
+                    let lower = text.to_lowercase();
+                    for marker in [" nummers", " tracks", " songs", " nummer"] {
+                        if let Some(pos) = lower.find(marker) {
+                            let digits: String = lower[..pos].chars().rev()
+                                .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+                                .collect::<String>().chars().rev().collect();
+                            if let Ok(n) = digits.replace(['.', ','], "").parse::<u32>() {
+                                if n > 0 { count = Some(n); }
+                            }
+                        }
                     }
+                    if count.is_some() { break; }
                 }
                 found.insert(browse_id.clone(),
                              RemotePlaylist { id: browse_id, title, count });
@@ -1205,7 +1227,20 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
 
 #[tauri::command]
 fn fetch_playlists() -> Result<Vec<RemotePlaylist>, String> {
-    Ytm::new().library_playlists()
+    match Ytm::new().library_playlists() {
+        Ok(list) => {
+            log_line(&format!("Playlists opgehaald: {}", list.len()));
+            if list.is_empty() {
+                return Err("Ingelogd, maar YouTube gaf 0 playlists terug. \
+                            Probeer opnieuw ophalen of log opnieuw in.".into());
+            }
+            Ok(list)
+        }
+        Err(e) => {
+            log_line(&format!("Playlists ophalen mislukt: {e}"));
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
