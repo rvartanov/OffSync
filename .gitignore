@@ -1,0 +1,21 @@
+# Never in Git: secrets and sign-in data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cookies*.txt
+browser.json
+
+# Build output
+target/
+node_modules/
+dist/
+
+# Downloaded media
+*.mp3
+*.m4a
+*.opus
+*.webm
+
+.DS_Store
