@@ -69,8 +69,8 @@ impl Index {
 }
 
 /// Is this the file of the song, under a name that differs a little? The title has to be the same,
-/// and with an artist in the name, one word of it.
-fn is_song(stem: &str, t: &Track) -> bool {
+/// and with an artist in the name, one of the two has all words of the other.
+pub fn is_song(stem: &str, t: &Track) -> bool {
     let title = normalize(&t.title);
     if title.is_empty() {
         return false;
@@ -80,10 +80,12 @@ fn is_song(stem: &str, t: &Track) -> bool {
     }
     let stem = stem.replace(['–', '—'], "-");
     let artist = normalize(&t.artist);
+    let within = |a: &str, b: &str| a.split(' ').all(|w| b.split(' ').any(|x| x == w));
     stem.match_indices(" - ").any(|(i, sep)| {
         let before = normalize(&stem[..i]);
         normalize(&stem[i + sep.len()..]) == title
-            && (artist.is_empty() || before.split(' ').any(|w| artist.split(' ').any(|a| a == w)))
+            && (artist.is_empty()
+                || !before.is_empty() && (within(&before, &artist) || within(&artist, &before)))
     })
 }
 
@@ -154,6 +156,7 @@ mod tests {
         let found = match_existing(&tracks, dir.path(), &Index::default());
         assert_eq!(found.len(), 1);
         assert!(found.contains_key("a"));
+        assert!(match_existing(&tracks[1..], dir.path(), &Index::default()).is_empty());
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::device::{eject, find_volume, is_paired_watch, volumes};
 use crate::files::{audio_files, file_name, relative_folder, same_name_key, sanitize};
 use crate::i18n::Msg;
 use crate::library::{in_order, match_existing, Index};
+use crate::mirror::Wanted;
 use crate::mtp::{self, Watch};
 use crate::session::Session;
 use crate::state::{State, Task};
@@ -172,14 +173,22 @@ impl Sync<'_> {
                 first
             };
             let (for_disk, for_watch);
-            let job = |wanted| Job {
+            // What cannot be made playable now stays as it is on the player.
+            let keep = |wanted: &[Wanted]| -> Vec<String> {
+                let left = music.files.iter().filter(|f| wanted.iter().all(|w| w.source != **f));
+                let stems =
+                    left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned()));
+                music.keep.iter().cloned().chain(stems).collect()
+            };
+            let (keep_disk, keep_watch);
+            let job = |wanted, keep| Job {
                 env: self.env,
                 state: self.state,
                 running,
                 name: &rule.name,
                 wanted,
                 known: &music.known,
-                keep: &music.keep,
+                keep,
                 certain: music.certain,
                 preview,
             };
@@ -192,7 +201,8 @@ impl Sync<'_> {
                     Some(folder) if free("disk", &folder.to_string_lossy()) => {
                         let rate = cfg.bitrate(rule, false);
                         for_disk = prepare(self.env, self.rates, &music.files, rate, &usb::PLAYS);
-                        usb::mirror(&job(&for_disk), path, &folder)
+                        keep_disk = keep(&for_disk);
+                        usb::mirror(&job(&for_disk, &keep_disk), path, &folder)
                     }
                     Some(_) => false,
                 };
@@ -202,7 +212,8 @@ impl Sync<'_> {
                 if free("watch", &folder) {
                     let rate = cfg.bitrate(rule, true);
                     for_watch = prepare(self.env, self.rates, &music.files, rate, &mtp::PLAYS);
-                    mtp::mirror(&job(&for_watch), watch, &folder);
+                    keep_watch = keep(&for_watch);
+                    mtp::mirror(&job(&for_watch, &keep_watch), watch, &folder);
                 }
             }
         }
@@ -322,6 +333,9 @@ mod tests {
         let mut index = Index::load(&music);
         index.playlists.insert("PL-made-up".into(), vec![]);
         index.save(&music).unwrap();
+        assert_eq!(go(&all[..2]), ["Band - One.m4a", "Band - Two.m4a"]);
+        // A download that has to be converted, while the converter is missing.
+        fs::write(music.join("Band - Two.opus"), "Two").unwrap();
         assert_eq!(go(&all[..2]), ["Band - One.m4a", "Band - Two.m4a"]);
     }
 

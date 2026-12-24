@@ -6,6 +6,7 @@ use crate::mirror::{adopt, claim, plan, shortage, unclaim, Made, Ours, Plan, Wan
 use crate::state::{Running, State};
 use crate::tools::Env;
 use crate::transcode::make;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -195,7 +196,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
             }
         }
     }
-    unclaim(&mut ours);
+    unclaim(&mut ours, &HashSet::new());
     let saved = save_list(&list, &ours).is_ok();
     job.summary(&target, added, removed, plan.same);
     if failed > 0 {

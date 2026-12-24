@@ -245,6 +245,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         }
     }
     let _ = save_list(&list, &ours);
+    let mut begun = HashSet::new();
     for (i, w) in plan.copy.iter().enumerate() {
         if job.running.cancelled() || in_a_row == 3 {
             break;
@@ -259,6 +260,11 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         let sent = make(job.env, w, &stop).and_then(|ready| {
             let size = fs::metadata(&ready.path).ok()?.len();
             // The source keeps its own name, so the watch gets the name as it was planned.
+            // From here on the old file can be gone and half of the new one there.
+            forget(&mut ours, &w.name);
+            ours.insert(w.name.clone(), Made { source: 0, bitrate: 0, size: 0 });
+            begun.insert(w.name.clone());
+            save_list(&list, &ours).ok()?;
             (delete(&w.name) && tools.send(&ready.path, target, &stop)).then_some(size)
         });
         match sent {
@@ -285,7 +291,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     if !job.running.cancelled() && in_a_row < 3 {
         playlist_ok = send_playlist(job, &tools, &files, (music, folder), (&list, &mut ours));
     }
-    unclaim(&mut ours);
+    unclaim(&mut ours, &begun);
     playlist_ok &= save_list(&list, &ours).is_ok();
     job.summary(&shown, added, removed, plan.same);
     if failed > 0 || !playlist_ok {
@@ -317,9 +323,12 @@ fn send_playlist(
         .iter()
         .filter(|f| f.parent == music && f.name.eq_ignore_ascii_case(&name))
         .collect::<Vec<_>>();
+    let last = job.env.data.join("watch").join(&name);
     if !ours.contains_key(&name) {
-        if !old.is_empty() {
-            job.state.write(&format!("not replaced, it is not from OffSync: {name}"));
+        // The list can be new while an earlier sync already sent this file.
+        let sent = fs::metadata(&last).map(|m| m.len()).ok();
+        if old.iter().any(|f| Some(f.size) != sent) {
+            job.state.note(Msg::new("sync.list_stays").with("file", &name));
             return true;
         }
         ours.insert(name.clone(), Made { source: 1, bitrate: 0, size: 1 });
@@ -327,7 +336,6 @@ fn send_playlist(
             return false;
         }
     }
-    let last = job.env.data.join("watch").join(&name);
     let unchanged = fs::read_to_string(&last).is_ok_and(|t| t == text);
     if unchanged && old.len() == 1 && old[0].size == text.len() as u64 {
         return true;
@@ -509,6 +517,35 @@ mod tests {
         assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
         assert!(w.dir.path().join("watch/50").exists());
         assert_eq!(w.content(), list(&[(2, "Calm.m3u8"), (3, "a.m4a")]));
+        assert!(w.state.keys().contains(&"sync.list_stays"));
+    }
+
+    #[test]
+    fn without_a_list_the_playlist_file_of_an_earlier_sync_is_still_renewed() {
+        let w = FakeWatch::new();
+        assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
+        fs::remove_file(list_file(&w.env, "000EXAMPLE", "Calm")).unwrap();
+        assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
+        assert!(!w.state.keys().contains(&"sync.list_stays"));
+    }
+
+    #[test]
+    fn a_send_that_fails_is_tried_again_and_replaces_the_half_file() {
+        let w = FakeWatch::new();
+        let tool = w.dir.path().join("bin/mtp-sendfile");
+        let good = fs::read_to_string(&tool).unwrap();
+        // Half a file arrives, and no number is shown.
+        let half =
+            good.replace("$(wc -c < \"$1\" | tr -d ' ')", "2").replace("echo \"New", "true \"New");
+        assert_ne!(good, half);
+        fs::write(&tool, half).unwrap();
+        assert!(!w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
+        fs::write(&tool, good).unwrap();
+        assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
+        let r = run(&w.env.tool("mtp-files").unwrap(), &[], LOOK);
+        let sizes: Vec<u64> =
+            parse_files(&r.out).iter().filter(|f| f.name == "a.m4a").map(|f| f.size).collect();
+        assert_eq!(sizes, [5]);
     }
 
     #[test]

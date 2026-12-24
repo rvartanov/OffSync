@@ -1,9 +1,9 @@
 //! Download what is missing.
 
 use crate::config::{Config, Rule, Store};
-use crate::files::{file_name, same_name_key, same_stem_key, sanitize};
+use crate::files::{file_name, same_name_key, sanitize};
 use crate::i18n::Msg;
-use crate::library::{match_existing, Index};
+use crate::library::{is_song, match_existing, Index};
 use crate::proc::run_until;
 use crate::session::Session;
 use crate::state::{Running, State, Task};
@@ -119,9 +119,12 @@ impl Rip<'_> {
         }
         let mut gone = index.update(&rule.id, &songs);
         // YouTube does not play these now, so they could not be downloaded again.
-        let stays: Vec<String> =
-            listed.unplayable.iter().map(|t| same_name_key(&sanitize(&t.display()))).collect();
-        gone.retain(|n| !stays.contains(&same_stem_key(n)));
+        let stays = |stem: &str| {
+            listed.unplayable.iter().any(|t| {
+                is_song(stem, t) || same_name_key(stem) == same_name_key(&sanitize(&t.display()))
+            })
+        };
+        gone.retain(|n| !stays(&Path::new(n).file_stem().unwrap_or_default().to_string_lossy()));
         let mut removed = 0;
         if cfg.prune_rip {
             for file in &gone {

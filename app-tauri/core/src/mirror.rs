@@ -68,9 +68,9 @@ pub fn claim(ours: &mut Ours, copy: &[Wanted]) {
     }
 }
 
-/// Take off the list what was not written after all.
-pub fn unclaim(ours: &mut Ours) {
-    ours.retain(|_, m| m.size > 0);
+/// Take off the list what was not written after all. A half file can be there of what was `begun`.
+pub fn unclaim(ours: &mut Ours, begun: &HashSet<String>) {
+    ours.retain(|n, m| m.size > 0 || begun.contains(n));
 }
 
 /// `present`: name and size of what is on the player. `keep`: names, without extension, of songs that
@@ -84,7 +84,12 @@ pub fn plan(
 ) -> Plan {
     let mut plan = Plan::default();
     let there: HashMap<String, u64> = present.iter().map(|(n, s)| (same_name_key(n), *s)).collect();
-    let made: HashMap<String, &Made> = ours.iter().map(|(n, m)| (same_name_key(n), m)).collect();
+    // Another size than OffSync wrote: someone else put another file there.
+    let made: HashMap<String, &Made> = ours
+        .iter()
+        .map(|(n, m)| (same_name_key(n), m))
+        .filter(|(k, m)| m.size == 0 || there.get(k).is_none_or(|s| *s == m.size))
+        .collect();
     let keep: HashSet<String> = keep.iter().map(|n| same_name_key(n)).collect();
     let mut names = HashSet::new();
     // What becomes smaller goes first: it makes room for the rest.
@@ -97,8 +102,8 @@ pub fn plan(
         let size = there.get(&key).copied();
         let fresh = match (size, made.get(&key)) {
             (None, _) => false,
-            (Some(size), Some(m)) if m.source != 0 => {
-                m.size == size && m.source == w.source_size && m.bitrate == w.bitrate
+            (Some(_), Some(m)) if m.source != 0 => {
+                m.source == w.source_size && m.bitrate == w.bitrate
             }
             (Some(size), _) => w.bitrate == 0 && size == w.source_size,
         };
@@ -139,7 +144,7 @@ pub fn shortage(plan: &Plan, free: u64) -> u64 {
     if plan.writes == 0 {
         return 0;
     }
-    // The old file goes only after the new one is there.
+    // On a disk the old file goes only after the new one is there.
     (plan.writes + SPARE.max(plan.largest)).saturating_sub(free + plan.frees)
 }
 
@@ -183,6 +188,14 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_ours_that_was_replaced_by_hand_is_not_ours_any_more() {
+        let ours = Ours::from([("a.m4a".into(), made(5, 0, 5)), ("b.m4a".into(), made(5, 0, 5))]);
+        let there = on(&[("a.m4a", 7), ("b.m4a", 7)]);
+        let p = plan(&[wanted("a.m4a", 5, 0)], &there, &ours, &[], true);
+        assert_eq!((p.blocked, p.others, p.copy.len(), p.remove.len()), (1, 1, 0, 0));
+    }
+
+    #[test]
     fn the_first_sync_takes_over_what_has_the_name_of_a_download() {
         let there = on(&[("a.m4a", 9), ("left.m4a", 2), ("own.mp3", 9)]);
         let ours = adopt(&there, &["a.m4a".into(), "left.m4a".into()]);
@@ -206,8 +219,8 @@ mod tests {
         let w = [wanted("a.m4a", 5, 128), wanted("b.m4a", 5, 0)];
         let p = plan(&w, &there, &ours, &[], true);
         assert_eq!((p.copy.len(), p.same, p.blocked), (1, 1, 0));
-        unclaim(&mut ours);
-        assert!(ours.is_empty());
+        unclaim(&mut ours, &HashSet::from(["b.m4a".to_string()]));
+        assert_eq!(ours.keys().collect::<Vec<_>>(), ["b.m4a"]);
     }
 
     #[test]
@@ -232,9 +245,6 @@ mod tests {
         let w = [wanted("a.m4a", 9, 128)];
         assert_eq!(plan(&w, &there, &ours(192), &[], true).copy.len(), 1);
         assert_eq!(plan(&w, &there, &ours(128), &[], true).copy.len(), 0);
-        // Changed on the player since: made again.
-        let other = on(&[("a.m4a", 3)]);
-        assert_eq!(plan(&w, &other, &ours(128), &[], true).copy.len(), 1);
     }
 
     #[test]

@@ -265,9 +265,13 @@ fn song(node: &Value) -> Option<Track> {
     let id = item.pointer("/playlistItemData/videoId").and_then(Value::as_str);
     let id = id.filter(|i| is_id(i)).unwrap_or_default();
     let cols = columns(item);
-    let title = cols.first()?.trim().to_string();
+    let title = cols.first().map(|t| t.trim().to_string()).unwrap_or_default();
     let artist = cols.get(1).and_then(|s| s.split(" • ").next()).unwrap_or_default();
-    (!title.is_empty()).then(|| Track { video_id: id.into(), title, artist: artist.trim().into() })
+    (!title.is_empty() || !id.is_empty()).then(|| Track {
+        video_id: id.into(),
+        title,
+        artist: artist.trim().into(),
+    })
 }
 
 #[derive(Debug, Default)]
@@ -286,13 +290,16 @@ pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Songs, Msg> {
     let mut out = Songs::default();
     let mut seen = HashSet::new();
     let mut asked = HashSet::new();
+    let mut unreadable = false;
     let mut body = json!({"browseId": format!("VL{playlist}")});
     for _ in 0..200 {
         let root = web.browse(body)?;
         let list = song_list(&root).ok_or_else(|| Msg::new("yt.unexpected"))?;
         walk(list, &mut |node| {
             if let Some(t) = song(node) {
-                if t.video_id.is_empty() {
+                if t.title.is_empty() {
+                    unreadable = true;
+                } else if t.video_id.is_empty() {
                     out.unplayable.push(t);
                 } else if seen.insert(t.video_id.clone()) {
                     out.tracks.push(t);
@@ -300,7 +307,7 @@ pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Songs, Msg> {
             }
         });
         match next_page(list) {
-            None if has_unknown_rest(list) => return Err(Msg::new("yt.incomplete")),
+            None if unreadable || has_unknown_rest(list) => return Err(Msg::new("yt.incomplete")),
             None if out.tracks.is_empty() => return Err(Msg::new("yt.empty")),
             None => return Ok(out),
             Some(t) if !asked.insert(t.clone()) => return Err(Msg::new("yt.incomplete")),
@@ -360,6 +367,11 @@ pub mod tests {
         let odd = json!({"continuationViewModel": {"next": "t2"}});
         let mut unknown = Pages(vec![Ok(first(vec![item("video-0001", "One", "A"), odd]))]);
         assert_eq!(tracks(&mut unknown, "PL-made-up").unwrap_err().key, "yt.incomplete");
+        let mut nameless = Pages(vec![Ok(first(vec![
+            item("video-0001", "One", "A"),
+            item("video-0002", "", ""),
+        ]))]);
+        assert_eq!(tracks(&mut nameless, "PL-made-up").unwrap_err().key, "yt.incomplete");
         let mut other = Pages(vec![Ok(json!({"messageRenderer": {}}))]);
         assert_eq!(tracks(&mut other, "PL-made-up").unwrap_err().key, "yt.unexpected");
         let mut empty = Pages(vec![Ok(first(vec![]))]);
