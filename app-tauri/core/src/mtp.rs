@@ -292,6 +292,9 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         state.note(Msg::new("watch.no_folder").with("name", folder));
         return false;
     };
+    if job.running.cancelled() {
+        return false;
+    }
     claim(&mut ours, &plan.copy);
     // Without a list OffSync would not know its own files next time.
     let kept = list.parent().map(private_dir).is_some_and(|r| r.is_ok())

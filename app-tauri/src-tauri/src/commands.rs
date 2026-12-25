@@ -1,6 +1,6 @@
 //! What the page can ask. Everything that can take time runs outside the window's own thread.
 
-use crate::Shared;
+use crate::{tray, Shared};
 use offsync_core::config::{expand_home, Config};
 use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
@@ -51,6 +51,8 @@ pub fn set_config(app: State<Shared>, cfg: Config) -> Result<Config, String> {
 #[derive(Serialize)]
 pub struct Status {
     signed_in: bool,
+    /// Of the settings, so that the page notices a change from elsewhere.
+    revision: u64,
     #[serde(flatten)]
     view: View,
     volumes: Vec<Volume>,
@@ -76,6 +78,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
         let d = app.devices();
         Status {
             signed_in,
+            revision: cfg.revision,
             view: app.state.view(&cfg.language),
             paired: cfg
                 .devices
@@ -204,6 +207,43 @@ pub async fn pick_folder(app: State<'_, Shared>, start: String) -> Result<Option
     .await
 }
 
+#[tauri::command]
+pub async fn get_startup(app: State<'_, Shared>) -> Result<bool, String> {
+    background(&app, |app| app.startup.is_on()).await
+}
+
+/// Returns what the system has afterwards.
+#[tauri::command]
+pub async fn set_startup(
+    handle: AppHandle,
+    app: State<'_, Shared>,
+    on: bool,
+) -> Result<bool, String> {
+    let now = background(&app, move |app| {
+        app.startup.set(on).map_err(|e| {
+            app.state.write(&format!("start at sign-in: {e}"));
+            Msg::new("startup.failed").text(&app.lang())
+        })?;
+        Ok::<bool, String>(app.startup.is_on())
+    })
+    .await??;
+    tray::show(&handle, now);
+    Ok(now)
+}
+
+/// Close the window; OffSync goes on in the background.
+#[tauri::command]
+pub fn close_window(handle: AppHandle) {
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+pub fn quit(handle: AppHandle) {
+    handle.exit(0);
+}
+
 /// How much room a choice takes, before it is saved.
 #[tauri::command]
 pub async fn space(
@@ -235,7 +275,7 @@ pub async fn remove_rule(
 pub fn repair_rule(app: State<Shared>, id: String, device: String) {
     let app = app.inner().clone();
     std::thread::spawn(move || {
-        if app.state.is_broken(&id, &device) {
+        if app.state.broken(&id, &device) == Some("rule.folder_gone") {
             app.rules().start_again(&id, &device);
         }
         app.download(false);

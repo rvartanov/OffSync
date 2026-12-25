@@ -94,7 +94,9 @@ impl Job<'_> {
 
     pub fn too_little_room(&self, missing: u64) {
         let mb = missing.div_ceil(1_000_000);
-        self.state.note(Msg::new("sync.no_room").with("name", self.name).with("mb", mb));
+        let why = Msg::new("sync.no_room").with("name", self.name).with("mb", mb);
+        self.state.set_broken(self.rule.0, self.rule.1, Some(why.clone()));
+        self.state.note(why);
     }
 }
 
@@ -227,6 +229,9 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     if job.preview {
         job.summary(&target, plan.copy.len(), plan.remove.len(), plan.same);
         return true;
+    }
+    if job.running.cancelled() {
+        return false;
     }
     claim(&mut ours, &plan.copy);
     // Without a list on the player OffSync would not know its own files next time.

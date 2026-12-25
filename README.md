@@ -32,8 +32,13 @@ After that:
 - Changing the bitrate of a device asks whether to convert the music that is there, or to use it for
   new tracks only.
 - A rule that cannot work now stays, and says why: the playlist is empty, gone or not completely
-  readable, you are signed out, or its folder disappeared from the device. Then nothing is removed.
+  readable, you are signed out, the device is full, or its folder disappeared from the device. Then nothing is removed.
   Try it again, change it or remove it.
+- "Start OffSync when I sign in" (Settings) is off until you switch it on. OffSync then starts without a
+  window and shows an icon in the menu bar or system tray, which says what is going on, opens the
+  window, pauses automatic sync and quits. The icon also says when you have to look at something: on
+  macOS with a "!". Closing the window does not stop OffSync then. No icon, as on some Linux desktops?
+  Start OffSync once more to open the window; "Quit OffSync" is in Settings too.
 - Close Garmin Express before you sync a watch: only one program can use it at a time.
 
 ## What it removes, and what it leaves alone
@@ -61,7 +66,11 @@ After that:
 | Music | `~/Music/OffSync` (Settings) | the same |
 | Settings (`config.json`) | `~/Library/Application Support/OffSync` | `~/.local/share/offsync` |
 | Log | `~/Library/Logs/offsync.log` | `~/.local/share/offsync/offsync.log` |
+| Start at sign-in | `~/Library/LaunchAgents/nl.megavibe.offsync.start.plist` | `~/.config/autostart/offsync.desktop` |
 | Sign-in | Keychain, `nl.megavibe.offsync` | the keyring of the desktop |
+
+The file for starting at sign-in is there only while that switch is on. If you remove the app, on macOS
+the file removes itself the next time you sign in; on Linux it does nothing then and you can remove it. If you move the app, switch it on again.
 
 Settings of the older sync script (`~/.config/shokz-sync/config.json`) are read once and never
 changed. Do not use that script and OffSync at the same time.
@@ -72,7 +81,8 @@ old file stays next to the new one as `config.before-rules.json`.
 ## Build
 
 Needed: [Rust](https://rustup.rs) and Python 3; on macOS the Xcode Command Line Tools; on Linux a C
-compiler, `make`, and the development packages of WebKitGTK 4.1, librsvg and D-Bus.
+compiler, `make`, and the development packages of WebKitGTK 4.1, librsvg and D-Bus. The icon in the
+system tray needs `libayatana-appindicator3` when OffSync runs; without it everything else works.
 
 ```bash
 app-tauri/scripts/build-local.sh --native --install   # macOS: for this Mac, into ~/Applications

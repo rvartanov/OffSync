@@ -3,6 +3,8 @@
 
 mod commands;
 mod keychain;
+mod tray;
+mod window;
 
 use offsync_core::config::Config;
 use offsync_core::config::Store;
@@ -16,6 +18,7 @@ use offsync_core::proc::run;
 use offsync_core::rip::Rip;
 use offsync_core::rules::Rules;
 use offsync_core::session::Session;
+use offsync_core::startup::{Startup, BACKGROUND};
 use offsync_core::state::{State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
@@ -43,6 +46,7 @@ pub struct App {
     pub session: Session,
     pub rates: Rates,
     pub known: Known,
+    pub startup: Startup,
     devices: Mutex<Devices>,
     /// A playlist changed since the last automatic sync.
     news: AtomicBool,
@@ -67,6 +71,9 @@ impl App {
         // Before anything else: `Session` cleans up what an earlier run left.
         let lock = std::fs::File::create(data.join("lock"))?;
         if lock.try_lock().is_err() {
+            if !in_background() {
+                window::ask_to_open(&data);
+            }
             return Ok(None);
         }
         let app = App {
@@ -78,6 +85,7 @@ impl App {
             session: Session::new(Box::new(keychain::Keychain), &data),
             rates: Rates::default(),
             known: Known::load(data.join("known.json")),
+            startup: Startup::new(&home, &dirs::config_dir().unwrap_or_default(), program()?),
             devices: Mutex::default(),
             news: AtomicBool::new(false),
             env: Env { home, data, bins },
@@ -256,6 +264,19 @@ impl App {
     }
 }
 
+/// The file that starts this app. An AppImage runs from a place that is gone afterwards.
+fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    // Another AppImage that started this app leaves the same names.
+    let inside = std::env::var_os("APPDIR").is_some_and(|dir| exe.starts_with(dir));
+    Ok(std::env::var_os("APPIMAGE").filter(|_| inside).map(PathBuf::from).unwrap_or(exe))
+}
+
+/// Started at sign-in, without a window.
+fn in_background() -> bool {
+    std::env::args().skip(1).any(|a| a == BACKGROUND)
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|tauri_app| {
@@ -283,6 +304,16 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
+            let handle = tauri_app.handle();
+            window::listen(handle, &app.env.data);
+            app.startup.renew();
+            tray::show(handle, in_background() || app.startup.is_on());
+            if in_background() {
+                window::without_dock(handle);
+            } else {
+                window::open(handle);
+            }
+            tray::follow(handle.clone(), app.clone());
             let devices = app.clone();
             std::thread::spawn(move || devices.follow_devices());
             std::thread::spawn(move || {
@@ -291,6 +322,7 @@ fn main() {
             });
             Ok(())
         })
+        .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::set_config,
@@ -299,6 +331,10 @@ fn main() {
             commands::fetch_playlists,
             commands::list_folders,
             commands::pick_folder,
+            commands::get_startup,
+            commands::set_startup,
+            commands::close_window,
+            commands::quit,
             commands::space,
             commands::remove_rule,
             commands::repair_rule,
@@ -313,6 +349,17 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("OffSync could not start")
         .run(|handle, event| {
+            match &event {
+                // The last window closed. Quitting has a code.
+                tauri::RunEvent::ExitRequested { code: None, api, .. }
+                    if handle.state::<Shared>().startup.is_on() =>
+                {
+                    api.prevent_exit();
+                }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => window::open(handle),
+                _ => {}
+            }
             // Stop what runs, so that no program goes on and no cookie file is left.
             if let (tauri::RunEvent::Exit, Some(app)) = (event, handle.try_state::<Shared>()) {
                 let tasks = [Task::Download, Task::Sync];

@@ -282,7 +282,7 @@ impl Sync<'_> {
             At::Disk(path) => usb::mirror(&job, path, &folder),
             At::Watch(watch) => mtp::mirror(&job, watch, &shown),
         };
-        if !preview && !self.state.is_broken(&rule.id, &key) {
+        if !preview {
             if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
                 // Only a complete look at both sides makes the folder one of this rule.
                 let playlist = if music.certain && job.looked.get() {
@@ -522,12 +522,12 @@ mod tests {
         for _ in 0..2 {
             w.to(&cfg, vec![songs(&["One"])]);
             assert!(!w.dir.path().join("disk/Calm").exists());
-            assert!(w.state.is_broken("PL-Calm", PLAYER));
+            assert_eq!(w.state.broken("PL-Calm", PLAYER), Some("rule.folder_gone"));
         }
         w.known.forget(PLAYER, "Calm");
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!(w.on_disk("Calm").len(), 1);
-        assert!(!w.state.is_broken("PL-Calm", PLAYER));
+        assert_eq!(w.state.broken("PL-Calm", PLAYER), None);
     }
 
     #[test]

@@ -99,6 +99,8 @@ pub struct Config {
     pub language: String,
     /// Look for changes in the playlists and download what is new.
     pub live: bool,
+    /// The user was told that closing the window does not stop OffSync.
+    pub told_background: bool,
     pub devices: Vec<Device>,
     pub playlists: Vec<Rule>,
 }
@@ -113,6 +115,7 @@ impl Default for Config {
             prune_rip: false,
             language: "nl".into(),
             live: true,
+            told_background: false,
             devices: vec![],
             playlists: vec![],
         }

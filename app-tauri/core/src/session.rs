@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Cookie {
@@ -93,6 +94,9 @@ pub struct Session {
     store: Box<dyn SecretStore>,
     /// `None` until the keychain was read. It is asked once, because it can show a question.
     cookies: Mutex<Option<Vec<Cookie>>>,
+    /// How often the keychain gave an error, and when.
+    missed: Mutex<(u8, Option<Instant>)>,
+    wait: Duration,
     tmp: PathBuf,
 }
 
@@ -101,16 +105,32 @@ impl Session {
     pub fn new(store: Box<dyn SecretStore>, data: &Path) -> Self {
         let tmp = data.join("private-tmp");
         let _ = fs::remove_dir_all(&tmp);
-        Session { store, cookies: Mutex::new(None), tmp }
+        let wait = Duration::from_secs(60);
+        Session { store, cookies: Mutex::new(None), missed: Mutex::default(), wait, tmp }
     }
 
     pub fn cookies(&self) -> Vec<Cookie> {
         let mut held = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
-        held.get_or_insert_with(|| {
-            let text = self.store.get().ok().flatten().unwrap_or_default();
-            serde_json::from_str(&text).map(keep).unwrap_or_default()
-        })
-        .clone()
+        if let Some(cookies) = &*held {
+            return cookies.clone();
+        }
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        if missed.1.is_some_and(|at| at.elapsed() < self.wait) {
+            return vec![];
+        }
+        let cookies = match self.store.get() {
+            // Right after signing in to the computer the keychain may not be ready yet. A few times
+            // only: each look can ask the user something.
+            Err(_) if missed.0 < 3 => {
+                *missed = (missed.0 + 1, Some(Instant::now()));
+                return vec![];
+            }
+            text => serde_json::from_str(&text.ok().flatten().unwrap_or_default())
+                .map(keep)
+                .unwrap_or_default(),
+        };
+        *held = Some(cookies.clone());
+        cookies
     }
 
     pub fn signed_in(&self) -> bool {
@@ -245,6 +265,39 @@ mod tests {
     fn session(dir: &Path) -> (Session, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         (Session::new(Box::new(store.clone()), dir), store)
+    }
+
+    #[test]
+    fn a_keychain_that_is_not_ready_is_asked_again_a_few_times() {
+        struct Late(Mutex<u8>, u8);
+        impl SecretStore for Arc<Late> {
+            fn get(&self) -> Result<Option<String>, String> {
+                let mut asked = self.0.lock().unwrap();
+                *asked += 1;
+                let secret = serde_json::to_string(&[cookie("youtube.com", "SAPISID", "x")]);
+                (*asked > self.1).then(|| secret.ok()).ok_or("locked".into())
+            }
+            fn set(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let late = |errors| {
+            let store = Arc::new(Late(Mutex::new(0), errors));
+            (Session::new(Box::new(store.clone()), dir.path()), store)
+        };
+        let (mut s, store) = late(1);
+        assert!(!s.signed_in() && !s.signed_in());
+        assert_eq!(*store.0.lock().unwrap(), 1);
+        s.wait = Duration::ZERO;
+        assert!(s.signed_in());
+        let (mut s, store) = late(99);
+        s.wait = Duration::ZERO;
+        (0..9).for_each(|_| assert!(!s.signed_in()));
+        assert_eq!(*store.0.lock().unwrap(), 4);
     }
 
     #[test]

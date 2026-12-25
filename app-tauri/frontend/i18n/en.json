@@ -176,5 +176,17 @@
   "dev.unpair": "Unpair",
   "set.live": "Follow playlists and download new tracks",
   "sync.found": "{target}: {count} tracks of the playlist were there already and were not put there by this install. They stay, also when they leave the playlist later.",
-  "save.stale": "The settings changed in the meantime. Try again."
+  "save.stale": "The settings changed in the meantime. Try again.",
+  "tray.syncing": "Syncing",
+  "tray.downloading": "Downloading",
+  "tray.broken": "Rules that do not work now: {count}. Open OffSync to look.",
+  "tray.open": "Open OffSync",
+  "tray.pause": "Pause automatic sync",
+  "tray.quit": "Quit OffSync",
+  "set.startup": "Start OffSync when I sign in",
+  "set.startup_hint": "OffSync then starts without a window, and you find it through the icon in the menu bar or system tray. Is there no icon? Start OffSync once more to open the window.",
+  "startup.failed": "That did not work. Is OffSync in the Applications folder? Start it from there and try again.",
+  "background.title": "OffSync keeps running",
+  "background.text": "You chose to start OffSync when you sign in. That is why OffSync goes on in the background when you close the window. The icon opens the window again, pauses syncing or quits OffSync. You see this only once.",
+  "background.close": "Close window"
 }

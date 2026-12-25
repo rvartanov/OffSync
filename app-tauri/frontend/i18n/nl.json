@@ -176,5 +176,17 @@
   "dev.unpair": "Koppeling verwijderen",
   "set.live": "Playlists volgen en nieuwe nummers downloaden",
   "sync.found": "{target}: {count} nummers uit de playlist stonden er al en zijn niet door deze installatie gezet. Ze blijven staan, ook als ze later uit de playlist gaan.",
-  "save.stale": "De instellingen zijn intussen veranderd. Probeer het opnieuw."
+  "save.stale": "De instellingen zijn intussen veranderd. Probeer het opnieuw.",
+  "tray.syncing": "Bezig met syncen",
+  "tray.downloading": "Bezig met downloaden",
+  "tray.broken": "Regels die nu niet werken: {count}. Open OffSync om te kijken.",
+  "tray.open": "OffSync openen",
+  "tray.pause": "Automatisch syncen pauzeren",
+  "tray.quit": "OffSync stoppen",
+  "set.startup": "OffSync starten als ik inlog",
+  "set.startup_hint": "OffSync start dan zonder venster en is te vinden via het icoon in de menubalk of het systeemvak. Zie je geen icoon? Start OffSync nog een keer om het venster te openen.",
+  "startup.failed": "Dat is niet gelukt. Staat OffSync in de map Programma's? Start het van daaruit en probeer het opnieuw.",
+  "background.title": "OffSync blijft werken",
+  "background.text": "Je hebt gekozen om OffSync bij het inloggen te starten. Als je het venster sluit, gaat OffSync daarom op de achtergrond door. Via het icoon open je het venster weer, pauzeer je het syncen of stop je OffSync. Deze uitleg zie je één keer.",
+  "background.close": "Venster sluiten"
 }
