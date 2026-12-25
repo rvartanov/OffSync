@@ -17,7 +17,8 @@ of MegaVibe, and not affiliated with YouTube or Google.
    only writes to a paired device, recognised by its own number. On a Mac, only external and removable
    disks count, never a volume of macOS itself. Each device has its own bitrate, and
    switches for "Sync when connected" and, for a player, "Eject after the sync".
-3. **Make a rule** (Playlists): choose a playlist and a device, and if you like only the first tracks.
+3. **Make a rule** (Playlists): choose a playlist and, if you like, a device or only the first tracks.
+   Without a device OffSync keeps the playlist up to date in its folder on the computer.
    OffSync estimates the size and says whether it fits before you save. The folders get the name of the
    playlist; the folder for all downloads is in Settings.
 4. **Download**, then **Preview** (Devices) to see what a sync would add and remove, then **Sync now**.
@@ -75,6 +76,8 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
   how many files that are. The first sync
   of a rule to a folder that OffSync filled before, for example with an earlier version, removes
   nothing either.
+- A rule can get a device later, or lose it again, with Change. That downloads nothing again and
+  removes nothing, on the device or on the computer. The next sync fills the device.
 - Removing a rule leaves all files, unless you tick that OffSync also deletes its own files on the
   device or its own downloads.
 - Nothing is removed when a playlist cannot be read completely, or was never downloaded to this

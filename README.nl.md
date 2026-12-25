@@ -19,8 +19,8 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
    ontkoppelen".
-3. **Regel maken** (Playlists): kies een playlist en een apparaat, en als je wilt alleen de eerste
-   nummers. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
+3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat of alleen de eerste
+   nummers. Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
    van de playlist; de map voor alle downloads staat in Instellingen.
 4. **Downloaden**, dan het **voorbeeld** bekijken bij Apparaten (wat komt erbij, wat gaat eraf), dan
    **Nu syncen**.
@@ -80,6 +80,8 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
   voorbeeld zegt om hoeveel bestanden het gaat. Ook de
   eerste sync van een regel naar een map die OffSync eerder vulde, bijvoorbeeld met een oudere versie,
   haalt niets weg.
+- Met Wijzigen geef je een regel later een apparaat, of haal je het er weer af. OffSync downloadt dan
+  niets opnieuw en verwijdert niets, op het apparaat en op de computer. De volgende sync vult het apparaat.
 - Verwijder je een regel, dan blijven alle bestanden staan, tenzij je aanvinkt dat OffSync ook zijn
   eigen bestanden op het apparaat of zijn eigen downloads verwijdert.
 - Er wordt niets weggehaald als een playlist niet helemaal gelezen kan worden, of nog nooit naar deze

@@ -14,6 +14,8 @@ use std::sync::{Mutex, MutexGuard};
 #[serde(default)]
 pub struct Filled {
     pub playlist: String,
+    /// The folder as it is written. Empty when an earlier version filled it.
+    pub folder: String,
     /// Size of what OffSync put there.
     pub bytes: u64,
 }
@@ -98,8 +100,17 @@ impl Known {
         self.lock().folders.get(&key(device, folder)).cloned()
     }
 
+    /// The folder on this device that has the music of a playlist.
+    pub fn folder_of(&self, device: &str, playlist: &str) -> Option<String> {
+        let start = format!("{device}/");
+        let data = self.lock();
+        let mut of = data.folders.iter().filter(|(k, _)| k.starts_with(&start));
+        let found = of.find(|(_, f)| f.playlist == playlist && !f.folder.is_empty());
+        found.map(|(_, f)| f.folder.clone())
+    }
+
     pub fn fill(&self, device: &str, folder: &str, playlist: &str, bytes: u64) {
-        let filled = Filled { playlist: playlist.into(), bytes };
+        let filled = Filled { playlist: playlist.into(), folder: folder.into(), bytes };
         self.change(|d| {
             d.folders.insert(key(device, folder), filled);
         });

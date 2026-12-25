@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A sync rule no longer needs a device: the playlist is then downloaded and kept up to date on the
+  computer only. Choose a device later, or take it off again, without downloading again; nothing is
+  removed. The estimate shows the size on the computer too.
 - The playlists tab says how many playlists were fetched and when. The line at the top no longer shows
   a message that is not true any more, such as "no device is paired" after pairing one, and "Sync now"
   says why it has nothing to do.

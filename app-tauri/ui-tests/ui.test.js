@@ -69,14 +69,16 @@ function core() {
     set_config: ({ cfg }) => {
       if (w.refuse) throw 'Opslaan is niet gelukt.';
       if (cfg.revision !== w.cfg.revision) throw 'save.stale';
-      w.cfg = { ...cfg, revision: cfg.revision + 1, links: (cfg.links || []).map((l, i) => ({ ...l, id: l.id || `new-${i}` })) };
+      const playlists = cfg.playlists.map((r) => ({ ...r, rip_dir: r.rip_dir || 'Run' }));
+      w.cfg = { ...cfg, playlists, revision: cfg.revision + 1, links: (cfg.links || []).map((l, i) => ({ ...l, id: l.id || `new-${i}` })) };
       return w.cfg;
     },
     // Made up: a song takes a thousand times the bitrate in bytes, times ten.
-    space: ({ cfg, counts }) => cfg.devices.map((d) => {
-      const rules = cfg.playlists.filter((r) => r.device === key(d))
+    space: ({ cfg, counts }) => [{ kind: '', bitrate: 256 }, ...cfg.devices].map((d) => {
+      const place = d.kind ? key(d) : '';
+      const rules = cfg.playlists.filter((r) => !place || r.device === place)
         .map((r) => [r.id, (r.limit || counts[r.id] || 1) * d.bitrate * 1e4]);
-      return { device: key(d), filled: 0, needs: rules.reduce((sum, r) => sum + r[1], 0), rules };
+      return { device: place, filled: 0, needs: rules.reduce((sum, r) => sum + r[1], 0), rules };
     }),
     remove_rule: ({ id, device, onDevice }) => {
       if (onDevice && w.refuse) throw 'Sluit het apparaat eerst aan.';
@@ -166,6 +168,51 @@ test('a rule is made from a playlist and a device, with its size first', async (
   await page.waitForFunction(() => window.cfg.playlists.length === 2);
   const made = await page.evaluate(() => window.cfg.playlists[1]);
   assert.deepEqual([made.id, made.device, made.limit, made.folder], ['PL-2', 'mass:U-1', 10, '']);
+  await page.close();
+});
+
+test('a rule can do without a device, get one later and lose it again', async () => {
+  const page = await open();
+  await page.getByRole('button', { name: 'Regel maken' }).click();
+  const dialog = page.locator('#rule');
+  const save = dialog.getByRole('button', { name: 'Opslaan' });
+  await dialog.getByLabel('Run/Fast · 600 nummers').check();
+  assert.equal(await dialog.getByLabel('Apparaat').inputValue(), '');
+  await dialog.getByText('Geschat: 1,5 GB op deze computer.').waitFor();
+  await save.click();
+  await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
+  assert.equal(await page.locator('#rules .ds-banner').count(), 0);
+  const change = page.getByRole('button', { name: 'Wijzigen: Run/Fast' });
+  const rule = () => page.evaluate(() => window.cfg.playlists[1]);
+  await change.click();
+  await dialog.getByLabel('Apparaat').selectOption('PLAYER');
+  await dialog.getByText('Dat past niet').getByText('Op deze computer: 1,5 GB.').waitFor();
+  assert.equal(await dialog.getByText('blijft staan').isVisible(), false);
+  await save.click();
+  await page.getByRole('heading', { name: 'Run/Fast → PLAYER' }).waitFor();
+  assert.deepEqual([(await rule()).device, (await rule()).rip_dir], ['mass:U-1', 'Run']);
+  await change.click();
+  await dialog.getByLabel('Apparaat').selectOption('');
+  await dialog.getByText('blijft staan').waitFor();
+  await save.click();
+  await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
+  assert.deepEqual([(await rule()).device, (await rule()).rip_dir], ['', 'Run']);
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'remove_rule')), false);
+  await page.getByRole('button', { name: 'Verwijderen: Run/Fast' }).click();
+  assert.equal(await page.locator('#remove').getByRole('checkbox').count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a device that is not paired any more is not dropped without asking', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.cfg.devices.shift(); window.cfg.revision += 1; });
+  await page.getByText('niet meer gekoppeld').waitFor();
+  await page.getByRole('button', { name: 'Wijzigen: <b>Calm</b>' }).click();
+  await page.getByLabel('Alleen de eerste').fill('5');
+  await page.locator('#rule').getByRole('button', { name: 'Opslaan' }).click();
+  await page.waitForFunction(() => window.cfg.playlists[0].limit === 5);
+  assert.equal(await page.evaluate(() => window.cfg.playlists[0].device), 'mass:U-1');
   await page.close();
 });
 

@@ -250,7 +250,8 @@ impl Rip<'_> {
             // Two devices can want a different part of the same playlist.
             let limits = || rules.iter().filter(|r| r.id == rule.id).map(|r| r.limit);
             let limit = if limits().any(|l| l == 0) { 0 } else { limits().max().unwrap_or(0) };
-            changed |= self.playlist(&cfg, rule, limit as usize, web, &running);
+            let news = self.playlist(&cfg, rule, limit as usize, web, &running);
+            changed |= news && rules.iter().any(|r| r.id == rule.id && !r.device.is_empty());
         }
         if running.cancelled() {
             self.state.note(Msg::new("rip.stopped"));
@@ -288,6 +289,7 @@ mod tests {
                 playlists: vec![Rule {
                     name: "Calm".into(),
                     id: "PL-made-up".into(),
+                    device: "mass:U-1".into(),
                     rip_dir: "Calm".into(),
                     ..Rule::default()
                 }],
@@ -404,6 +406,36 @@ mod tests {
         session.sign_out().unwrap();
         assert_eq!(rip.run(&mut Pages(vec![])), None);
         assert_eq!(state.view("en").broken[0].why, Msg::new("yt.signed_out").text("en"));
+    }
+
+    #[test]
+    fn a_rule_without_a_device_downloads_and_starts_no_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), false);
+        let to = |device: &str| store.change(|c| c.playlists[0].device = device.into()).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: true,
+        };
+        let songs = |ids: &[&str]| first(ids.iter().map(|i| item(i, i, "Band")).collect());
+        let music = dir.path().join("Music/OffSync/Calm");
+        let count = || crate::files::audio_files(&music).len();
+        to("");
+        let one = songs(&["video-0001"]);
+        assert_eq!((rip.run(&mut Pages(vec![Ok(one.clone())])), count()), (Some(false), 1));
+        // With a device and without it again: nothing is downloaded twice, and nothing goes.
+        let calls = || fs::read_to_string(dir.path().join("calls")).unwrap().lines().count();
+        for device in ["mass:U-1", ""] {
+            to(device);
+            rip.run(&mut Pages(vec![Ok(one.clone())]));
+            assert_eq!((calls(), count()), (1, 1));
+        }
+        assert_eq!(rip.run(&mut Pages(vec![Err(Msg::new("yt.offline"))])), Some(false));
+        assert_eq!((state.broken("PL-made-up", ""), count()), (Some("yt.offline"), 1));
     }
 
     #[test]

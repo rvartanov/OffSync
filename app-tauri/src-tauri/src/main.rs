@@ -151,7 +151,7 @@ impl App {
             self.known.filled(device, folder).is_some_and(|f| f.playlist != playlist)
         };
         let saved = self.store.replace(cfg, |c| {
-            c.name_folders(used);
+            c.name_folders(used, |device, playlist| self.known.folder_of(device, playlist));
             c.number_links();
         })?;
         if saved.as_ref().is_some_and(|c| c.paused) {

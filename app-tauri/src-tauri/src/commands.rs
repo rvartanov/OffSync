@@ -348,7 +348,9 @@ pub fn repair_rule(app: State<Shared>, id: String, device: String) {
             app.rules().start_again(&id, &device);
         }
         app.download(false);
-        app.sync(How::Only(&[device]));
+        if !device.is_empty() {
+            app.sync(How::Only(&[device]));
+        }
     });
 }
 

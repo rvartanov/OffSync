@@ -11,7 +11,7 @@ let remote = [];
 let remoteNote = null; // a key of the catalogue, or a message from the core
 let fetched = null; // when `remote` was read
 let fetching = false;
-let space = []; // for each device what its rules need
+let space = []; // what the rules need: on this computer (no device) and on each device
 
 function t(key, values = {}) {
   const text = (texts[cfg ? cfg.language : 'nl'] || {})[key];
@@ -133,6 +133,11 @@ function sayRoom(node, key, spaces, asked) {
   else if (left < 0) node.textContent = t('room.no_fit', { ...values, short: size(-left) });
   else node.textContent = t('room.fits', { ...values, left: size(left) });
 }
+const sizeOf = (spaces, key, playlist) => {
+  const s = spaces.find((x) => x.device === key);
+  const own = s && s.rules.find(([id]) => id === playlist);
+  return own ? own[1] : undefined;
+};
 let measuring = 0;
 /** Only the last question gets its answer on the page. */
 async function showRoom(node, next, key, playlist) {
@@ -142,8 +147,10 @@ async function showRoom(node, next, key, playlist) {
   try {
     const spaces = await measure(next);
     if (mine !== measuring) return;
-    const own = playlist && spaces.find((x) => x.device === key).rules.find(([id]) => id === playlist);
-    sayRoom(node, key, spaces, own ? own[1] : undefined);
+    const here = playlist && sizeOf(spaces, '', playlist);
+    if (deviceOf(key)) sayRoom(node, key, spaces, playlist && sizeOf(spaces, key, playlist));
+    else node.textContent = here === undefined ? '' : t('room.here', { size: size(here) });
+    if (deviceOf(key) && here !== undefined) node.append(` ${t('room.also_here', { size: size(here) })}`);
   } catch {
     if (mine === measuring) node.textContent = t('error.generic');
   }
@@ -186,23 +193,26 @@ const connectedMark = (on) => el('span', {},
 // ---------- Rules ----------
 
 function whyBroken(rule) {
-  if (!deviceOf(rule.device)) return t('rule.no_device');
+  if (rule.device && !deviceOf(rule.device)) return t('rule.no_device');
   const found = status ? status.broken.filter((b) => b.id === rule.id && (!b.device || b.device === rule.device)) : [];
   return found.map((b) => b.why).join(' ');
 }
 function ruleCard(rule) {
   const device = deviceOf(rule.device);
-  const s = space.find((x) => x.device === rule.device);
-  const own = s && s.rules.find(([id]) => id === rule.id);
-  const facts = [rule.limit ? t('rule.first', { count: rule.limit }) : t('rule.all'), own ? size(own[1]) : '',
+  const on = (key, place) => {
+    const own = sizeOf(space, key, rule.id);
+    return own === undefined ? '' : t('room.on', { size: size(own), place });
+  };
+  const facts = [rule.limit ? t('rule.first', { count: rule.limit }) : t('rule.all'),
+    on('', t('room.place')), device ? on(rule.device, device.name) : '',
     device ? t('rate.kbps', { rate: device.bitrate }) : ''].filter(Boolean).join(' · ');
-  const name = `${rule.name} → ${device ? device.name : t('rule.nowhere')}`;
+  const name = `${rule.name} → ${device ? device.name : t(rule.device ? 'rule.nowhere' : 'rule.here')}`;
   const why = whyBroken(rule);
   const buttons = [
     button(t('act.change'), () => openRule(rule), { 'aria-label': `${t('act.change')}: ${name}` }),
     button(t('act.remove'), () => openRemove(rule), { 'aria-label': `${t('act.remove')}: ${name}` }),
   ];
-  if (why && device) {
+  if (why && (device || !rule.device)) {
     buttons.unshift(button(t('act.again'), async () => {
       await ask('repair_rule', { id: rule.id, device: rule.device });
       await refresh();
@@ -231,7 +241,7 @@ function draft(now = cfg) {
   const next = structuredClone(now);
   const device = $('rule-device').value;
   const limit = Math.min(1e5, Math.max(0, Math.floor(Number($('rule-limit').value) || 0)));
-  if (!picked || !device) return null;
+  if (!picked) return null;
   const same = (r) => r.id === editing.id && r.device === editing.device;
   const rule = { ...(editing || { enabled: true }), name: picked.title, id: picked.id, device, limit };
   // The core gives new folders. A playlist never takes over the folder of another one.
@@ -248,7 +258,7 @@ function ruleProblem(message) {
 function ruleChanged() {
   ruleProblem('');
   const made = draft();
-  $('rule-moves').hidden = !(editing && made && (editing.id !== made.rule.id || editing.device !== made.rule.device));
+  $('rule-moves').hidden = !(editing && made && (editing.id !== made.rule.id || (editing.device && editing.device !== made.rule.device)));
   if (!made) { measuring++; $('rule-room').textContent = ''; return; }
   showRoom($('rule-room'), made.next, made.rule.device, made.rule.id);
 }
@@ -283,19 +293,20 @@ function openRule(rule) {
   picked = rule ? { id: rule.id, title: rule.name } : null;
   $('rule-title').textContent = t(rule ? 'rule.change' : 'rules.new');
   $('search').value = '';
-  const options = cfg.devices.map((d) => el('option', { value: keyOf(d), textContent: d.name }));
-  if (!rule || !deviceOf(rule.device)) options.unshift(el('option', { value: '', textContent: t('rule.choose_device') }));
+  const options = [el('option', { value: '', textContent: t('rule.only_here') }),
+    ...cfg.devices.map((d) => el('option', { value: keyOf(d), textContent: d.name }))];
+  // A device that is not paired any more stays the choice until the user makes another one.
+  if (rule && rule.device && !deviceOf(rule.device)) options.push(el('option', { value: rule.device, textContent: t('rule.nowhere') }));
   $('rule-device').replaceChildren(...options);
-  $('rule-device').value = rule && deviceOf(rule.device) ? rule.device : (!rule && cfg.devices.length === 1 ? keyOf(cfg.devices[0]) : '');
+  $('rule-device').value = rule ? rule.device : (cfg.devices.length === 1 ? keyOf(cfg.devices[0]) : '');
   $('rule-limit').value = rule && rule.limit ? rule.limit : '';
   renderRemote();
   ruleChanged();
-  if (cfg.devices.length === 0) ruleProblem(t('rule.pair_first'));
   $('rule').showModal();
 }
 async function saveRule(e) {
   e.preventDefault();
-  if (!draft()) { ruleProblem(t(picked ? 'rule.need_device' : 'rule.need_playlist')); return; }
+  if (!draft()) { ruleProblem(t('rule.need_playlist')); return; }
   try {
     await store((now) => {
       const { next, rule } = draft(now);
@@ -318,6 +329,7 @@ function openRemove(rule) {
   removing = rule;
   $('remove-title').textContent = t('remove.title', { name: rule.name });
   $('remove-device').checked = false;
+  $('remove-device').closest('label').hidden = !rule.device;
   $('remove-downloads').checked = false;
   $('remove-problem').hidden = true;
   $('remove').showModal();
