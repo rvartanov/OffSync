@@ -28,7 +28,7 @@
     "category": "Music",
     "icon": ["icons/icon.png"],
     "shortDescription": "Your YouTube playlists on an offline player (by MegaVibe)",
-    "longDescription": "Downloads YouTube Music playlists and puts them on an offline player, such as a USB headset or a Garmin watch. Not affiliated with YouTube or Google.",
+    "longDescription": "Downloads YouTube Music playlists and puts them on an offline player, such as a USB headset or a Garmin watch.",
     "resources": {
       "../bin": "bin"
     },

@@ -207,10 +207,47 @@ fn track_count(text: &str) -> Option<u32> {
     })
 }
 
+/// All playlists of the user. YouTube gives them in pages of about 25.
 pub fn library(web: &mut dyn Browse) -> Result<Vec<RemotePlaylist>, Msg> {
-    let root = web.browse(json!({"browseId": "FEmusic_liked_playlists"}))?;
     let mut found: HashMap<String, RemotePlaylist> = HashMap::new();
-    walk(&root, &mut |node| {
+    let mut asked = HashSet::new();
+    let mut body = json!({"browseId": "FEmusic_liked_playlists"});
+    // The end is a page without a next one. A page that comes again adds nothing.
+    for _ in 0..200 {
+        let root = web.browse(body)?;
+        playlists_on(&root, &mut found);
+        match next_playlists(&root).filter(|t| asked.insert(t.clone())) {
+            Some(t) => body = json!({"continuation": t}),
+            None => break,
+        }
+    }
+    if found.is_empty() {
+        return Err(Msg::new("yt.no_playlists"));
+    }
+    let mut list: Vec<_> = found.into_values().collect();
+    list.sort_by_key(|p| (p.title.to_lowercase(), p.id.clone()));
+    Ok(list)
+}
+
+fn next_playlists(root: &Value) -> Option<String> {
+    let lists = [
+        "gridRenderer",
+        "gridContinuation",
+        "musicShelfRenderer",
+        "musicShelfContinuation",
+        "appendContinuationItemsAction",
+    ];
+    let mut token = None;
+    walk(root, &mut |node| {
+        if token.is_none() {
+            token = lists.iter().find_map(|k| next_page(node.get(k)?));
+        }
+    });
+    token
+}
+
+fn playlists_on(root: &Value, found: &mut HashMap<String, RemotePlaylist>) {
+    walk(root, &mut |node| {
         let Some(item) = [
             "musicTwoColumnItemRenderer",
             "musicTwoRowItemRenderer",
@@ -243,12 +280,6 @@ pub fn library(web: &mut dyn Browse) -> Result<Vec<RemotePlaylist>, Msg> {
             .find_map(|t| track_count(&t));
         found.insert(id.into(), RemotePlaylist { id: id.into(), title, count });
     });
-    if found.is_empty() {
-        return Err(Msg::new("yt.no_playlists"));
-    }
-    let mut list: Vec<_> = found.into_values().collect();
-    list.sort_by_key(|p| (p.title.to_lowercase(), p.id.clone()));
-    Ok(list)
 }
 
 /// The songs on a page: only those of the playlist, not the suggestions below it.
@@ -588,6 +619,31 @@ pub mod tests {
         assert_eq!(create(&mut web, "New").unwrap(), "PL-new");
         let nowhere = Item { handle: String::new(), song: Song::default() };
         assert!(remove(&mut web, "PL-a", &[nowhere]).is_err());
+    }
+
+    #[test]
+    fn a_library_of_more_than_one_page_is_complete() {
+        let row = |id: &str, title: &str| {
+            json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": title,
+                "navigationEndpoint": {"browseEndpoint": {"browseId": id}}}]}}})
+        };
+        let more = |t: &str| json!([{"nextContinuationData": {"continuation": t}}]);
+        let begin = || {
+            Ok(json!({"contents": [{"gridRenderer": {
+                "items": [row("VLPL-one", "One")], "continuations": more("t1")}}]}))
+        };
+        let mut web = Pages(vec![
+            begin(),
+            Ok(json!({"continuationContents": {"gridContinuation": {
+                "items": [row("VLPL-two", "Two")], "continuations": more("t2")}}})),
+            Ok(json!({"continuationContents": {"gridContinuation": {
+                "items": [row("VLPL-six", "Six")]}}})),
+        ]);
+        let titles: Vec<_> = library(&mut web).unwrap().into_iter().map(|p| p.title).collect();
+        assert_eq!((titles, web.0.len()), (vec!["One".into(), "Six".into(), "Two".to_string()], 0));
+        // A part is never shown as if it were everything.
+        let mut offline = Pages(vec![begin(), Err(Msg::new("yt.offline"))]);
+        assert_eq!(library(&mut offline).unwrap_err().key, "yt.offline");
     }
 
     #[test]

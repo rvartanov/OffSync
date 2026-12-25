@@ -54,7 +54,6 @@
   "update.downloader": "Downloader: versie {version}.",
   "update.downloader_failed": "De downloader kon niet worden bijgewerkt.",
   "app.umbrella": "OffSync by MegaVibe · Onderdeel van MegaVibe",
-  "app.independent": "Niet verbonden aan YouTube of Google.",
   "app.ready": "Klaar",
   "nav.label": "Onderdelen",
   "nav.playlists": "Playlists",
