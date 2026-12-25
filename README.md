@@ -19,6 +19,9 @@ of MegaVibe, and not affiliated with YouTube or Google.
    switches for "Sync when connected" and, for a player, "Eject after the sync".
 3. **Make a rule** (Playlists): choose a playlist and, if you like, a device.
    Without a device OffSync keeps the playlist up to date in its folder on the computer.
+   Instead of a playlist you can choose a folder of your own, which then goes to a device. Music in
+   the folders below it goes along. A folder below it that is on another disk
+   does not go along; make a rule of its own for that one. OffSync only reads that folder and changes nothing in it.
    OffSync estimates the size and says whether it fits before you save. The folders get the name of the
    playlist; the folder for all downloads is in Settings.
 4. **Download**, then **Sync now**.
@@ -33,6 +36,9 @@ After that:
   keep working.
 - Changing the bitrate of a device asks whether to convert the music that is there, or to use it for
   new tracks only.
+- A folder of your own is followed as well: what you add goes along with the next sync, and what you take
+  out is removed from the device, but only when OffSync put it there. When the folder is empty, gone or
+  not completely readable, nothing is removed.
 - A rule that cannot work now stays, and says why: the playlist is empty, gone or not completely
   readable, you are signed out, the device is full, or its folder disappeared from the device. Then nothing is removed.
   Try it again, change it or remove it.
@@ -59,12 +65,13 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
 2. **That is all.** OffSync looks up every song by title, artist and length, and adds it. After that it
    follows by itself, every 15 minutes, as long as the Music app is open: OffSync does not start the
    Music app by itself. "Pause automatic sync" stops this too.
-3. **What did not work** is in the rule itself, with a way out: take the other version that was found,
+3. **What did not work** is in the rule itself, with a way out: take what was found instead,
    search yourself, or skip the song. "All songs" shows what was chosen, and you can change it.
 
 - Songs are found in spite of small differences: guests, "remastered" or "radio edit", accents, brackets,
-  spelling, another script, or another length of the same song. A live version, a remix, a karaoke version
-  or a version in another language is another recording; OffSync shows it and you decide.
+  spelling, another script, or another length of the same song. When only another recording by
+  the same artist is there, such as a live version, OffSync takes that one and shows it in the rule, so that
+  you can change it. A karaoke version, a cover or a song by somebody else goes only when you choose it.
 - A song that is in the second playlist already is not added again.
 - Each rule goes one way. Songs that leave the first playlist stay in the second, unless you switch
   removal on for that rule. Then OffSync takes out only songs that it added itself.

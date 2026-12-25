@@ -12,7 +12,11 @@ use std::sync::{Mutex, MutexGuard};
 /// The form of the settings file. Files without a number are from before the sync rules.
 pub const VERSION: u32 = 2;
 
-/// Keep one playlist the same on this computer and, when one was chosen, on a device.
+/// The id of a rule without a playlist begins with this. Its music is a folder of the user.
+const FOLDER: &str = "folder:";
+
+/// Keep one playlist the same on this computer and, when one was chosen, on a device. Or keep a
+/// folder of the user the same on a device.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Rule {
@@ -27,6 +31,13 @@ pub struct Rule {
     pub rip_dir: String,
     pub source_dir: String,
     pub enabled: bool,
+}
+
+impl Rule {
+    /// The music is a folder of the user, `source_dir`. OffSync never changes anything there.
+    pub fn is_folder(&self) -> bool {
+        self.id.starts_with(FOLDER)
+    }
 }
 
 impl Default for Rule {

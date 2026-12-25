@@ -106,6 +106,11 @@ pub fn make(env: &Env, wanted: &Wanted, cancelled: &dyn Fn() -> bool) -> Option<
     let _ = fs::remove_dir_all(&folder);
     private_dir(&folder).ok()?;
     let ready = Ready { path: folder.join(&wanted.name), folder: Some(folder) };
+    if wanted.bitrate == 0 {
+        // Another name only: a watch takes the name from the file that it gets.
+        std::os::unix::fs::symlink(&wanted.source, &ready.path).ok()?;
+        return Some(ready);
+    }
     let ffmpeg = env.tool("ffmpeg")?;
     let rate = format!("{}k", wanted.bitrate);
     let (from, to) = (wanted.source.to_string_lossy(), ready.path.to_string_lossy());

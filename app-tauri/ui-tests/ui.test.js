@@ -46,11 +46,11 @@ function core() {
   const song = (id, title, artist, seconds) => ({ id, title, artist, album: '', seconds });
   w.matches = [
     { song: song('a1', 'One', 'Band', 100), at: 0, pick: song('y1', 'One', 'Band', 101), skip: false, offers: [] },
-    { song: song('a2', '<b>Two</b>', 'Band', 100), at: 1, pick: null, skip: false, offers: [{ song: song('y2', 'Two (Live)', 'Band', 180), sure: 'doubtful' }] },
+    { song: song('a2', '<b>Two</b>', 'Band', 100), at: 1, pick: null, skip: false, offers: [{ song: song('y2', 'Two (Karaoke)', 'Band', 180), sure: 'doubtful' }] },
     { song: song('a3', 'Three', 'Band', 100), at: 2, pick: null, skip: false, offers: [] },
   ];
   w.state = {
-    signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, open: 1, missing: 1, skipped: 0 } },
+    signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
     download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
     log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [],
     paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: { free: 2e9, total: 8e9 } }],
@@ -164,7 +164,7 @@ test('a rule is made from a playlist and a device, with its size first', async (
   await dialog.getByRole('button', { name: 'Opslaan' }).click();
   await dialog.getByRole('alert').getByText('Kies een playlist.').waitFor();
   await dialog.getByLabel('Zoeken in playlists').fill('run');
-  assert.equal(await dialog.getByRole('radio').count(), 1);
+  assert.equal(await dialog.locator('#remote').getByRole('radio').count(), 1);
   await dialog.getByLabel('Run/Fast · 600 nummers').check();
   await dialog.getByLabel('Apparaat').selectOption('PLAYER');
   await dialog.getByText('Dat past niet').waitFor();
@@ -363,6 +363,42 @@ test('a change of the room leaves the choice that the user is making alone', asy
   await page.close();
 });
 
+test('a rule can bring a folder of the user to a device', async () => {
+  const page = await open();
+  await go(page, 'playlists');
+  await page.getByRole('button', { name: 'Regel maken' }).click();
+  const dialog = page.locator('#rule');
+  await dialog.getByLabel('Map op deze computer').check();
+  assert.equal(await page.locator('#search').isVisible(), false);
+  const save = dialog.getByRole('button', { name: 'Opslaan' });
+  await save.click();
+  await dialog.getByText('Kies een map.').waitFor();
+  await dialog.getByRole('button', { name: 'Map kiezen' }).click();
+  await page.locator('#folder').getByRole('button', { name: /Sub/ }).click();
+  await page.waitForFunction(() => document.getElementById('folder-path').textContent.endsWith('/Sub'));
+  await page.locator('#folder-use').click();
+  const path = await page.locator('#source-path').textContent();
+  assert.match(path, /\/Sub$/);
+  await page.locator('#rule-device').selectOption('');
+  await save.click();
+  await dialog.getByText('Kies een apparaat om de map').waitFor();
+  await page.locator('#rule-device').selectOption('mass:U-1');
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  const made = await page.evaluate(() => window.calls.filter((c) => c[0] === 'set_config').at(-1)[1].cfg.playlists.at(-1));
+  assert.deepEqual([made.id, made.source_dir, made.name, made.device], [`folder:${path}`, path, 'Sub', 'mass:U-1']);
+  await page.locator('#rules').getByText(`Uit de map ${path}`).waitFor();
+  // Changing it starts from the folder, and removing it never offers the music of the user.
+  await page.getByRole('button', { name: /^Wijzigen: Sub/ }).click();
+  assert.equal(await dialog.getByLabel('Map op deze computer').isChecked(), true);
+  await page.locator('#rule-cancel').click();
+  await page.getByRole('button', { name: /^Verwijderen: Sub/ }).click();
+  await page.locator('#remove').getByText('De map op deze computer verandert niet').waitFor();
+  assert.equal(await page.locator('#remove-downloads').isVisible(), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('the devices tab can be refreshed', async () => {
   const page = await open();
   await go(page, 'devices');
@@ -409,6 +445,23 @@ test('closing the window explains once that OffSync goes on', async () => {
   await page.close();
 });
 
+test('another recording that was used is in the rule and can be changed', async () => {
+  const page = await open();
+  await page.evaluate(() => {
+    window.state.links.l1 = { found: 2, other: 1, open: 0, missing: 1, skipped: 0 };
+    const m = window.matches[1];
+    Object.assign(m, { other: true, pick: { ...m.offers[0].song, title: 'Two (Live)' }, offers: [] });
+  });
+  await go(page, 'services');
+  const card = page.locator('#links > .ds-card');
+  await card.getByText('Andere opname gebruikt (1)').click();
+  await card.getByText('Overgebracht als Two (Live) – Band · 3:00').waitFor();
+  await card.getByRole('button', { name: 'Wijzigen: <b>Two</b> – Band' }).click();
+  await page.getByRole('dialog', { name: 'Welk nummer is dit?' }).getByLabel(/Two \(Live\)/).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('what did not work is in the rule, with a way out', async () => {
   const page = await open();
   await go(page, 'services');
@@ -416,10 +469,10 @@ test('what did not work is in the rule, with a way out', async () => {
   assert.match(await card.textContent(), /Apple Music: <i>Run<\/i> → YouTube Music/);
   assert.match(await card.textContent(), /1 gelukt · 2 niet gelukt/);
   await card.getByText('Niet gelukt (2)').click();
-  await card.getByText('Alleen een andere versie gevonden: Two (Live) – Band · 3:00').waitFor();
+  await card.getByText('Alleen iets anders gevonden: Two (Karaoke) – Band · 3:00').waitFor();
   await card.getByText('Niet gevonden bij YouTube Music.').waitFor();
   // One press takes the other version, and the rule goes on by itself.
-  await page.evaluate(() => { window.state.links.l1 = { found: 2, open: 0, missing: 1, skipped: 0 }; });
+  await page.evaluate(() => { window.state.links.l1 = { found: 2, other: 0, open: 0, missing: 1, skipped: 0 }; });
   await card.getByRole('button', { name: 'Deze versie nemen: <b>Two</b> – Band' }).click();
   await card.getByText('Niet gelukt (1)').waitFor();
   assert.equal(await card.locator('details').getAttribute('open'), '');
@@ -430,7 +483,7 @@ test('what did not work is in the rule, with a way out', async () => {
   await pick.getByLabel('Zelf zoeken').fill('three');
   await pick.getByRole('button', { name: 'Zoeken' }).click();
   await pick.getByLabel(/Found three/).check();
-  await page.evaluate(() => { window.state.links.l1 = { found: 3, open: 0, missing: 0, skipped: 0 }; });
+  await page.evaluate(() => { window.state.links.l1 = { found: 3, other: 0, open: 0, missing: 0, skipped: 0 }; });
   await pick.getByRole('button', { name: 'Opslaan' }).click();
   await card.getByText('3 gelukt · 0 niet gelukt').waitFor();
   assert.equal(await card.locator('details').count(), 0);

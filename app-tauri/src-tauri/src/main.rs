@@ -15,6 +15,7 @@ use offsync_core::device::{
 use offsync_core::i18n::Msg;
 use offsync_core::known::{Known, Room};
 use offsync_core::links::{Memory, Runner, Service, Start, YouTube};
+use offsync_core::local;
 use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
 use offsync_core::rip::Rip;
@@ -26,7 +27,7 @@ use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
 use offsync_core::ytm::Web;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -285,10 +286,22 @@ impl App {
             .collect()
     }
 
+    /// Did the user change the music in a folder that a rule brings to a device?
+    fn folders_changed(&self, cfg: &Config, before: &mut HashMap<String, u64>) -> bool {
+        let mut changed = false;
+        for rule in cfg.playlists.iter().filter(|r| r.enabled && r.is_folder()) {
+            if let Some(now) = local::state(cfg, rule, &self.env.home) {
+                changed |= before.insert(rule.id.clone(), now).is_some_and(|was| was != now);
+            }
+        }
+        changed
+    }
+
     /// Follow the playlists and download what is new, unless automatic sync is paused.
     fn follow_playlists(&self) {
         const EVERY: Duration = Duration::from_secs(15 * 60);
         let mut looked: Option<Instant> = None;
+        let mut folders = HashMap::new();
         loop {
             let cfg = self.store.load();
             let due = looked.is_none_or(|at| at.elapsed() >= EVERY);
@@ -296,7 +309,8 @@ impl App {
             if due && cfg.live && !cfg.paused && any {
                 looked = Some(Instant::now());
                 self.follow_links(&cfg);
-                if !cfg.playlists.is_empty() && self.download(true) {
+                let changed = self.folders_changed(&cfg, &mut folders);
+                if (!cfg.playlists.is_empty() && self.download(true)) || changed {
                     self.news.store(true, Ordering::Relaxed);
                 }
             }

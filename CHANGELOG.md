@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A sync rule can take a folder on the computer instead of a playlist, and bring it to a device. OffSync
+  only reads that folder. Songs with the same name in different folders get the name of their folder too.
 - Devices: the room is kept up to date while a device is connected, also when you change something on it
   yourself. "Refresh" looks again, "Eject" lets go of a player and asks first when a sync is busy, and a
   bar shows how far the copying is. A device that is not connected shows only in Devices, with what was
@@ -11,6 +13,10 @@
 - Rules between services go by themselves: no more approval step. What did not work is in the rule, with
   a way out for each song. A rule that was still waiting for approval starts too; only additions follow
   from that.
+- When only another recording by the same artist is found, such as a live version, it goes too. The rule
+  shows it, and you can change it.
+- Searching on YouTube goes without your sign-in. Signed in, YouTube sometimes left out the very song and
+  gave only covers of it. The sign-in goes along only when nothing is found without it.
 - Songs are found far better between services. On two test sets of 187 well-known songs, 174 go by
   themselves instead of 139. OffSync asks YouTube in more ways, knows its Dutch "met" for "feat.",
   compares names in different scripts, and accepts another release of the same song. A song that is

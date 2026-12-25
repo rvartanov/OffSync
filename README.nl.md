@@ -20,7 +20,11 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
    uitwerpen".
 3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat.
-   Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
+   Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer.
+   In plaats van een playlist kun je ook een eigen map kiezen, die dan naar een apparaat gaat. Muziek in
+   de mappen daaronder gaat mee. Een map daaronder die op een andere schijf staat gaat niet mee; maak daar
+   een eigen regel voor. OffSync leest die map alleen en verandert er niets in. OffSync schat de grootte
+   en zegt voor het opslaan of het past. De mappen krijgen de naam
    van de playlist; de map voor alle downloads staat in Instellingen.
 4. **Downloaden**, dan **Nu syncen**.
 
@@ -34,6 +38,9 @@ Daarna:
   blijven werken.
 - Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet
   omzetten, of alleen nieuwe nummers.
+- Een eigen map wordt ook gevolgd: wat je erbij zet gaat mee met de volgende sync, en wat je eruit haalt
+  gaat van het apparaat, maar alleen als OffSync het daar had gezet. Is de map leeg, weg of niet helemaal
+  te lezen, dan wordt er niets verwijderd.
 - Een regel die nu niet kan werken blijft staan en zegt waarom: de playlist is leeg, weg of niet
   helemaal te lezen, je bent uitgelogd, het apparaat is vol, of de map is van het apparaat verdwenen. Dan wordt er niets
   verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
@@ -65,12 +72,14 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 2. **Klaar.** OffSync zoekt elk nummer op titel, artiest en lengte en voegt het toe. Daarna volgt het
    vanzelf, elk kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf.
    "Automatisch syncen pauzeren" stopt dit ook.
-3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem de andere versie die gevonden is,
+3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem wat er wel gevonden is,
    zoek zelf, of sla het nummer over. Bij "Alle nummers" zie je wat er gekozen is en kun je dat wijzigen.
 
 - Kleine verschillen maken niet uit: gastartiesten, "remastered" of "radio edit", accenten, haakjes,
-  spelling, een ander schrift of een andere lengte van hetzelfde nummer. Een live-versie, remix,
-  karaokeversie of versie in een andere taal is een andere opname; die laat OffSync zien en dan kies jij.
+  spelling, een ander schrift of een andere lengte van hetzelfde nummer. Is er alleen
+  een andere opname van dezelfde artiest, zoals een live-versie, dan neemt OffSync die en staat dat in de
+  regel, zodat je het kunt wijzigen. Een karaokeversie, een cover of een nummer van iemand anders gaat
+  alleen mee als jij het kiest.
 - Een nummer dat al in de tweede playlist staat, komt er niet nog een keer bij.
 - Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
   tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.

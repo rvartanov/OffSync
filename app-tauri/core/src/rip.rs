@@ -210,14 +210,16 @@ impl Rip<'_> {
     /// `None` when nothing was started; otherwise, is there something new for the devices?
     pub fn run(&self, web: &mut dyn Browse) -> Option<bool> {
         let cfg = self.store.load();
-        let rules: Vec<&Rule> = cfg.playlists.iter().filter(|r| r.enabled).collect();
+        let rules: Vec<&Rule> =
+            cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()).collect();
         if !self.session.signed_in() {
             let why = Msg::new("yt.signed_out");
             let mut news = false;
             for rule in &rules {
                 news |= self.state.set_broken(&rule.id, "", Some(why.clone()));
             }
-            if news || !self.quiet {
+            // With folders of the user only, nothing here needs YouTube.
+            if news || !self.quiet && !(rules.is_empty() && !cfg.playlists.is_empty()) {
                 self.state.note(why);
             }
             return None;

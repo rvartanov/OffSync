@@ -215,6 +215,8 @@ const connectedMark = (on) => el('span', {},
 
 // ---------- Rules ----------
 
+/** The music is a folder of the user, not a playlist. The same as `Rule::is_folder` in the core. */
+const isFolder = (rule) => rule.id.startsWith('folder:');
 function whyBroken(rule) {
   if (rule.device && !deviceOf(rule.device)) return t('rule.no_device');
   const found = status ? status.broken.filter((b) => b.id === rule.id && (!b.device || b.device === rule.device)) : [];
@@ -226,7 +228,7 @@ function ruleCard(rule) {
     const own = sizeOf(space, key, rule.id);
     return own === undefined ? '' : t('room.on', { size: size(own), place });
   };
-  const facts = [on('', t('room.place')), device ? on(rule.device, device.name) : '',
+  const facts = [isFolder(rule) ? t('rule.source_is', { path: rule.source_dir }) : on('', t('room.place')), device ? on(rule.device, device.name) : '',
     device ? t('rate.kbps', { rate: device.bitrate }) : ''].filter(Boolean).join(' · ');
   const name = `${rule.name} → ${device ? device.name : t(rule.device ? 'rule.nowhere' : 'rule.here')}`;
   const why = whyBroken(rule);
@@ -258,15 +260,16 @@ function renderRules() {
 }
 
 let editing = null; // the rule that is changed, or nothing for a new one
-let picked = null; // the playlist: { id, title }
+let picked = null; // the playlist: { id, title }, or a folder: { id, title, path }
+let pickedBefore = null; // the choice at the other source, to come back to
 function draft(now = cfg) {
   const next = structuredClone(now);
   const device = $('rule-device').value;
-  if (!picked) return null;
+  if (!picked || (picked.path !== undefined) !== $('from-folder').checked) return null;
   const same = (r) => r.id === editing.id && r.device === editing.device;
   const rule = { ...(editing || { enabled: true }), name: picked.title, id: picked.id, device };
   // The core gives new folders. A playlist never takes over the folder of another one.
-  if (!editing || editing.id !== rule.id) Object.assign(rule, { folder: '', rip_dir: '', source_dir: '' });
+  if (!editing || editing.id !== rule.id) Object.assign(rule, { folder: '', rip_dir: '', source_dir: picked.path || '' });
   if (editing && editing.device !== rule.device) rule.folder = '';
   if (editing) next.playlists = next.playlists.map((r) => (same(r) ? rule : r));
   else next.playlists.push(rule);
@@ -296,7 +299,7 @@ function renderRemote() {
   renderFetched();
   const query = $('search').value.trim().toLowerCase();
   // The playlist of a rule stays a choice, also when YouTube does not show it any more.
-  const all = picked && !remote.some((p) => p.id === picked.id) ? [{ ...picked, count: null }, ...remote] : remote;
+  const all = picked && picked.path === undefined && !remote.some((p) => p.id === picked.id) ? [{ ...picked, count: null }, ...remote] : remote;
   const shown = all.filter((p) => p.title.toLowerCase().includes(query));
   setText($('remote-note'), remoteNote ? t(remoteNote)
     : all.length === 0 ? t('lists.empty')
@@ -309,9 +312,18 @@ function renderRemote() {
       el('span', {}, p.title, el('span', { className: 'ds-hint', textContent: count }))));
   }));
 }
+/** A playlist, or a folder of the user. */
+function renderSource() {
+  const folder = $('from-folder').checked;
+  $('source-folder').hidden = !folder;
+  $('source-list').hidden = folder;
+  setText($('source-path'), picked && picked.path ? picked.path : t('rule.no_folder'));
+}
 function openRule(rule) {
+  pickedBefore = null;
   editing = rule || null;
-  picked = rule ? { id: rule.id, title: rule.name } : null;
+  picked = rule ? { id: rule.id, title: rule.name, ...(isFolder(rule) ? { path: rule.source_dir } : {}) } : null;
+  $(rule && isFolder(rule) ? 'from-folder' : 'from-list').checked = true;
   $('rule-title').textContent = t(rule ? 'rule.change' : 'rules.new');
   $('search').value = '';
   const options = [el('option', { value: '', textContent: t('rule.only_here') }),
@@ -320,13 +332,16 @@ function openRule(rule) {
   if (rule && rule.device && !deviceOf(rule.device)) options.push(el('option', { value: rule.device, textContent: t('rule.nowhere') }));
   $('rule-device').replaceChildren(...options);
   $('rule-device').value = rule ? rule.device : (cfg.devices.length === 1 ? keyOf(cfg.devices[0]) : '');
+  renderSource();
   renderRemote();
   ruleChanged();
   $('rule').showModal();
 }
 async function saveRule(e) {
   e.preventDefault();
-  if (!draft()) { ruleProblem(t('rule.need_playlist')); return; }
+  const folder = $('from-folder').checked;
+  if (!draft()) { ruleProblem(t(folder ? 'rule.need_folder' : 'rule.need_playlist')); return; }
+  if (folder && !$('rule-device').value) { ruleProblem(t('rule.need_device')); return; }
   try {
     await store((now) => {
       const { next, rule } = draft(now);
@@ -351,6 +366,8 @@ function openRemove(rule) {
   $('remove-device').checked = false;
   $('remove-device').closest('label').hidden = !rule.device;
   $('remove-downloads').checked = false;
+  $('remove-downloads').closest('label').hidden = isFolder(rule);
+  $('remove-text').textContent = t(isFolder(rule) ? 'remove.folder' : 'remove.text');
   $('remove-problem').hidden = true;
   $('remove').showModal();
 }
@@ -642,6 +659,18 @@ $('quit').onclick = () => invoke('quit');
 $('rule-new').onclick = () => openRule(null);
 $('rule-form').onsubmit = saveRule;
 $('rule-device').onchange = ruleChanged;
+$('from-list').onchange = $('from-folder').onchange = () => {
+  [picked, pickedBefore] = [pickedBefore, picked];
+  renderSource();
+  renderRemote();
+  ruleChanged();
+};
+$('source-browse').onclick = () => chooseFolder(picked && picked.path ? picked.path : '~/Music', (path) => {
+  const title = path.split('/').filter(Boolean).pop() || path;
+  picked = { id: `folder:${path}`, title, path };
+  renderSource();
+  ruleChanged();
+});
 $('rule-cancel').onclick = () => $('rule').close();
 $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();

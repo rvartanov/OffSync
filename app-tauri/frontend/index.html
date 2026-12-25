@@ -137,6 +137,19 @@
 <dialog id="rule" class="ds-card" aria-labelledby="rule-title">
   <form id="rule-form" novalidate>
     <h2 id="rule-title"></h2>
+    <fieldset class="choices">
+      <legend class="ds-label" data-t="rule.source"></legend>
+      <div class="line">
+        <label class="ds-check"><input type="radio" name="source" id="from-list" value="list"><span data-t="rule.from_list"></span></label>
+        <label class="ds-check"><input type="radio" name="source" id="from-folder" value="folder"><span data-t="rule.from_folder"></span></label>
+      </div>
+    </fieldset>
+    <div id="source-folder" hidden>
+      <p id="source-path"></p>
+      <p><button type="button" class="ds-btn" id="source-browse" data-t="rule.choose_folder"></button></p>
+      <p class="ds-hint" data-t="rule.folder_how"></p>
+    </div>
+    <div id="source-list">
     <label class="ds-field"><span class="ds-label" data-t="lists.search"></span>
       <input class="ds-input" id="search" type="search" autocomplete="off"></label>
     <p id="remote-note" class="ds-hint" role="status"></p>
@@ -144,6 +157,7 @@
       <legend class="ds-label" data-t="rule.playlist"></legend>
       <ul id="remote" class="plain"></ul>
     </fieldset>
+    </div>
     <label class="ds-field"><span class="ds-label" data-t="rule.device"></span>
       <select class="ds-select" id="rule-device"></select></label>
     <p id="rule-room" role="status"></p>
@@ -159,7 +173,7 @@
 <dialog id="remove" class="ds-card" aria-labelledby="remove-title">
   <form id="remove-form">
     <h2 id="remove-title"></h2>
-    <p data-t="remove.text"></p>
+    <p id="remove-text"></p>
     <label class="ds-check"><input type="checkbox" id="remove-device"><span data-t="remove.device"></span></label>
     <label class="ds-check"><input type="checkbox" id="remove-downloads"><span data-t="remove.downloads"></span></label>
     <p class="ds-hint" data-t="remove.only_own"></p>
