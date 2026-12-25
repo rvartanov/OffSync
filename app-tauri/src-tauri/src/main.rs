@@ -197,6 +197,11 @@ impl App {
 
     /// `quiet`: OffSync started this itself. Returns true when there is something new for the devices.
     pub fn download(&self, quiet: bool) -> bool {
+        self.download_only(quiet, None).unwrap_or(false)
+    }
+
+    /// The same for one playlist. `None` when it could not begin.
+    pub fn download_only(&self, quiet: bool, only: Option<&str>) -> Option<bool> {
         let rip = Rip {
             env: &self.env,
             state: &self.state,
@@ -204,8 +209,9 @@ impl App {
             session: &self.session,
             pause: Duration::from_millis(1200),
             quiet,
+            only,
         };
-        rip.run(&mut Web::new(&self.session, &self.lang())).unwrap_or(false)
+        rip.run(&mut Web::new(&self.session, &self.lang()))
     }
 
     /// False when it could not begin, because of another one or a removal.
@@ -494,6 +500,7 @@ fn main() {
             commands::open_apple_search,
             commands::remove_rule,
             commands::repair_rule,
+            commands::retry_songs,
             commands::start,
             commands::stop,
             commands::open_login,
