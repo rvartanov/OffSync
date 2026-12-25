@@ -33,6 +33,9 @@ details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .songs li { padding-block: var(--space-1); overflow-wrap: anywhere; }
 .songs summary { line-height: 2; }
 .songs li.ds-icon-item { margin-inline-start: -1.5em; }
+/* A song that did not work: its own colour, next to the symbol and the words. */
+.failed { background: var(--warning-bg); border-inline-start: 4px solid var(--warning); }
+.songs li.failed { margin-block-end: var(--space-1); padding: var(--space-2, .5rem); font-size: var(--type-body, 1rem); }
 .ds-card > h3 + .ds-callout { margin-top: var(--space-2); }
 .ds-destinations a { grid-auto-flow: column; }
 .ds-destinations a .ds-i { width: 16px; height: 16px; margin-inline-start: var(--space-1); color: var(--msg-danger); }

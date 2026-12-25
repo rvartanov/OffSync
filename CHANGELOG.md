@@ -4,6 +4,8 @@
 
 ## 0.1.0-beta.4 (25-12-2026)
 
+- A song that did not work has a coloured row in the list, under Playlists and under Services.
+- Settings has frequently asked questions. The explanation about the keychain is there now, not on the first page.
 - "Check for updates" says whether there is a new version, and "Update" is a choice after that. OffSync also looks once
   a day by itself and says so at the top of the page; Settings can switch that off.
 - A song that the Music app does not take no longer stops the whole rule; that song is named under "Did not work".
