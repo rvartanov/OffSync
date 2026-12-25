@@ -52,7 +52,7 @@ function core() {
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
     download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
-    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [],
+    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [],
     paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
@@ -352,6 +352,25 @@ test('a broken rule stays, says why and can be tried again', async () => {
   await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'repair_rule').pop());
   assert.deepEqual(last[1], { id: 'PL-1', devices: ['mass:U-1'] });
+  await page.close();
+});
+
+test('songs that did not come in are named and can be tried again', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.state.missed = [{ id: 'PL-1', asked: false, songs: [{ name: '<i>Band</i> - One', why: 'niet beschikbaar op YouTube' }] }]; });
+  await page.getByText('Niet gelukt na 3 keer proberen: 1').click();
+  await page.getByText('<i>Band</i> - One: niet beschikbaar op YouTube').waitFor();
+  await page.getByRole('button', { name: 'Nummers opnieuw proberen: <b>Calm</b>' }).click();
+  const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'retry_songs').pop());
+  assert.deepEqual(last[1], { id: 'PL-1' });
+  await page.evaluate(() => { window.state.missed[0].asked = true; });
+  const busy = page.getByRole('button', { name: 'Wordt opnieuw geprobeerd' });
+  await busy.waitFor();
+  assert.equal(await busy.isDisabled(), true);
+  // The list stays open while the card changes.
+  assert.equal(await page.getByText('<i>Band</i> - One').isVisible(), true);
+  await page.evaluate(() => { window.state.missed = []; });
+  await page.locator('.missed').waitFor({ state: 'detached' });
   await page.close();
 });
 

@@ -3,7 +3,7 @@
 use crate::config::{Config, Device};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -43,8 +43,18 @@ struct Shared {
     /// Why a rule does not work now, by playlist and device. The device is empty when the reason is
     /// the playlist itself.
     broken: BTreeMap<(String, String), Msg>,
-    /// Songs that could not be downloaded, and when.
-    failed: HashMap<String, Instant>,
+    /// Songs that could not be downloaded, by playlist and song.
+    missed: BTreeMap<(String, String), Missed>,
+}
+
+/// A song that did not come in, after several tries.
+struct Missed {
+    name: String,
+    /// YouTube says that it does not have the song.
+    gone: bool,
+    at: Instant,
+    /// The user wants another try now.
+    asked: bool,
 }
 
 impl Shared {
@@ -83,9 +93,25 @@ pub struct Broken {
     pub why: String,
 }
 
+/// The songs of a playlist that did not come in.
+#[derive(Serialize)]
+pub struct MissedSongs {
+    pub id: String,
+    /// The user asked for another try, which did not end yet.
+    pub asked: bool,
+    pub songs: Vec<MissedSong>,
+}
+
+#[derive(Serialize)]
+pub struct MissedSong {
+    pub name: String,
+    pub why: String,
+}
+
 #[derive(Serialize)]
 pub struct View {
     pub broken: Vec<Broken>,
+    pub missed: Vec<MissedSongs>,
     pub download: JobView,
     pub sync: JobView,
     pub link: JobView,
@@ -248,7 +274,20 @@ impl State {
                 device,
             }
         };
+        let mut missed: Vec<MissedSongs> = vec![];
+        for ((id, _), song) in &s.missed {
+            if missed.last().is_none_or(|m| m.id != *id) {
+                missed.push(MissedSongs { id: id.clone(), asked: false, songs: vec![] });
+            }
+            if let Some(list) = missed.last_mut() {
+                let why = Msg::new(if song.gone { "missed.gone" } else { "missed.failed" });
+                list.asked |= song.asked;
+                list.songs.push(MissedSong { name: song.name.clone(), why: why.text(lang) });
+            }
+        }
+        missed.iter_mut().for_each(|m| m.songs.sort_by_key(|s| s.name.to_lowercase()));
         View {
+            missed,
             broken: s
                 .broken
                 .iter()
@@ -322,13 +361,46 @@ impl State {
         }
     }
 
-    pub fn failed(&self, song: &str) {
-        self.lock().failed.insert(song.into(), Instant::now());
+    /// This song did not come in, also not after more tries. Returns true when this is news.
+    pub fn missed(&self, playlist: &str, song: &str, name: &str, gone: bool) -> bool {
+        let missed = Missed { name: name.into(), gone, at: Instant::now(), asked: false };
+        self.lock().missed.insert((playlist.into(), song.into()), missed).is_none()
     }
 
-    pub fn failed_lately(&self, song: &str) -> bool {
-        const DAY: Duration = Duration::from_secs(24 * 3600);
-        self.lock().failed.get(song).is_some_and(|at| at.elapsed() < DAY)
+    /// Of this playlist only these songs can still be missed.
+    pub fn keep_missed(&self, playlist: &str, still: &dyn Fn(&str) -> bool) {
+        self.lock().missed.retain(|(id, song), _| id != playlist || still(song));
+    }
+
+    /// OffSync leaves such a song alone for a while: longer when YouTube does not have it.
+    pub fn missed_lately(&self, playlist: &str, song: &str) -> bool {
+        const HOUR: Duration = Duration::from_secs(3600);
+        let key = (playlist.to_string(), song.to_string());
+        self.lock()
+            .missed
+            .get(&key)
+            .is_some_and(|m| !m.asked && m.at.elapsed() < if m.gone { 24 * HOUR } else { HOUR })
+    }
+
+    /// The user wants another try. False when there is nothing to try, or it was asked already.
+    pub fn ask_missed(&self, playlist: &str) -> bool {
+        let mut s = self.lock();
+        let mut news = false;
+        for (_, song) in s.missed.iter_mut().filter(|((id, _), _)| id == playlist) {
+            news |= !std::mem::replace(&mut song.asked, true);
+        }
+        news
+    }
+
+    /// Is a try that the user asked for still to come? `end` drops the question.
+    pub fn missed_asked(&self, playlist: &str, end: bool) -> bool {
+        let mut s = self.lock();
+        let mut asked = false;
+        for (_, song) in s.missed.iter_mut().filter(|((id, _), _)| id == playlist) {
+            asked |= song.asked;
+            song.asked &= !end;
+        }
+        asked
     }
 
     /// The keys of the messages so far, for tests.

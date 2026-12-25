@@ -23,6 +23,44 @@ pub struct Rip<'a> {
     pub pause: Duration,
     /// Started by OffSync itself: only say what changed, and leave songs that failed today.
     pub quiet: bool,
+    /// This playlist only.
+    pub only: Option<&'a str>,
+}
+
+/// So often a song is tried before OffSync says that it does not work.
+const TRIES: usize = 3;
+/// The time before another try, in pauses.
+const WAIT: usize = 10;
+const MANY: usize = 20;
+
+#[derive(PartialEq, Debug)]
+enum Failed {
+    /// YouTube does not have this song, or not here.
+    Gone,
+    /// Something else, which can be over later.
+    Now,
+}
+
+impl Failed {
+    /// From what the downloader says.
+    fn from(why: &str) -> Self {
+        const GONE: [&str; 6] = [
+            "video unavailable",
+            "this video is not available",
+            "private video",
+            "no longer available",
+            "has been removed",
+            "has been terminated",
+        ];
+        let why = why.to_lowercase();
+        // The same words, but for someone who asked too much.
+        let busy = why.contains("try again later") || why.contains("rate-limit");
+        if !busy && GONE.iter().any(|g| why.contains(g)) {
+            Failed::Gone
+        } else {
+            Failed::Now
+        }
+    }
 }
 
 fn part_name(track: &Track) -> String {
@@ -70,13 +108,11 @@ impl Rip<'_> {
         dir: &Path,
         cookies: &Path,
         running: &Running,
-    ) -> Option<PathBuf> {
-        let downloader = self.env.tool("yt-dlp")?;
+    ) -> Result<PathBuf, Failed> {
+        let downloader = self.env.tool("yt-dlp").ok_or(Failed::Now)?;
         let part = part_name(track);
-        let output = dir.join(format!("{part}.%(ext)s"));
         // `%` starts a field in this template, so one in the folder name is doubled.
-        let output =
-            format!("{}/{part}.%(ext)s", output.parent()?.to_string_lossy().replace('%', "%%"));
+        let output = format!("{}/{part}.%(ext)s", dir.to_string_lossy().replace('%', "%%"));
         let mut args: Vec<String> = [
             // Settings on this computer for the same program do not belong to this app.
             "--ignore-config",
@@ -114,13 +150,15 @@ impl Rip<'_> {
         let r = run_until(&downloader, &args, Duration::from_secs(900), &|| running.cancelled());
         let made = dir.join(format!("{part}.m4a"));
         let last = dir.join(track.download_name());
+        let mut failed = Failed::Now;
         let done = r.ok && made.is_file() && !last.exists() && fs::rename(&made, &last).is_ok();
         remove_parts(dir, track);
         if !done && !running.cancelled() {
             let why = r.err.lines().last().unwrap_or("no file");
+            failed = Failed::from(why);
             self.state.write(&format!("download failed: {}: {why}", track.video_id));
         }
-        done.then_some(last)
+        done.then_some(last).ok_or(failed)
     }
 
     /// Returns true when the playlist or its downloads changed.
@@ -177,55 +215,86 @@ impl Rip<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         }
-        let missing: Vec<&Track> = songs
-            .iter()
-            .filter(|t| !found.contains_key(&t.video_id))
-            .filter(|t| !self.quiet || !self.state.failed_lately(&t.video_id))
+        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
+        let ids: HashSet<&str> = missing.clone().map(|t| &t.video_id[..]).collect();
+        self.state.keep_missed(&rule.id, &|song| ids.contains(song));
+        let mut todo: Vec<&Track> = missing
+            .filter(|t| !self.quiet || !self.state.missed_lately(&rule.id, &t.video_id))
             .collect();
-        let (mut fresh, mut failed, mut present) = (0, 0, found.len());
-        let lent = if missing.is_empty() { None } else { self.session.lend().ok() };
-        for (i, track) in missing.iter().enumerate() {
+        let (mut fresh, mut present, mut news) = (0, found.len(), false);
+        let lent = if todo.is_empty() { None } else { self.session.lend().ok() };
+        // What does not come in gets another try after the rest: often it is only for a moment.
+        let (mut gone, mut came) = (HashSet::new(), HashSet::new());
+        'tries: for time in 1..=TRIES {
             let Some(cookies) = lent.as_ref().map(|l| l.file.as_path()) else {
-                failed = missing.len();
                 break;
             };
-            if running.cancelled() || !self.session.signed_in() || !self.wanted(rule) {
+            let (songs_now, before) = (std::mem::take(&mut todo), fresh);
+            for (i, track) in songs_now.iter().enumerate() {
+                if running.cancelled() || !self.session.signed_in() || !self.wanted(rule) {
+                    todo.extend(&songs_now[i..]);
+                    break 'tries;
+                }
+                running.progress(
+                    Msg::new("rip.progress")
+                        .with("name", name)
+                        .with("at", i + 1)
+                        .with("of", songs_now.len())
+                        .with("track", track.display())
+                        .with("id", &rule.id)
+                        .with("have", present + fresh)
+                        .with("all", songs.len()),
+                );
+                // Another song of this run can have the same artist and title.
+                let same = dir.join(track.download_name());
+                if same.is_file() {
+                    present += 1;
+                    came.insert(&track.video_id[..]);
+                    index.files.insert(track.video_id.clone(), file_name(&same));
+                    let _ = index.save(&dir);
+                    continue;
+                }
+                match self.download(track, &dir, cookies, running) {
+                    Ok(path) => {
+                        fresh += 1;
+                        came.insert(&track.video_id[..]);
+                        index.files.insert(track.video_id.clone(), file_name(&path));
+                        index.made.insert(file_name(&path));
+                        let _ = index.save(&dir);
+                    }
+                    Err(_) if running.cancelled() => {
+                        todo.extend(&songs_now[i..]);
+                        break 'tries;
+                    }
+                    Err(why) => {
+                        if why == Failed::Gone {
+                            gone.insert(&track.video_id);
+                        } else {
+                            gone.remove(&track.video_id);
+                        }
+                        todo.push(track);
+                    }
+                }
+                std::thread::sleep(self.pause);
+            }
+            // When nothing at all comes in, the same many times over does not help either.
+            if todo.is_empty() || time == TRIES || fresh == before && todo.len() > MANY {
+                for track in &todo {
+                    let gone = gone.contains(&track.video_id);
+                    news |= self.state.missed(&rule.id, &track.video_id, &track.display(), gone);
+                }
                 break;
             }
-            running.progress(
-                Msg::new("rip.progress")
-                    .with("name", name)
-                    .with("at", i + 1)
-                    .with("of", missing.len())
-                    .with("track", track.display())
-                    .with("id", &rule.id)
-                    .with("have", present + fresh)
-                    .with("all", songs.len()),
-            );
-            // Another song of this run can have the same artist and title.
-            let same = dir.join(track.download_name());
-            if same.is_file() {
-                present += 1;
-                index.files.insert(track.video_id.clone(), file_name(&same));
-                let _ = index.save(&dir);
-                continue;
-            }
-            match self.download(track, &dir, cookies, running) {
-                Some(path) => {
-                    fresh += 1;
-                    index.files.insert(track.video_id.clone(), file_name(&path));
-                    index.made.insert(file_name(&path));
-                    let _ = index.save(&dir);
+            for _ in 0..WAIT {
+                if running.cancelled() {
+                    break;
                 }
-                None if running.cancelled() => break,
-                None => {
-                    self.state.failed(&track.video_id);
-                    failed += 1;
-                }
+                std::thread::sleep(self.pause);
             }
-            std::thread::sleep(self.pause);
         }
-        let news = fresh + removed + failed > 0;
+        // A song that came in is not missed any more.
+        self.state.keep_missed(&rule.id, &|song| ids.contains(song) && !came.contains(song));
+        news |= fresh + removed > 0;
         if self.quiet && !news {
             return changed;
         }
@@ -235,7 +304,7 @@ impl Rip<'_> {
                 .with("new", fresh)
                 .with("present", present)
                 .with("removed", removed)
-                .with("failed", failed),
+                .with("failed", todo.len()),
         );
         changed || fresh + removed > 0
     }
@@ -245,6 +314,8 @@ impl Rip<'_> {
         let cfg = self.store.load();
         let rules: Vec<&Rule> =
             cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()).collect();
+        let rules: Vec<&Rule> =
+            rules.into_iter().filter(|r| self.only.is_none_or(|id| r.id == id)).collect();
         if !self.session.signed_in() {
             let why = Msg::new("yt.signed_out");
             let mut news = false;
@@ -383,6 +454,7 @@ mod tests {
             session: &session,
             pause: Duration::ZERO,
             quiet: false,
+            only: None,
         };
         let page = || Pages(vec![Ok(first(vec![item("video-0001", "New", "Band")]))]);
         rip.run(&mut Stops(&state, page()));
@@ -416,6 +488,7 @@ mod tests {
             session: &session,
             pause: Duration::ZERO,
             quiet: false,
+            only: None,
         };
         let page = first(vec![
             item("video-0001", "Old", "Band"),
@@ -452,11 +525,87 @@ mod tests {
         // By itself: nothing new, no second try of what failed, and no message.
         let calls = || fs::read_to_string(dir.path().join("calls")).unwrap().lines().count();
         let before = calls();
+        assert_eq!(before, 1 + TRIES);
         assert_eq!(quiet.run(&mut Pages(vec![Ok(page)])), Some(false));
         assert_eq!((calls(), state.keys().len()), (before, 1));
         let seen = fs::read_to_string(dir.path().join("seen-cookies")).unwrap();
         assert!(seen.contains("made-up"));
         assert!(!env.data.join("private-tmp/cookies").exists());
+    }
+
+    #[test]
+    fn a_song_that_does_not_come_in_is_told_and_tried_again_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), false);
+        let tries = dir.path().join("tries");
+        // One song works the second time, another one is not at YouTube until `there` exists.
+        let script = format!(
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -o) out=$2;; esac; url=$1; shift; done\n\
+             echo \"$url\" >> '{0}'\nn=$(grep -c \"$url\" '{0}')\n\
+             case $url in *video-once) [ $n -gt 1 ] || {{ echo 'ERROR: timed out' >&2; exit 1; }};;\n\
+             *video-gone) [ -e '{1}/there' ] || {{ echo 'ERROR: Video unavailable' >&2; exit 1; }};; esac\n\
+             printf music > \"$(echo \"$out\" | sed 's/%(ext)s/m4a/')\"\n",
+            tries.display(),
+            dir.path().display()
+        );
+        fs::write(dir.path().join("bin/yt-dlp"), script).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: true,
+            only: None,
+        };
+        let page = || {
+            let songs = ["video-once", "video-gone"].map(|id| item(id, id, "Band"));
+            Pages(vec![Ok(first(songs.to_vec()))])
+        };
+        // A download that the user threw away is still in the list of files.
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        let index = r#"{"files":{"video-gone":"Band - Away.m4a"},"playlists":{},"made":[]}"#;
+        fs::write(music.join(".shokz-sync-index.json"), index).unwrap();
+        let count = || fs::read_to_string(&tries).unwrap().lines().count();
+        assert_eq!(rip.run(&mut page()), Some(true));
+        assert_eq!(count(), 2 + TRIES);
+        let view = state.view("en");
+        assert_eq!((view.missed.len(), view.missed[0].songs.len()), (1, 1));
+        assert_eq!(view.missed[0].songs[0].name, "Band - video-gone");
+        assert_eq!(view.missed[0].songs[0].why, Msg::new("missed.gone").text("en"));
+        // Not again by itself for now, but at once when the user asks.
+        rip.run(&mut page());
+        assert_eq!(count(), 2 + TRIES);
+        assert!(state.ask_missed("PL-made-up") && !state.ask_missed("PL-made-up"));
+        assert!(state.view("en").missed[0].asked);
+        rip.run(&mut page());
+        assert_eq!(count(), 2 + 2 * TRIES);
+        assert!(!state.missed_asked("PL-made-up", false));
+        assert_eq!(state.view("en").missed[0].songs.len(), 1);
+        // Another playlist only: nothing to do here.
+        let other = Rip { only: Some("PL-other"), ..rip };
+        assert_eq!(other.run(&mut Pages(vec![])), Some(false));
+        fs::write(dir.path().join("there"), "").unwrap();
+        state.ask_missed("PL-made-up");
+        assert_eq!(Rip { only: Some("PL-made-up"), ..other }.run(&mut page()), Some(true));
+        assert!(state.view("en").missed.is_empty());
+    }
+
+    #[test]
+    fn a_song_is_only_gone_when_youtube_says_so() {
+        for (why, says) in [
+            ("ERROR: x: Video unavailable. This video is not available", Failed::Gone),
+            ("ERROR: x: Private video. Sign in if you were granted access", Failed::Gone),
+            (
+                "ERROR: x: Video unavailable. This content isn't available, try again later.",
+                Failed::Now,
+            ),
+            ("ERROR: x: Requested format is not available", Failed::Now),
+            ("ERROR: x: timed out", Failed::Now),
+        ] {
+            assert_eq!(Failed::from(why), says, "{why}");
+        }
     }
 
     #[test]
@@ -479,6 +628,7 @@ mod tests {
             session: &session,
             pause: Duration::ZERO,
             quiet: false,
+            only: None,
         };
         for answer in [Err(Msg::new("yt.offline")), Ok(first(vec![])), Ok(serde_json::json!({}))] {
             assert_eq!(rip.run(&mut Pages(vec![answer])), Some(false));
@@ -502,6 +652,7 @@ mod tests {
             session: &session,
             pause: Duration::ZERO,
             quiet: true,
+            only: None,
         };
         let songs = |ids: &[&str]| first(ids.iter().map(|i| item(i, i, "Band")).collect());
         let music = dir.path().join("Music/OffSync/Calm");

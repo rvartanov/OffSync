@@ -362,6 +362,30 @@ pub fn repair_rule(app: State<Shared>, id: String, devices: Vec<String>) {
     });
 }
 
+/// Another try for the songs of a playlist that did not come in. After a download that is busy.
+#[tauri::command]
+pub fn retry_songs(app: State<Shared>, id: String) {
+    let app = app.inner().clone();
+    if !app.state.ask_missed(&id) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while app.state.missed_asked(&id, false) {
+            if app.state.running(Task::Download) {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+            if app.download_only(false, Some(&id)).unwrap_or(false) {
+                app.news.store(true, Ordering::Relaxed);
+            }
+            // Tried, stopped or signed out: the next one is up to the user.
+            if !app.state.running(Task::Download) {
+                app.state.missed_asked(&id, true);
+            }
+        }
+    });
+}
+
 #[tauri::command]
 pub fn start(app: State<Shared>, task: String) {
     let app = app.inner().clone();

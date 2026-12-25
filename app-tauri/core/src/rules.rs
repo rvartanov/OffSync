@@ -266,6 +266,7 @@ impl Rules<'_> {
         self.state.set_broken(playlist, device, None);
         if cfg.playlists.iter().all(|r| r.id != playlist) {
             self.state.set_broken(playlist, "", None);
+            self.state.keep_missed(playlist, &|_| false);
         }
         self.state.note(Msg::new("rule.removed").with("name", &rule.name));
         Ok(cfg)

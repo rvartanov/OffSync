@@ -61,6 +61,8 @@ After that:
 - A rule that cannot work now stays, and says why: the playlist is empty, gone or not completely
   readable, you are signed out, the device is full, or its folder disappeared from the device. Then nothing is removed.
   Try it again, change it or remove it.
+- A song that cannot be downloaded gets three tries. After that the rule names it, with the reason and a "Try
+  songs again" button. OffSync also keeps trying by itself: every hour, or once a day when YouTube says that the song is not available.
 - "Start OffSync when I sign in" (Settings) is off until you switch it on. OffSync then starts without a
   window and shows an icon in the menu bar or system tray, which says what is going on, opens the
   window, pauses automatic sync and quits. The icon also says when you have to look at something: on
