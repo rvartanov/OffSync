@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS: `make-signing-key.sh` makes a certificate of your own for the builds on this Mac. The keychain then
+  no longer asks for permission after each new version.
 - All your YouTube playlists show, not only the first 25 or so.
 - One sync rule can go to several devices: tick them in the rule. Rules for the same playlist show as one,
   with the size and the problems of each device. Removing a rule asks for each device whether the files go.

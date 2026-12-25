@@ -131,6 +131,7 @@ compiler, `make`, and the development packages of WebKitGTK 4.1, librsvg and D-B
 system tray needs `libayatana-appindicator3` when OffSync runs; without it everything else works.
 
 ```bash
+app-tauri/scripts/make-signing-key.sh                 # macOS, once: a fixed signature, so that the keychain asks only once
 app-tauri/scripts/build-local.sh --native --install   # macOS: for this Mac, into ~/Applications
 app-tauri/scripts/build-local.sh                      # macOS: app and dmg for every Mac; Linux: dist/offsync
 ```
