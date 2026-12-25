@@ -18,7 +18,7 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Op een Mac tellen alleen
    externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
-   ontkoppelen".
+   uitwerpen".
 3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat.
    Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
    van de playlist; de map voor alle downloads staat in Instellingen.
@@ -28,7 +28,7 @@ Daarna:
 
 - Zolang OffSync open is, kijkt het elk kwartier naar de playlists, downloadt het nieuwe nummers en
   werkt het aangesloten apparaten bij. Dat kan uit in Instellingen.
-- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna ontkoppeld. Bij een horloge
+- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.
@@ -43,7 +43,17 @@ Daarna:
   moet kijken: op macOS met een "!". Het venster sluiten stopt OffSync dan niet. Geen icoon, zoals op
   sommige Linux-bureaubladen? Start OffSync nog een keer om het venster te openen;
   "OffSync stoppen" staat ook in Instellingen.
-- Sluit Garmin Express voordat je een horloge synct: maar één programma tegelijk kan erbij.
+- De ruimte op een aangesloten apparaat blijft kloppen, ook als je er zelf iets op verandert. Op een Mac
+  houdt muziek die je in de Finder weggooit zijn ruimte bezet tot je de prullenmand leegt. Een apparaat
+  dat niet is aangesloten staat alleen bij Apparaten, met wat er het laatst is gezien. "Vernieuwen"
+  kijkt daar opnieuw.
+- "Uitwerpen" (Apparaten) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
+  doorgaan of eerst wilt stoppen.
+- Een Garmin-horloge laat zijn muziek alleen zien als de USB-modus op MTP staat: op het horloge bij
+  Instellingen, Systeem, soms onder Geavanceerd. OffSync zegt het als het een Garmin in een andere
+  modus ziet.
+- Sluit Garmin Express, OpenMTP en dergelijke voordat je een horloge synct: maar één programma tegelijk
+  kan erbij.
 
 ## Tussen Apple Music en YouTube Music
 

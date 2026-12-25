@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Devices: the room is kept up to date while a device is connected, also when you change something on it
+  yourself. "Refresh" looks again, "Eject" lets go of a player and asks first when a sync is busy, and a
+  bar shows how far the copying is. A device that is not connected shows only in Devices, with what was
+  seen last.
+- A watch shows by itself when you connect it. A Garmin whose USB mode is not MTP shows no files; OffSync
+  now says what to change on the watch.
 - Rules between services go by themselves: no more approval step. What did not work is in the rule, with
   a way out for each song. A rule that was still waiting for approval starts too; only additions follow
   from that.

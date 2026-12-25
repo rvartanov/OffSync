@@ -41,7 +41,13 @@ After that:
   window, pauses automatic sync and quits. The icon also says when you have to look at something: on
   macOS with a "!". Closing the window does not stop OffSync then. No icon, as on some Linux desktops?
   Start OffSync once more to open the window; "Quit OffSync" is in Settings too.
-- Close Garmin Express before you sync a watch: only one program can use it at a time.
+- The room on a connected device is kept up to date, also when you change something on it yourself. On a
+  Mac, music that you delete in Finder keeps its room until you empty the Trash. A device that is not
+  connected shows in Devices only, with what was seen last. "Refresh" there looks again.
+- "Eject" (Devices) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
+- A Garmin watch shows its music only when its USB mode is MTP: on the watch, in Settings, System,
+  sometimes under Advanced. OffSync says so when it sees a Garmin in another mode.
+- Close Garmin Express, OpenMTP and the like before you sync a watch: only one program can use it at a time.
 
 ## Between Apple Music and YouTube Music
 
