@@ -134,6 +134,8 @@ pub struct Match {
     pub pick: Option<Song>,
     /// The user does not want this one.
     pub skip: bool,
+    /// The user chose it, so OffSync does not change it.
+    chosen: bool,
     /// What it can be, when that is not certain. For the user to choose.
     pub offers: Vec<Offer>,
     /// How often the target would not take it.
@@ -263,7 +265,7 @@ impl Memory {
         let m = kept.songs.get_mut(song).ok_or_else(|| Msg::new("link.song_gone"))?;
         let before = std::mem::replace(&mut m.pick, pick.clone());
         m.skip = pick.is_none();
-        m.refused = 0;
+        (m.refused, m.chosen) = (0, true);
         let wanted = kept.wanted();
         kept.wrong.extend(before.map(|s| s.id).filter(|id| kept.added.contains(id)));
         kept.wrong.retain(|id| !wanted.contains(id));
@@ -405,7 +407,19 @@ impl Runner<'_> {
             let song = &item.song;
             let m = kept.songs.entry(song.id.clone()).or_default();
             (m.song, m.at) = (song.clone(), at);
-            if m.pick.is_some() || m.skip {
+            if m.skip {
+                continue;
+            }
+            if let Some(pick) = &m.pick {
+                // Not brought over yet: the user can have the same song there by now.
+                let known =
+                    m.chosen || kept.added.contains(&pick.id) || kept.taken_out.contains(&pick.id);
+                if known || there.iter().any(|i| i.song.id == pick.id) {
+                    continue;
+                }
+                if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
+                    m.pick = Some(same);
+                }
                 continue;
             }
             // In the target already, put there by the user. Then it is never added a second time.
@@ -767,6 +781,21 @@ mod tests {
         w.from.list.retain(|s| s.id != "a1");
         w.run(Start::Automatic);
         assert_eq!(w.ids(), ["own"]);
+    }
+
+    #[test]
+    fn a_song_that_was_found_but_not_added_yet_is_not_added_next_to_the_same_song() {
+        let mut w = World::new(true, "T");
+        w.to.fail_write = true;
+        w.run(Start::Now);
+        w.to.fail_write = false;
+        w.to.list = vec![song("own", "One (Radio Edit)", "Band", 90)];
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["own"]);
+        // But the choice of the user is added.
+        w.memory.choose(&w.state, "l1", "a1", Some(w.to.shop[0].clone())).unwrap();
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["own", "y1"]);
     }
 
     #[test]

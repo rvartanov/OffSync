@@ -364,7 +364,7 @@ test('what did not work is in the rule, with a way out', async () => {
   await card.getByText('3 gelukt · 0 niet gelukt').waitFor();
   assert.equal(await card.locator('details').count(), 0);
   await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
-  assert.deepEqual(await page.evaluate(() => window.calls.filter((c) => c[0] === 'link_run').map((c) => c[1])), [{ id: 'l1' }]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter((c) => c[0] === 'link_run').map((c) => c[1])), [{ id: 'l1', automatic: true }]);
   assert.deepEqual(await page.evaluate(() => window.matches.map((m) => m.pick.id)), ['y1', 'y2', 'y9']);
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -416,8 +416,8 @@ test('a new rule between services starts by itself, unless sync is paused', asyn
     const made = await page.evaluate(() => window.cfg.links[1]);
     assert.deepEqual([made.enabled, made.remove, made.target.service, made.target.id], [true, false, 'apple', '']);
     if (paused) await page.getByText('Automatisch syncen staat uit of op pauze.').first().waitFor();
-    else await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
-    assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'link_run')), !paused);
+    // The core keeps to a pause itself.
+    await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run' && c[1].automatic));
     await page.close();
   }
 });

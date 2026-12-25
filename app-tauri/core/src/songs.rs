@@ -64,6 +64,27 @@ const KINDS: &[(&str, &str)] = &[
     ("acapella", "voice"),
     ("cappella", "voice"),
     ("reprise", "reprise"),
+    ("recorded", "again"),
+    ("recording", "again"),
+    ("rerecording", "again"),
+    ("piano", "piano"),
+    ("strings", "strings"),
+    ("session", "session"),
+    ("sessions", "session"),
+    ("take", "take"),
+    ("outtake", "take"),
+    ("alternate", "take"),
+    ("rehearsal", "take"),
+    ("capella", "voice"),
+    ("speed", "speed"),
+    ("lofi", "lofi"),
+    ("lo", "lofi"),
+    ("club", "remix"),
+    ("interlude", "interlude"),
+    ("intro", "intro"),
+    ("outro", "outro"),
+    ("skit", "skit"),
+    ("medley", "medley"),
     // Sung again years later.
     ("taylors", "again"),
     ("rerecorded", "again"),
@@ -135,52 +156,92 @@ const SHORT: [&str; 14] = [
 const GUESTS: [&str; 6] = ["feat", "ft", "featuring", "with", "met", "prod"];
 
 fn words(text: &str) -> Vec<String> {
-    let all = normalize(&text.replace(['\'', '’', '`', '´'], "").replace('&', " and "));
-    all.split(' ').filter(|w| !w.is_empty()).map(String::from).collect()
+    let text = text.replace(['\'', '’', '`', '´'], "").replace('&', " and ");
+    // "Ke$ha" and "P!nk": a sign between two letters stands for a letter.
+    let all: Vec<char> = text.chars().collect();
+    let letter = |i: Option<usize>| i.and_then(|i| all.get(i)).is_some_and(|c| c.is_alphabetic());
+    let read = |(i, c): (usize, &char)| match c {
+        '$' if letter(i.checked_sub(1)) && letter(Some(i + 1)) => 's',
+        '!' if letter(i.checked_sub(1)) && letter(Some(i + 1)) => 'i',
+        c => *c,
+    };
+    let text: String = all.iter().enumerate().map(read).collect();
+    normalize(&text).split(' ').filter(|w| !w.is_empty()).map(String::from).collect()
 }
 
-/// A title as it is compared: without "and", and in Latin letters, because one service writes a
-/// name in its own script and the other does not.
+fn number(word: &str) -> Option<&'static str> {
+    let same: [&[&str]; 10] = [
+        &["1", "i", "one", "een"],
+        &["2", "ii", "two", "twee"],
+        &["3", "iii", "three", "drie"],
+        &["4", "iv", "four", "vier"],
+        &["5", "v", "five", "vijf"],
+        &["6", "vi", "six", "zes"],
+        &["7", "vii", "seven", "zeven"],
+        &["8", "viii", "eight", "acht"],
+        &["9", "ix", "nine", "negen"],
+        &["10", "x", "ten", "tien"],
+    ];
+    same.iter().find(|s| s.contains(&word)).map(|s| s[0])
+}
+
+/// A title as it is compared: without "and", in Latin letters, because one service writes a name in
+/// its own script and the other does not, and with "Pt. II" as "part 2".
 fn key(text: &str) -> String {
     let kept: Vec<String> =
         words(text).into_iter().filter(|w| !["and", "en", "n"].contains(&w.as_str())).collect();
     let latin = deunicode::deunicode(&kept.join(" ")).to_lowercase();
-    latin.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out: Vec<&str> = Vec::new();
+    let mut counting = false;
+    for w in latin.split_whitespace() {
+        let w = if ["pt", "pts", "part", "parts", "deel"].contains(&w) { "part" } else { w };
+        let as_number = number(w).filter(|_| counting);
+        counting = w == "part" || as_number.is_some();
+        // "Stayin'" and "Staying".
+        let w = if w.len() > 4 && w.ends_with("ing") { &w[..w.len() - 1] } else { w };
+        out.push(as_number.unwrap_or(w));
+    }
+    out.join(" ")
 }
 
 fn is_year(word: &str) -> bool {
     word.len() == 4 && word.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Letters that `key` has to write in another way.
+fn is_foreign(text: &str) -> bool {
+    normalize(text).chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+}
+
 /// What a title says, taken apart.
 #[derive(Default)]
-struct Title {
+pub struct Title {
     /// Without what only says something about the release or the guests.
     full: String,
     /// The same, when the title begins with the number of the song on the album.
-    numbered: String,
-    /// The same names for it: without any addition, and each side of "title - translation".
+    numbered: Option<String>,
+    /// Without any addition, and each side of "title - the same in Latin letters".
     names: BTreeSet<String>,
     /// The two sides of "one - two". A video is often called "Artist - Title".
     sides: Vec<String>,
     kinds: BTreeSet<&'static str>,
     guests: String,
-    /// "Part 2", when an addition says so.
+    /// "Part 2".
     part: String,
+    live: bool,
 }
 
-fn take_apart(title: &str) -> Title {
-    let mut out = Title::default();
-    // The parts between brackets, and what is left.
+/// The title without its additions, and those additions.
+fn additions(title: &str) -> (String, Vec<String>) {
     let mut rest = String::new();
-    let mut additions: Vec<String> = Vec::new();
+    let mut found: Vec<String> = Vec::new();
     let mut depth = 0;
     for c in title.chars() {
         match c {
             '(' | '[' | '（' | '【' => {
                 depth += 1;
                 if depth == 1 {
-                    additions.push(String::new());
+                    found.push(String::new());
                     rest.push(' ');
                     continue;
                 }
@@ -193,16 +254,15 @@ fn take_apart(title: &str) -> Title {
             }
             _ => {}
         }
-        match additions.last_mut().filter(|_| depth > 0) {
+        match found.last_mut().filter(|_| depth > 0) {
             Some(a) => a.push(c),
             None => rest.push(c),
         }
     }
     // A title that is only an addition is the title.
-    if key(&rest).is_empty() && !additions.is_empty() {
-        rest = additions.remove(0);
+    if key(&rest).is_empty() && !found.is_empty() {
+        rest = found.remove(0);
     }
-    let mut main = rest.clone();
     let mut sides: Vec<&str> = rest.split(" - ").collect();
     while sides.len() > 1 {
         let last = words(sides[sides.len() - 1]);
@@ -212,79 +272,90 @@ fn take_apart(title: &str) -> Title {
         if !last.iter().any(says) {
             break;
         }
-        additions.push(sides.pop().unwrap_or_default().to_string());
-        main = sides.join(" - ");
+        found.push(sides.pop().unwrap_or_default().to_string());
     }
+    let mut main = sides.join(" - ");
     let lower = main.to_lowercase();
     // Lower case can change the length of a text; then the title stays as it is.
     if lower.len() == main.len() {
         let cut =
             [" feat. ", " feat ", " ft. ", " featuring "].iter().filter_map(|w| lower.find(w));
         if let Some(at) = cut.min().filter(|at| *at > 0 && main.is_char_boundary(*at)) {
-            additions.push(main[at..].to_string());
+            found.push(main[at..].to_string());
             main.truncate(at);
         }
     }
+    (main, found)
+}
+
+pub fn take_apart(song: &Song) -> Title {
+    let title = song.title.replace(['–', '—'], "-");
+    let (main, found) = additions(&title);
+    let mut out = Title::default();
     let mut full = main.clone();
-    for a in &additions {
+    for a in &found {
         let w = words(a);
         let Some(first) = w.first() else { continue };
         if GUESTS.contains(&first.as_str()) {
-            out.guests.push_str(&format!("{},", w[1..].join(" ")));
-            // For names with a sign in them, such as "A/B".
-            out.guests.push_str(&format!("{},", a.trim().split_once(' ').map_or("", |x| x.1)));
+            // The second for names with a sign in them, such as "A/B".
+            let signs = a.trim().split_once(' ').map_or("", |x| x.1);
+            out.guests.push_str(&format!("{},{signs},", w[1..].join(" ")));
             continue;
         }
-        if w.iter().any(|x| {
-            ["part", "pt", "vol", "volume", "act", "deel", "chapter"].contains(&x.as_str())
-        }) {
-            out.part = numerals(&w.join(" ")).join(" ");
-        }
-        let kinds = KINDS.iter().filter(|(word, _)| w.iter().any(|x| x == word));
-        let before = out.kinds.len();
-        out.kinds.extend(kinds.map(|k| k.1));
+        let kinds: Vec<_> =
+            KINDS.iter().filter(|(k, _)| w.iter().any(|x| x == k)).map(|k| k.1).collect();
+        let release = |x: &String| RELEASE.contains(&x.as_str()) || is_year(x);
         // "(Example Version)": sung or played otherwise, unless it is only about the release.
         let version =
             |x: &String| ["version", "versie", "versione", "versao"].contains(&x.as_str());
-        let release = |x: &String| {
-            RELEASE.contains(&x.as_str())
-                || SHORT.contains(&x.as_str())
-                || x.bytes().all(|b| b.is_ascii_digit())
+        let short = |x: &String| {
+            release(x) || SHORT.contains(&x.as_str()) || x.bytes().all(|b| b.is_ascii_digit())
         };
-        if out.kinds.len() == before && w.iter().any(version) && !w.iter().all(release) {
+        if kinds.is_empty() && w.iter().any(version) && !w.iter().all(short) {
             out.kinds.insert("version");
         }
-        if !w.iter().all(|x| RELEASE.contains(&x.as_str()) || is_year(x)) {
-            full.push_str(&format!(" {a}"));
+        if w.iter().all(release) || kinds.is_empty() && first == "from" {
+            continue;
         }
+        // "Acoustic" and "Acoustic Version" are the same; "Live 1994" and "Live 2001" are not.
+        let says = |x: &&String| is_year(x) || !RELEASE.contains(&x.as_str());
+        let says: Vec<&str> = w.iter().filter(says).map(|x| x.as_str()).collect();
+        full.push_str(&format!(" {}", says.join(" ")));
+        out.kinds.extend(kinds);
     }
     out.full = key(&full);
     out.names.insert(key(&main));
-    let mut numbered = String::new();
     // "07 - Title", as some albums number their songs.
     let digits = main.trim_start_matches(|c: char| c.is_ascii_digit());
-    if main.len() - digits.len() <= 2 && digits.len() < main.len() {
-        if let Some(name) = digits.trim_start().strip_prefix(['-', '.']) {
-            out.names.insert(key(name));
-            numbered = key(name);
-        }
+    if (1..=2).contains(&(main.len() - digits.len())) {
+        let name = digits.trim_start().strip_prefix(['-', '.']).map(key);
+        out.numbered = name.filter(|n| !n.is_empty());
     }
     if let [one, two] = &main.split(" - ").collect::<Vec<_>>()[..] {
         out.sides = vec![key(one), key(two)];
-        out.names.extend(out.sides.iter().cloned());
+        if is_foreign(one) != is_foreign(two) {
+            out.names.extend(out.sides.iter().cloned());
+        }
     }
-    out.numbered = numbered;
-    out.names.retain(|n| !n.is_empty());
     // A title of signs only.
     if out.full.is_empty() {
         out.full = title.trim().to_lowercase();
         out.names.insert(out.full.clone());
     }
+    out.names.retain(|n| !n.is_empty());
+    out.part = out.full.split_once("part ").map_or("", |p| p.1).to_string();
+    // "Karaoke Band", "A Tribute To": then the artist says what kind it is.
+    let artist = words(&song.artist);
+    let kinds = KINDS.iter().filter(|k| ["karaoke", "cover"].contains(&k.1));
+    out.kinds.extend(kinds.filter(|k| artist.iter().any(|w| w == k.0)).map(|k| k.1));
+    let live = |w: &String| ["live", "unplugged", "concert"].contains(&w.as_str());
+    out.live = out.kinds.contains("live") || words(&song.album).iter().any(live);
     out
 }
 
 fn artists(text: &str) -> BTreeSet<String> {
-    let whole = key(text).replace(' ', "");
+    // "AC/DC" and "ACDC" are the same name.
+    let mut all = BTreeSet::from([key(text).replace(' ', "")]);
     let mut text = text.to_lowercase();
     for word in [
         " feat. ",
@@ -302,8 +373,6 @@ fn artists(text: &str) -> BTreeSet<String> {
     ] {
         text = text.replace(word, ",");
     }
-    // "AC/DC" and "ACDC" are the same name.
-    let mut all = BTreeSet::from([whole]);
     // "Name (the same name in another script)": both count.
     for part in text.split([',', '(', ')', '（', '）', '、']) {
         let name = key(part);
@@ -313,51 +382,45 @@ fn artists(text: &str) -> BTreeSet<String> {
     all
 }
 
-fn is_live(song: &Song, title: &Title) -> bool {
-    let album = words(&song.album);
-    title.kinds.contains("live")
-        || album.last().is_some_and(|w| w == "live")
-        || album.windows(2).any(|w| {
-            w[0] == "live" && ["at", "in", "from", "on", "version"].contains(&w[1].as_str())
-        })
-}
-
-fn numerals(name: &str) -> Vec<&str> {
-    const WORDS: [&str; 18] = [
-        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "one", "two", "three", "four", "five",
-        "een", "twee", "drie", "vier", "vijf",
-    ];
-    let is = |w: &&str| WORDS.contains(w) || w.bytes().any(|b| b.is_ascii_digit());
-    name.split(' ').filter(is).collect()
-}
-
-/// Nearly the same spelling, but never "Part 1" for "Part 2".
+/// A small difference in spelling: one letter more inside a long word. Never another letter, a
+/// letter more at the end or another number: "Dream" and "Dreams" are two songs.
 fn nearly(a: &str, b: &str) -> bool {
-    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let longest = x.len().max(y.len());
-    if !(6..=200).contains(&longest) || numerals(a) != numerals(b) {
-        return false;
-    }
-    let mut row: Vec<usize> = (0..=y.len()).collect();
-    for (i, c) in x.iter().enumerate() {
-        let mut before = row[0];
-        row[0] = i + 1;
-        for (j, d) in y.iter().enumerate() {
-            let change = before + usize::from(c != d);
-            before = row[j + 1];
-            row[j + 1] = change.min(row[j] + 1).min(before + 1);
+    let inside = |x: &str, y: &str| {
+        let (short, long) = if x.len() < y.len() { (x, y) } else { (y, x) };
+        long.len() >= 6
+            && long.len() == short.len() + 1
+            && long.is_ascii()
+            && (1..long.len() - 1).any(|i| long[..i] == short[..i] && long[i + 1..] == short[i..])
+    };
+    let (x, y): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    x.len() == y.len() && x.iter().zip(&y).all(|(x, y)| x == y || inside(x, y))
+}
+
+/// The sounds of a name that stay the same when it is written in another script.
+fn sounds(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        let c = match c {
+            'c' | 'q' => 'k',
+            'l' => 'r',
+            'v' => 'b',
+            'z' => 's',
+            'a' | 'e' | 'i' | 'o' | 'u' | 'h' | 'w' | 'y' => continue,
+            c if c.is_ascii_lowercase() => c,
+            _ => continue,
+        };
+        if !out.ends_with(c) {
+            out.push(c);
         }
     }
-    row[y.len()] * 100 <= longest * 15
+    out
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Who {
     Same,
-    /// Nearly the same name, or the title says it: "Artist - Title".
+    /// The title says it, as in "Artist - Title", or the name sounds the same in another script.
     Close,
-    /// One name in Latin letters and one in another script: it can be the same.
-    Unclear,
     Other,
 }
 
@@ -369,18 +432,16 @@ fn who(song: &Song, a: &Title, other: &Song, b: &Title) -> Who {
     if !main.0.is_disjoint(&all.1) || !main.1.is_disjoint(&all.0) {
         return Who::Same;
     }
-    // "Band" and "Band Orchestra", or a small difference in spelling.
-    let begins = |x: &String, y: &String| x.len() > 3 && y.starts_with(&format!("{x} "));
-    let close = |x: &String| main.1.iter().any(|y| begins(x, y) || begins(y, x) || nearly(x, y));
-    if main.0.iter().any(close)
-        || a.sides.iter().any(|x| main.1.contains(x))
-        || b.sides.iter().any(|x| main.0.contains(x))
-    {
-        return Who::Close;
-    }
-    let latin = |s: &str| !normalize(s).chars().any(|c| c.is_alphabetic() && !c.is_ascii());
-    if latin(&song.artist) != latin(&other.artist) {
-        Who::Unclear
+    let in_title =
+        a.sides.iter().any(|x| main.1.contains(x)) || b.sides.iter().any(|x| main.0.contains(x));
+    let spelled = main.0.iter().any(|x| main.1.iter().any(|y| nearly(x, y)));
+    let sound = is_foreign(&song.artist) != is_foreign(&other.artist)
+        && main.0.iter().any(|x| {
+            let x = sounds(x);
+            x.len() >= 3 && main.1.iter().any(|y| sounds(y) == x)
+        });
+    if in_title || spelled || sound {
+        Who::Close
     } else {
         Who::Other
     }
@@ -388,8 +449,8 @@ fn who(song: &Song, a: &Title, other: &Song, b: &Title) -> Who {
 
 /// The same title and artist, for a song that lost its number.
 pub fn same_name(a: &Song, b: &Song) -> bool {
-    let (x, y) = (take_apart(&a.title), take_apart(&b.title));
-    x.full == y.full && matches!(who(a, &x, b, &y), Who::Same | Who::Close)
+    let (x, y) = (take_apart(a), take_apart(b));
+    !x.full.is_empty() && x.full == y.full && who(a, &x, b, &y) != Who::Other
 }
 
 /// What to look for: the first artist, and the title without additions.
@@ -403,54 +464,54 @@ pub fn plain(song: &Song) -> (String, String) {
 
 /// `None`: another song.
 pub fn judge(song: &Song, other: &Song) -> Option<Sure> {
-    let (mut a, mut b) = (take_apart(&song.title), take_apart(&other.title));
-    // "Karaoke Band", "A Tribute To": then the artist says what kind it is.
-    for (title, artist) in [(&mut a, &song.artist), (&mut b, &other.artist)] {
-        let says = words(artist);
-        let kinds = KINDS.iter().filter(|k| ["karaoke", "cover"].contains(&k.1));
-        title.kinds.extend(kinds.filter(|k| says.iter().any(|w| w == k.0)).map(|k| k.1));
+    compare(song, &take_apart(song), other, &take_apart(other))
+}
+
+/// The same, for who has the titles taken apart already.
+pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> {
+    if a.full.is_empty() || b.full.is_empty() {
+        return None;
     }
-    let who = who(song, &a, other, &b);
+    let numbered = a.numbered.as_ref() == Some(&b.full) || b.numbered.as_ref() == Some(&a.full);
+    // "Artist - Title" of a video. "Title - Something" is not that.
+    let video = |x: &Title, y: &Title, by: &Song| match &x.sides[..] {
+        // Not with an addition that says something else.
+        [one, two] if x.names.contains(&x.full) => {
+            let by = artists(&by.artist);
+            *two == y.full && by.contains(one) || *one == y.full && by.contains(two)
+        }
+        _ => false,
+    };
+    let side = video(a, b, other) || video(b, a, song);
+    let full = a.full == b.full || numbered;
+    let name = full || side || !a.names.is_disjoint(&b.names);
+    let near = !name && nearly(&a.full, &b.full);
+    let part = |a: &str, b: &str| a.split(' ').all(|w| b.split(' ').any(|x| x == w));
+    if !name && !near && !part(&a.full, &b.full) && !part(&b.full, &a.full) {
+        return None;
+    }
+    let who = who(song, a, other, b);
     let apart = song.seconds.zip(other.seconds).map(|(x, y)| x.abs_diff(y));
     let within = |most: u32| apart.is_some_and(|d| d <= most);
-    let full = a.full == b.full || a.numbered == b.full || a.full == b.numbered;
-    let same_live = is_live(song, &a) == is_live(other, &b);
-    if !full && a.names.is_disjoint(&b.names) {
-        let near = nearly(&a.full, &b.full);
-        let part = |a: &str, b: &str| a.split(' ').all(|w| b.split(' ').any(|x| x == w));
-        let part = part(&a.full, &b.full) || part(&b.full, &a.full);
-        let same = a.kinds == b.kinds && a.part == b.part && same_live;
-        return match who {
-            Who::Same if near && same && within(3) => Some(Sure::Probable),
-            Who::Same | Who::Close if near || part => Some(Sure::Doubtful),
-            _ => None,
-        };
+    if !name && who == Who::Other {
+        return None;
     }
-    // The album can say what the title does not: then the length has to agree.
+    // The album can say that it is live when the title does not: then the length has to agree.
     let only_live = a.kinds.symmetric_difference(&b.kinds).all(|k| *k == "live");
-    let same_kind = a.kinds == b.kinds || only_live && same_live && within(5);
+    let kind = a.kinds == b.kinds || only_live && within(5);
     // Two remixes with other names are two remixes.
     let two = !full && a.kinds.iter().any(|k| *k != "live");
-    if !same_kind || two || a.part != b.part {
+    if !kind || two || a.live != b.live || a.part != b.part || !name && !near {
         return Some(Sure::Doubtful);
     }
-    // Someone else on the same album, such as a collection. A single is named after the song.
-    let album = take_apart(&song.album).full;
-    let album = !key(&song.album).is_empty()
-        && album == take_apart(&other.album).full
-        && !a.names.contains(&album);
+    let longest = song.seconds.max(other.seconds).unwrap_or(0);
     Some(match who {
-        Who::Same if full && same_live && within(3) => Sure::Certain,
-        Who::Same if full && (within(3) || apart.is_none()) => Sure::Probable,
+        Who::Same if full && within(3) => Sure::Certain,
         // Another release of the same song, faded out sooner or later.
-        Who::Same if full && same_live && within(song.seconds.max(other.seconds)? * 3 / 10) => {
-            Sure::Probable
-        }
-        Who::Same if same_live && within(5) => Sure::Probable,
-        Who::Close if same_live && within(3) => Sure::Probable,
-        // Then only the length is left to go by.
-        Who::Unclear if full && same_live && within(1) => Sure::Probable,
-        Who::Other if full && album && within(2) => Sure::Probable,
+        Who::Same if full && (apart.is_none() || within(longest * 3 / 10)) => Sure::Probable,
+        // An addition that says nothing known, or another spelling.
+        Who::Same if within(2) => Sure::Probable,
+        Who::Close if (full || side) && within(3) => Sure::Probable,
         _ => Sure::Doubtful,
     })
 }
@@ -458,10 +519,14 @@ pub fn judge(song: &Song, other: &Song) -> Option<Sure> {
 /// The songs that can be it, the best first.
 pub fn offers(song: &Song, found: Vec<Song>) -> Vec<Offer> {
     let mut seen = BTreeSet::new();
+    let title = take_apart(song);
     let mut list: Vec<Offer> = found
         .into_iter()
         .filter(|other| seen.insert(other.id.clone()))
-        .filter_map(|other| Some(Offer { sure: judge(song, &other)?, song: other }))
+        .filter_map(|other| {
+            let sure = compare(song, &title, &other, &take_apart(&other))?;
+            Some(Offer { sure, song: other })
+        })
         .collect();
     let apart =
         |o: &Offer| song.seconds.zip(o.song.seconds).map_or(u32::MAX, |(a, b)| a.abs_diff(b));
@@ -522,8 +587,16 @@ pub mod tests {
             // Another script.
             (("結び", "Ayumu Imazu", 207), ("結び - musubi", "Ayumu Imazu", 207)),
             (("Пример", "Группа", 200), ("Primer", "Gruppa", 201)),
+            (("Example", "Yorushika", 232), ("Example", "ヨルシカ", 232)),
+            (("Example (Acoustic)", "A", 200), ("Example - Acoustic Version", "A", 201)),
+            (("Example, Pt. 2", "A", 200), ("Example (Part II)", "A", 204)),
+            (("Example, Pts. 1-5", "A", 200), ("Example (Parts I-V)", "A", 200)),
+            (("Example – Remastered 2011", "A", 200), ("Example", "A", 200)),
+            (("Example", "Ke$ha", 200), ("Example", "Kesha", 200)),
+            (("Stayin' Alive", "A", 200), ("Staying Alive", "A", 200)),
             (("All I Want", "マライア・キャリー", 242), ("All I Want", "Mariah Carey", 242)),
             // A video.
+            (("Example", "Band A", 200), ("Band A – Example (Official Video)", "Channel", 202)),
             (
                 ("Example", "Band A", 200),
                 ("Band A - Example (Official Video)", "Some Channel", 202),
@@ -558,6 +631,23 @@ pub mod tests {
             ("Example", "Band A", 400),
             ("Example, Part Two", "Band A", 200),
             ("Example 2", "Band A", 200),
+            ("", "Band A", 200),
+            ("  ", "Band A", 200),
+            ("Example - Pt. 2", "Band A", 200),
+            ("Example - Interlude", "Band A", 200),
+            ("Example - Goodbye", "Band A", 200),
+            ("Example (Re-Recorded)", "Band A", 200),
+            ("Example (Piano)", "Band A", 200),
+            ("Example (Alternate Take)", "Band A", 200),
+            ("Example (Radio Session)", "Band A", 200),
+            ("Example (A Capella)", "Band A", 200),
+            ("Example (Speed Up)", "Band A", 200),
+            ("Example (Lo-Fi)", "Band A", 200),
+            ("Band A - Example (Top of the Shows 1985)", "Channel", 200),
+            ("Band A - Example (Piano)", "Person P", 200),
+            ("Example", "Band A Revival", 200),
+            ("Example", "ヤマダ", 200),
+            ("Examples", "Band A", 200),
         ] {
             for (a, b) in [(studio, other), (other, studio)] {
                 assert!(matches!(sure(a, b), None | Some(Sure::Doubtful)), "{a:?} {b:?}");
@@ -572,9 +662,18 @@ pub mod tests {
             assert!(matches!(found, None | Some(Sure::Doubtful)), "{a}");
         }
         assert_eq!(sure(studio, ("Something", "Band A", 200)), None);
-        let mut live = song("2", "Example", "Band A", 215);
-        live.album = "Live in Exampletown".into();
-        assert_eq!(judge(&song("1", "Example", "Band A", 200), &live), Some(Sure::Doubtful));
+        for (a, b) in [("Example A", "Example B"), ("Love Example", "Live Example")] {
+            assert_eq!(sure((a, "Band A", 200), (b, "Band A", 200)), None, "{a}");
+        }
+        for album in ["Live in Exampletown", "Live 1975", "Live and Loud", "MTV Unplugged in X"] {
+            let mut live = song("2", "Example", "Band A", 201);
+            live.album = album.into();
+            assert_eq!(judge(&song("1", "Example", "Band A", 200), &live), Some(Sure::Doubtful));
+        }
+        // The same collection, but someone else.
+        let mut two = [song("1", "Example", "Band A", 200), song("2", "Example", "Band B", 200)];
+        two.iter_mut().for_each(|s| s.album = "Greatest Hits".into());
+        assert_eq!(judge(&two[0], &two[1]), Some(Sure::Doubtful));
     }
 
     #[test]
