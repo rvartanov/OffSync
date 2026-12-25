@@ -3,7 +3,7 @@
 use crate::config::{Config, Device};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -201,6 +201,11 @@ impl State {
     /// This device needs another sync once the download is done. False when that was known already.
     pub fn sync_again(&self, device: &str) -> bool {
         let asked = !self.lock().sync.automatic;
+        self.sync_later(device, asked)
+    }
+
+    /// The same, with whether the user asked for the sync.
+    pub fn sync_later(&self, device: &str, asked: bool) -> bool {
         let mut all = self.unfinished.lock().unwrap_or_else(|e| e.into_inner());
         let before = all.get(device).copied();
         all.insert(device.into(), asked || before == Some(true));
@@ -209,12 +214,12 @@ impl State {
 
     /// The devices to sync again now. None as long as a download is busy. While automatic sync is
     /// paused only what the user asked for.
-    pub fn take_unfinished(&self, paused: bool) -> BTreeSet<String> {
+    pub fn take_unfinished(&self, paused: bool) -> BTreeMap<String, bool> {
         if self.running(Task::Download) {
-            return BTreeSet::new();
+            return BTreeMap::new();
         }
         let all = std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()));
-        all.into_iter().filter(|(_, asked)| *asked || !paused).map(|(device, _)| device).collect()
+        all.into_iter().filter(|(_, asked)| *asked || !paused).collect()
     }
 
     pub fn view(&self, lang: &str) -> View {
@@ -434,7 +439,7 @@ mod tests {
         let sync = s.start_automatic(Task::Sync).unwrap();
         s.sync_again("asked");
         s.sync_again("by itself");
-        assert_eq!(s.take_unfinished(true).into_iter().collect::<Vec<_>>(), ["asked"]);
+        assert_eq!(s.take_unfinished(true).into_keys().collect::<Vec<_>>(), ["asked"]);
         // Held back: the job leaves only this part out.
         let held = s.hold(Task::Sync, &["a".into()], Duration::ZERO).unwrap();
         assert!(sync.part("a").is_none() && sync.part("b").is_some());

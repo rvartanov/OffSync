@@ -166,7 +166,8 @@ impl Rip<'_> {
         };
         gone.retain(|n| !stays(&Path::new(n).file_stem().unwrap_or_default().to_string_lossy()));
         let mut removed = 0;
-        if cfg.prune_rip && !running.cancelled() {
+        // Also when it has to stop now: the list below no longer knows these songs.
+        if cfg.prune_rip {
             for file in &gone {
                 removed += usize::from(fs::remove_file(dir.join(file)).is_ok());
                 index.made.remove(file);
@@ -265,7 +266,12 @@ impl Rip<'_> {
         let mut done = HashSet::new();
         let mut held = vec![];
         let mut one = |rule: &Rule, held: Option<&mut Vec<Rule>>| {
-            let part = running.part(&download_part(rule));
+            let mut part = running.part(&download_part(rule));
+            // The last time: then it waits until the removal is done.
+            while part.is_none() && held.is_none() && !running.cancelled() {
+                std::thread::sleep(Duration::from_millis(50));
+                part = running.part(&download_part(rule));
+            }
             if part.is_some() && !self.wanted(rule) {
                 return;
             }

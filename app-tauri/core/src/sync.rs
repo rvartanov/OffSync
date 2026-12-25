@@ -238,8 +238,8 @@ impl Sync<'_> {
             let now = self.store.load().playlists;
             let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
             later |= more || now.iter().any(new);
-            if later && !running.cancelled() {
-                if self.state.sync_again(&key) && more {
+            if later {
+                if !running.cancelled() && self.state.sync_again(&key) && more {
                     self.state.note(Msg::new("sync.more").with("name", &device.name));
                 }
                 continue;
@@ -496,7 +496,7 @@ mod tests {
         w.downloads("Calm", &["One", "Two"]);
         drop(download);
         // Now the rest, and only then it goes. Here that fails: it is a made-up disk.
-        assert_eq!(w.state.take_unfinished(false).into_iter().collect::<Vec<_>>(), [PLAYER]);
+        assert_eq!(w.state.take_unfinished(false).into_keys().collect::<Vec<_>>(), [PLAYER]);
         w.to(&cfg, vec![songs(&["One", "Two"])]);
         assert_eq!(w.on_disk("Calm").len(), 2);
         assert!(tried(&w) && w.state.take_unfinished(false).is_empty());
