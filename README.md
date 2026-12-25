@@ -38,7 +38,7 @@ After that:
   window and shows an icon in the menu bar or system tray, which says what is going on, opens the
   window, pauses automatic sync and quits. The icon also says when you have to look at something: on
   macOS with a "!". Closing the window does not stop OffSync then. No icon, as on some Linux desktops?
-  Start OffSync once more to open the window.
+  Start OffSync once more to open the window; "Quit OffSync" is in Settings too.
 - Close Garmin Express before you sync a watch: only one program can use it at a time.
 
 ## What it removes, and what it leaves alone
@@ -69,8 +69,8 @@ After that:
 | Start at sign-in | `~/Library/LaunchAgents/nl.megavibe.offsync.start.plist` | `~/.config/autostart/offsync.desktop` |
 | Sign-in | Keychain, `nl.megavibe.offsync` | the keyring of the desktop |
 
-The file for starting at sign-in is there only while that switch is on. If you remove the app, the file
-removes itself the next time you sign in. If you move the app, switch it on again.
+The file for starting at sign-in is there only while that switch is on. If you remove the app, on macOS
+the file removes itself the next time you sign in; on Linux it does nothing then and you can remove it. If you move the app, switch it on again.
 
 Settings of the older sync script (`~/.config/shokz-sync/config.json`) are read once and never
 changed. Do not use that script and OffSync at the same time.

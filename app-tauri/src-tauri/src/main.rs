@@ -266,10 +266,10 @@ impl App {
 
 /// The file that starts this app. An AppImage runs from a place that is gone afterwards.
 fn program() -> std::io::Result<PathBuf> {
-    match std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux")) {
-        Some(image) => Ok(image.into()),
-        None => std::env::current_exe(),
-    }
+    let exe = std::env::current_exe()?;
+    // Another AppImage that started this app leaves the same names.
+    let inside = std::env::var_os("APPDIR").is_some_and(|dir| exe.starts_with(dir));
+    Ok(std::env::var_os("APPIMAGE").filter(|_| inside).map(PathBuf::from).unwrap_or(exe))
 }
 
 /// Started at sign-in, without a window.
@@ -306,6 +306,7 @@ fn main() {
             tauri_app.manage(app.clone());
             let handle = tauri_app.handle();
             window::listen(handle, &app.env.data);
+            app.startup.renew();
             tray::show(handle, in_background() || app.startup.is_on());
             if in_background() {
                 window::without_dock(handle);

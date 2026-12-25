@@ -19,11 +19,20 @@ struct Parts {
 }
 
 fn build(handle: &AppHandle) -> tauri::Result<()> {
+    let lang = handle.state::<Shared>().lang();
+    let text = |key| Msg::new(key).text(&lang);
     let parts = Parts {
         status: MenuItem::with_id(handle, "status", "OffSync", false, None::<&str>)?,
-        open: MenuItem::with_id(handle, "open", "", true, None::<&str>)?,
-        pause: CheckMenuItem::with_id(handle, "pause", "", true, false, None::<&str>)?,
-        quit: MenuItem::with_id(handle, "quit", "", true, None::<&str>)?,
+        open: MenuItem::with_id(handle, "open", text("tray.open"), true, None::<&str>)?,
+        pause: CheckMenuItem::with_id(
+            handle,
+            "pause",
+            text("tray.pause"),
+            true,
+            false,
+            None::<&str>,
+        )?,
+        quit: MenuItem::with_id(handle, "quit", text("tray.quit"), true, None::<&str>)?,
     };
     let lines = (PredefinedMenuItem::separator(handle)?, PredefinedMenuItem::separator(handle)?);
     let menu = Menu::with_items(
@@ -48,7 +57,13 @@ fn build(handle: &AppHandle) -> tauri::Result<()> {
     } else {
         handle.manage(std::sync::Mutex::new(parts));
     }
-    refresh(handle);
+    // The first look at the sign-in can wait for the user, so not on the main thread.
+    let handle = handle.clone();
+    std::thread::spawn(move || {
+        handle.state::<Shared>().session.signed_in();
+        let at = handle.clone();
+        let _ = handle.run_on_main_thread(move || refresh(&at));
+    });
     Ok(())
 }
 
@@ -106,7 +121,6 @@ pub fn follow(handle: AppHandle, app: Shared) {
         let mut shown = None;
         loop {
             let cfg = app.store.load();
-            // The first look at the sign-in can wait for the user, so not on the main thread.
             let now = (app.state.summary(&cfg, app.session.signed_in()), cfg.paused, cfg.language);
             if shown.as_ref() != Some(&now) {
                 shown = Some(now);

@@ -230,6 +230,9 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         job.summary(&target, plan.copy.len(), plan.remove.len(), plan.same);
         return true;
     }
+    if job.running.cancelled() {
+        return false;
+    }
     claim(&mut ours, &plan.copy);
     // Without a list on the player OffSync would not know its own files next time.
     if fs::create_dir_all(&dest).and_then(|()| save_list(&list, &ours)).is_err() {

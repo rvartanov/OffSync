@@ -41,7 +41,8 @@ Daarna:
   venster en toont een icoon in de menubalk of het systeemvak. Dat zegt wat er gebeurt, opent het
   venster, pauzeert het automatisch syncen en stopt OffSync. Het icoon zegt ook wanneer je ergens naar
   moet kijken: op macOS met een "!". Het venster sluiten stopt OffSync dan niet. Geen icoon, zoals op
-  sommige Linux-bureaubladen? Start OffSync nog een keer om het venster te openen.
+  sommige Linux-bureaubladen? Start OffSync nog een keer om het venster te openen;
+  "OffSync stoppen" staat ook in Instellingen.
 - Sluit Garmin Express voordat je een horloge synct: maar één programma tegelijk kan erbij.
 
 ## Wat OffSync weghaalt en wat niet
@@ -74,7 +75,8 @@ Daarna:
 | Login | Sleutelhanger, `nl.megavibe.offsync` | de sleutelbos van het bureaublad |
 
 Het bestand voor starten bij inloggen is er alleen zolang die schakelaar aan staat. Verwijder je de app,
-dan ruimt het bestand zichzelf op als je weer inlogt. Verplaats je de app, zet de schakelaar dan
+dan ruimt het bestand op macOS zichzelf op als je weer inlogt; op Linux doet het dan niets meer en kun
+je het weggooien. Verplaats je de app, zet de schakelaar dan
 opnieuw aan.
 
 Instellingen van het oudere syncscript (`~/.config/shokz-sync/config.json`) worden één keer gelezen

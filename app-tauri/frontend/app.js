@@ -554,6 +554,7 @@ $('startup').onchange = async () => {
 };
 $('background-close').onclick = () => invoke('close_window');
 $('background-quit').onclick = () => invoke('quit');
+$('quit').onclick = () => invoke('quit');
 $('rule-new').onclick = () => openRule(null);
 $('rule-form').onsubmit = saveRule;
 $('rule-device').onchange = ruleChanged;

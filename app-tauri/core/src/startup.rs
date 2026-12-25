@@ -1,6 +1,6 @@
 //! Start OffSync when the user signs in to the computer. One file of this user, no service and no
-//! administrator: a launch agent on macOS, an autostart entry on Linux. When the app is gone, the file
-//! removes itself at the next sign-in.
+//! administrator: a launch agent on macOS, an autostart entry on Linux. When the app is gone, the launch
+//! agent removes itself at the next sign-in, and a desktop skips the autostart entry.
 
 use crate::proc::run;
 use std::fs;
@@ -22,19 +22,6 @@ pub struct Startup {
 
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-/// One argument of `Exec`: quoted for the command, and then as a string of the file.
-fn desktop(text: &str) -> String {
-    let mut quoted = String::from("\"");
-    for c in text.chars() {
-        if ['"', '`', '$', '\\'].contains(&c) {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    quoted.push('"');
-    quoted.replace('\\', "\\\\").replace('%', "%%")
 }
 
 /// Did the user switch it off in the settings of macOS?
@@ -71,13 +58,18 @@ impl Startup {
         {
             return None;
         }
-        let args = ["/bin/sh", "-c", SCRIPT, "offsync", program, file];
         if !self.mac {
-            let exec = args.map(desktop).join(" ");
+            // No script here: desktops do not agree on how these signs are written.
+            if program.contains(['"', '`', '$', '\\']) {
+                return None;
+            }
+            let exec = program.replace('%', "%%");
             return Some(format!(
-                "[Desktop Entry]\nType=Application\nName=OffSync\nExec={exec}\nTerminal=false\n"
+                "[Desktop Entry]\nType=Application\nName=OffSync\nTryExec={program}\n\
+                 Exec=\"{exec}\" {BACKGROUND}\nTerminal=false\n"
             ));
         }
+        let args = ["/bin/sh", "-c", SCRIPT, "offsync", program, file];
         let args: String = args.iter().map(|a| format!("<string>{}</string>\n", xml(a))).collect();
         Some(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -107,6 +99,21 @@ impl Startup {
         }
         let user = format!("gui/{}", rustix::process::getuid().as_raw());
         !(self.mac && is_disabled(&self.launchctl(&["print-disabled", &user])))
+    }
+
+    /// Bring a file that an earlier version made for this same program up to date. One that the user
+    /// switched off in the desktop stays off.
+    pub fn renew(&self) {
+        let (Ok(there), Some(content), Some(program)) =
+            (fs::read_to_string(&self.file), self.content(), self.program.to_str())
+        else {
+            return;
+        };
+        let off = ["Hidden=true", "X-GNOME-Autostart-enabled=false"];
+        let ours = there.contains(&xml(program)) || there.contains(program);
+        if ours && there != content && !there.lines().any(|l| off.contains(&l.trim())) {
+            let _ = fs::write(&self.file, content);
+        }
     }
 
     pub fn set(&self, on: bool) -> io::Result<()> {
@@ -157,11 +164,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_an_earlier_version_is_renewed_but_not_switched_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = startup(dir.path(), "offsync");
+        s.renew();
+        assert!(!s.file.exists());
+        s.set(true).unwrap();
+        let text = fs::read_to_string(&s.file).unwrap();
+        fs::write(&s.file, text.replace("Terminal=false", "Terminal=true")).unwrap();
+        startup(dir.path(), "another-copy").renew();
+        assert!(!s.is_on());
+        s.renew();
+        assert!(s.is_on());
+        fs::write(&s.file, format!("{text}Hidden=true\n")).unwrap();
+        s.renew();
+        assert!(!s.is_on());
+    }
+
+    #[test]
     fn it_starts_the_app_and_cleans_up_when_the_app_is_gone() {
         let dir = tempfile::tempdir().unwrap();
         let name = "Off $(touch hacked) \"Sync\" & `x` 100%";
-        let s = startup(dir.path(), name);
-        s.set(true).unwrap();
+        let s = Startup::on(true, dir.path(), dir.path(), dir.path().join(name));
+        fs::create_dir_all(s.file.parent().unwrap()).unwrap();
+        fs::write(&s.file, s.content().unwrap()).unwrap();
         let run_it = || {
             let (program, file) = (s.program.to_str().unwrap(), s.file.to_str().unwrap());
             run(
@@ -173,7 +199,7 @@ mod tests {
         fs::write(&s.program, "#!/bin/sh\necho \"started $*\"\n").unwrap();
         fs::set_permissions(&s.program, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(run_it().out.trim(), format!("started {BACKGROUND}"));
-        assert!(s.is_on());
+        assert!(s.file.exists());
         fs::remove_file(&s.program).unwrap();
         run_it();
         assert!(!s.file.exists());
@@ -181,7 +207,11 @@ mod tests {
 
     #[test]
     fn a_path_is_written_as_text_in_both_files() {
-        assert_eq!(desktop(r#"a "$b" 5%"#), r#""a \\"\\$b\\" 5%%""#);
+        let on = |p: &str| Startup::on(false, Path::new("/h"), Path::new("/c"), p.into()).content();
+        assert!(on("/a b/5%")
+            .unwrap()
+            .contains("TryExec=/a b/5%\nExec=\"/a b/5%%\" --background\n"));
+        assert!(on("/a$b").is_none() && on("/a\"b").is_none());
         let mac = Startup::on(true, Path::new("/h"), Path::new("/c"), "/A <&> B/OffSync".into());
         assert!(mac.content().unwrap().contains("<string>/A &lt;&amp;&gt; B/OffSync</string>"));
         assert!(mac.file.ends_with("Library/LaunchAgents/nl.megavibe.offsync.start.plist"));
