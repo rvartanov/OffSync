@@ -1,11 +1,10 @@
 //! Keep a playlist of one music service the same on another. One direction: the source decides, the
-//! target follows. OffSync first only looks up the songs; nothing is written before the user agreed
-//! once. It takes out of the target only what it put there itself, and only when the user wants that.
+//! target follows. This goes by itself; a song that has no good match is left for the user. It takes out of the target only what it put there itself, and only when the user wants that.
 
 use crate::config::{Link, Store};
 use crate::files::write_private;
 use crate::i18n::Msg;
-use crate::songs::{judge, offers, same_name, Offer, Song, Sure};
+use crate::songs::{offers, plain, same_name, Offer, Song, Sure};
 use crate::state::{Running, State, Task};
 use crate::ytm;
 use serde::{Deserialize, Serialize};
@@ -82,11 +81,32 @@ impl Service for YouTube<'_> {
         ytm::listing(self.web, playlist)
     }
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
-        std::thread::sleep(self.pause);
-        ytm::search(self.web, format!("{} {}", song.artist, song.title).trim())
+        // One way of asking often misses a song that is there. Go on until a good one is found.
+        let (artist, title) = plain(song);
+        let ways = [
+            (format!("{} {}", song.artist, song.title), ytm::SONGS),
+            (format!("{artist} {title}"), ytm::SONGS),
+            // For an artist that YouTube calls otherwise.
+            (title.clone(), ytm::SONGS),
+            (format!("{artist} {title}"), ytm::VIDEOS),
+        ];
+        let mut asked = HashSet::new();
+        let mut found = Vec::new();
+        for (text, kind) in ways {
+            let text = text.trim().to_string();
+            if text.is_empty() || !asked.insert((text.clone(), kind)) {
+                continue;
+            }
+            std::thread::sleep(self.pause);
+            found.extend(ytm::search(self.web, &text, kind)?);
+            if best(song, found.clone()).is_some() {
+                break;
+            }
+        }
+        Ok(found)
     }
     fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg> {
-        ytm::search(self.web, text)
+        ytm::search(self.web, text, ytm::SONGS)
     }
     fn create(&mut self, name: &str) -> Result<String, Msg> {
         ytm::create(self.web, name)
@@ -114,8 +134,12 @@ pub struct Match {
     pub pick: Option<Song>,
     /// The user does not want this one.
     pub skip: bool,
+    /// The user chose it, so OffSync does not change it.
+    chosen: bool,
     /// What it can be, when that is not certain. For the user to choose.
     pub offers: Vec<Offer>,
+    /// How often the target would not take it.
+    pub refused: u32,
     /// When OffSync looked for it, in seconds.
     looked: u64,
 }
@@ -136,6 +160,8 @@ struct Kept {
     made: bool,
     /// And began to fill it, so that it has to be read from then on.
     tried: bool,
+    /// Which way of comparing found nothing for the songs without a match.
+    way: u32,
 }
 
 impl Kept {
@@ -207,7 +233,8 @@ impl Memory {
             for m in kept.songs.values() {
                 *(match m {
                     Match { skip: true, .. } => &mut n.skipped,
-                    Match { pick: Some(_), .. } => &mut n.found,
+                    Match { pick: Some(_), refused: 0, .. } => &mut n.found,
+                    Match { pick: Some(_), .. } => &mut n.missing,
                     Match { offers, .. } if offers.is_empty() => &mut n.missing,
                     _ => &mut n.open,
                 }) += 1;
@@ -238,6 +265,7 @@ impl Memory {
         let m = kept.songs.get_mut(song).ok_or_else(|| Msg::new("link.song_gone"))?;
         let before = std::mem::replace(&mut m.pick, pick.clone());
         m.skip = pick.is_none();
+        (m.refused, m.chosen) = (0, true);
         let wanted = kept.wanted();
         kept.wrong.extend(before.map(|s| s.id).filter(|id| kept.added.contains(id)));
         kept.wrong.retain(|id| !wanted.contains(id));
@@ -247,11 +275,9 @@ impl Memory {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Start {
-    /// Look up the songs only.
-    Look,
-    /// The user agreed, now or before.
-    Apply,
-    /// By OffSync itself, for a rule that the user agreed to.
+    /// The user asks for it.
+    Now,
+    /// By OffSync itself.
     Automatic,
 }
 
@@ -268,11 +294,20 @@ struct Pass<'a> {
     running: &'a Running<'a>,
 }
 
+/// Goes up when OffSync gets better at finding songs. Then it looks again for what is missing.
+const WAY: u32 = 2;
+
 /// How many songs go to a service at once.
 const BATCH: usize = 25;
 
 fn unsaved(_: io::Error) -> Msg {
     Msg::new("save.failed")
+}
+
+/// The one that goes by itself, if any.
+fn best(song: &Song, found: Vec<Song>) -> Option<Song> {
+    let first = offers(song, found).into_iter().next()?;
+    (first.sure != Sure::Doubtful).then_some(first.song)
 }
 
 impl Runner<'_> {
@@ -285,33 +320,22 @@ impl Runner<'_> {
         let cfg = self.store.load();
         self.memory.keep_only(&cfg.links);
         let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return };
-        if start == Start::Automatic && (cfg.paused || !link.enabled || !link.approved) {
+        if start == Start::Automatic && (cfg.paused || !link.enabled) {
             return;
         }
-        let link = if start == Start::Apply && !link.approved {
-            match self.change(id, |l| l.approved = true) {
-                Some(l) => l,
-                None => return,
-            }
-        } else {
-            link.clone()
-        };
         let name = link.source.name.clone();
-        match self.work(&link, start, &running, source, target) {
+        match self.work(link, start, &running, source, target) {
             Ok(None) => self.state.note(Msg::new("link.stopped").with("name", name)),
             Ok(Some((added, removed))) => {
                 self.state.set_broken(id, "", None);
                 if start != Start::Automatic || added + removed > 0 {
                     let n = self.memory.count(id);
-                    let key = if start == Start::Look { "link.looked" } else { "link.done" };
                     self.state.note(
-                        Msg::new(key)
+                        Msg::new("link.done")
                             .with("name", name)
                             .with("added", added)
                             .with("removed", removed)
-                            .with("found", n.found)
-                            .with("open", n.open)
-                            .with("missing", n.missing),
+                            .with("failed", n.open + n.missing),
                     );
                 }
             }
@@ -357,11 +381,12 @@ impl Runner<'_> {
         // A list that OffSync made a moment ago and that is still empty cannot always be read.
         let blank = link.target.id.is_empty() || kept.made && !kept.tried;
         let there = if blank { vec![] } else { target.songs(&link.target.id)?.items };
+        if start == Start::Now || kept.way != WAY {
+            kept.songs.values_mut().filter(|m| m.pick.is_none()).for_each(|m| m.looked = 0);
+            kept.way = WAY;
+        }
         if !self.look_up(link, &list, &there, &mut kept, running, target)? {
             return Ok(None);
-        }
-        if start == Start::Look {
-            return Ok(Some((0, 0)));
         }
         self.write(Pass { link, start, running }, &list, &there, &mut kept, target)
     }
@@ -382,13 +407,24 @@ impl Runner<'_> {
             let song = &item.song;
             let m = kept.songs.entry(song.id.clone()).or_default();
             (m.song, m.at) = (song.clone(), at);
-            if m.pick.is_some() || m.skip {
+            if m.skip {
                 continue;
             }
-            // In the target already, put there by the user.
-            let same = there.iter().find(|i| judge(song, &i.song) == Some(Sure::Certain));
-            if let Some(i) = same {
-                m.pick = Some(i.song.clone());
+            if let Some(pick) = &m.pick {
+                // Not brought over yet: the user can have the same song there by now.
+                let known =
+                    m.chosen || kept.added.contains(&pick.id) || kept.taken_out.contains(&pick.id);
+                if known || there.iter().any(|i| i.song.id == pick.id) {
+                    continue;
+                }
+                if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
+                    m.pick = Some(same);
+                }
+                continue;
+            }
+            // In the target already, put there by the user. Then it is never added a second time.
+            if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
+                m.pick = Some(same);
                 m.offers.clear();
                 continue;
             }
@@ -408,7 +444,7 @@ impl Runner<'_> {
                 }
             };
             m.looked = now;
-            if found.first().is_some_and(|o| o.sure == Sure::Certain) {
+            if found.first().is_some_and(|o| o.sure != Sure::Doubtful) {
                 m.pick = Some(found.swap_remove(0).song);
                 m.offers.clear();
             } else {
@@ -433,8 +469,7 @@ impl Runner<'_> {
         let now = cfg.links.iter().find(|l| l.id == link.id);
         !running.cancelled()
             && now.is_some_and(|l| {
-                l.remove == link.remove
-                    && (start != Start::Automatic || l.enabled && l.approved && !cfg.paused)
+                l.remove == link.remove && (start != Start::Automatic || l.enabled && !cfg.paused)
             })
     }
 
@@ -455,6 +490,11 @@ impl Runner<'_> {
         });
         let wanted = kept.wanted();
         kept.wrong.retain(|id| !wanted.contains(id));
+        for m in kept.songs.values_mut() {
+            if m.pick.as_ref().is_some_and(|p| there.iter().any(|i| i.song.id == p.id)) {
+                m.refused = 0;
+            }
+        }
         // What OffSync added before and is not there now was taken out by the user.
         let here: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
         let taken: Vec<String> =
@@ -478,7 +518,8 @@ impl Runner<'_> {
 
         let mut seen: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
         let mut matches: Vec<&Match> = kept.songs.values().collect();
-        matches.sort_by_key(|m| m.at);
+        // A song that the target would not take before never holds up the others.
+        matches.sort_by_key(|m| (m.refused, m.at));
         let new: Vec<String> = matches
             .iter()
             .filter_map(|m| m.pick.as_ref())
@@ -523,7 +564,17 @@ impl Runner<'_> {
             };
             added += got.done.len();
             kept.added.extend(got.done);
+            // The songs go one by one, so the first that is missing is the one that went wrong.
+            let refused = |id: &String| !kept.added.contains(id) && !got.gone.contains(id);
+            let refused = got.error.as_ref().and_then(|_| part.iter().find(|id| refused(id)));
             for m in kept.songs.values_mut() {
+                if let Some(id) = m.pick.as_ref().map(|p| &p.id) {
+                    if refused == Some(id) {
+                        m.refused += 1;
+                    } else if kept.added.contains(id) {
+                        m.refused = 0;
+                    }
+                }
                 // Look for it again next time.
                 if m.pick.as_ref().is_some_and(|p| got.gone.contains(&p.id)) {
                     (m.pick, m.looked) = (None, 0);
@@ -577,6 +628,9 @@ mod tests {
         stop: Option<std::sync::Arc<State>>,
         /// Breaks off after this many songs.
         breaks: Option<usize>,
+        refuses: Option<&'static str>,
+        /// Offered, but gone when it is added.
+        empty: Option<&'static str>,
     }
     impl Service for Made {
         fn playlists(&mut self) -> Result<Vec<Playlist>, Msg> {
@@ -611,11 +665,11 @@ mod tests {
             self.writes += 1;
             let mut got = Added::default();
             for id in songs {
-                if self.breaks == Some(got.done.len()) {
+                if self.breaks == Some(got.done.len()) || self.refuses == Some(id) {
                     got.error = Some(Msg::new("apple.failed"));
                     break;
                 }
-                match self.shop.iter().find(|s| s.id == *id) {
+                match self.shop.iter().find(|s| s.id == *id && self.empty != Some(id)) {
                     Some(s) => {
                         self.list.push(s.clone());
                         got.done.push(id.clone());
@@ -696,40 +750,96 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_written_before_the_user_agrees() {
+    fn a_new_rule_goes_by_itself_and_leaves_only_the_doubts() {
         let mut w = World::new(false, "");
         w.run(Start::Automatic);
-        assert_eq!(w.to.asked, 0);
-        w.run(Start::Look);
-        assert_eq!((w.to.writes, w.to.created.len()), (0, 0));
         let n = w.memory.count("l1");
         assert_eq!((n.found, n.open, n.missing), (1, 1, 1));
-        w.run(Start::Apply);
         assert_eq!((w.ids(), &w.to.created[..]), (vec!["y1"], &["Calm".to_string()][..]));
         assert_eq!(w.store.load().links[0].target.id, "PL-new");
-        // From now on by itself, without searching for the same songs again.
+        // From now on without searching for the same songs again.
         let asked = w.to.asked;
         w.to.shop.push(song("y4", "Four", "Band", 100));
         w.from.list.push(song("a4", "Four", "Band", 100));
         w.run(Start::Automatic);
         assert_eq!((w.ids(), w.to.asked, w.to.created.len()), (vec!["y1", "y4"], asked + 1, 1));
+        // The user asks: then OffSync looks again for what is missing.
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        w.run(Start::Automatic);
+        assert_eq!(w.ids().len(), 2);
+        w.run(Start::Now);
+        assert_eq!(w.ids(), ["y1", "y4", "y3"]);
+    }
+
+    #[test]
+    fn a_song_that_is_there_in_another_release_is_not_added_again() {
+        let mut w = World::new(true, "T");
+        w.to.list = vec![song("own", "One (Radio Edit)", "Band", 90)];
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.memory.count("l1").found), (vec!["own"], 1));
+        // It was not OffSync's, so it stays when it leaves the source.
+        w.from.list.retain(|s| s.id != "a1");
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["own"]);
+    }
+
+    #[test]
+    fn a_song_that_was_found_but_not_added_yet_is_not_added_next_to_the_same_song() {
+        let mut w = World::new(true, "T");
+        w.to.fail_write = true;
+        w.run(Start::Now);
+        w.to.fail_write = false;
+        w.to.list = vec![song("own", "One (Radio Edit)", "Band", 90)];
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["own"]);
+        // But the choice of the user is added.
+        w.memory.choose(&w.state, "l1", "a1", Some(w.to.shop[0].clone())).unwrap();
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["own", "y1"]);
+    }
+
+    #[test]
+    fn after_an_update_offsync_looks_again_for_what_was_missing() {
+        let mut w = World::new(false, "T");
+        w.run(Start::Automatic);
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        let mut kept = w.memory.get("l1");
+        kept.way = 0;
+        w.memory.put("l1", &kept).unwrap();
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y1", "y3"]);
+    }
+
+    #[test]
+    fn a_song_that_is_refused_does_not_hold_up_the_others() {
+        let mut w = World::new(false, "T");
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        w.to.refuses = Some("y1");
+        w.run(Start::Automatic);
+        assert_eq!((w.ids().len(), w.memory.count("l1").missing), (0, 1));
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y3"], Some("apple.failed")));
+        w.to.refuses = None;
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y3", "y1"], None));
+        assert_eq!(w.memory.count("l1").missing, 0);
     }
 
     #[test]
     fn the_user_decides_about_a_doubt_and_can_correct_it() {
         let mut w = World::new(false, "T");
-        w.run(Start::Apply);
+        w.run(Start::Now);
         let choose = |w: &World, pick: Option<Song>| {
             w.memory.choose(&w.state, "l1", "a2", pick).unwrap();
         };
         choose(&w, Some(w.to.shop[1].clone()));
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids(), ["y1", "y2"]);
         choose(&w, Some(w.to.shop[2].clone()));
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids(), ["y1", "y2b"]);
         choose(&w, None);
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!((w.ids(), w.memory.count("l1").skipped), (vec!["y1"], 1));
     }
 
@@ -739,7 +849,7 @@ mod tests {
             let mut w = World::new(remove, "T");
             w.to.shop.push(song("y3", "Three", "Band", 100));
             w.to.list = vec![w.to.shop[3].clone(), song("own", "Mine", "Me", 1)];
-            w.run(Start::Apply);
+            w.run(Start::Now);
             assert_eq!(w.ids(), ["y3", "own", "y1"]);
             // Both leave the source; the target had "Three" of its own.
             w.from.list.retain(|s| s.id == "a2");
@@ -756,7 +866,7 @@ mod tests {
     #[test]
     fn a_source_that_cannot_be_read_changes_nothing_and_says_why() {
         let mut w = World::new(true, "T");
-        w.run(Start::Apply);
+        w.run(Start::Now);
         let list = std::mem::take(&mut w.from.list);
         w.run(Start::Automatic);
         assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y1"], Some("link.empty")));
@@ -778,7 +888,7 @@ mod tests {
     #[test]
     fn what_the_user_took_out_of_the_target_stays_out() {
         let mut w = World::new(true, "T");
-        w.run(Start::Apply);
+        w.run(Start::Now);
         let mine = std::mem::take(&mut w.to.list);
         w.run(Start::Automatic);
         assert!(w.ids().is_empty());
@@ -793,8 +903,6 @@ mod tests {
     #[test]
     fn paused_means_that_nothing_happens_by_itself() {
         let mut w = World::new(false, "T");
-        w.run(Start::Look);
-        w.change(|c| c.links[0].approved = true);
         w.change(|c| c.paused = true);
         w.run(Start::Automatic);
         assert_eq!(w.to.writes, 0);
@@ -805,7 +913,7 @@ mod tests {
         w.run(Start::Automatic);
         assert_eq!(w.to.writes, 0);
         w.to.stop = None;
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids(), ["y1"]);
     }
 
@@ -814,7 +922,7 @@ mod tests {
         let mut w = World::new(false, "");
         w.to.shop.push(song("y3", "Three", "Band", 100));
         w.to.breaks = Some(1);
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y1"], Some("apple.failed")));
         w.to.breaks = None;
         w.run(Start::Automatic);
@@ -825,9 +933,8 @@ mod tests {
     fn a_song_that_is_gone_from_the_target_service_does_not_stop_the_others() {
         let mut w = World::new(false, "");
         w.to.shop.push(song("y3", "Three", "Band", 100));
-        w.run(Start::Look);
-        w.to.shop.remove(0);
-        w.run(Start::Apply);
+        w.to.empty = Some("y1");
+        w.run(Start::Now);
         assert_eq!((w.ids(), w.memory.count("l1").found), (vec!["y3"], 1));
     }
 
@@ -838,12 +945,12 @@ mod tests {
             w.from.list.push(song(&format!("b{i}"), &format!("Song {i}"), "Band", 100));
             w.to.shop.push(song(&format!("z{i}"), &format!("Song {i}"), "Band", 100));
         }
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids().len(), 7);
         w.from.list.truncate(3);
         w.run(Start::Automatic);
         assert_eq!((w.ids().len(), w.state.broken("l1", "")), (7, Some("link.many")));
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids(), ["y1"]);
     }
 
@@ -851,37 +958,36 @@ mod tests {
     fn a_rule_that_is_switched_off_or_gone_stops_before_the_next_change() {
         let w = World::new(false, "T");
         let r = Runner { state: &w.state, store: &w.store, memory: &w.memory };
-        w.change(|c| c.links[0].approved = true);
         let link = w.store.load().links[0].clone();
         let running = w.state.start(Task::Link).unwrap();
         assert!(r.may_go_on(&link, Start::Automatic, &running));
         w.change(|c| c.links[0].enabled = false);
         assert!(!r.may_go_on(&link, Start::Automatic, &running));
-        assert!(r.may_go_on(&link, Start::Apply, &running));
+        assert!(r.may_go_on(&link, Start::Now, &running));
         w.change(|c| c.links.clear());
-        assert!(!r.may_go_on(&link, Start::Apply, &running));
+        assert!(!r.may_go_on(&link, Start::Now, &running));
     }
 
     #[test]
     fn a_failed_write_is_not_taken_for_ours() {
         let mut w = World::new(true, "T");
         w.to.fail_write = true;
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.state.broken("l1", ""), Some("yt.not_changed"));
         // It did arrive after all, or the user put it there.
         w.to.list = vec![w.to.shop[0].clone()];
         w.to.fail_write = false;
         w.from.list.retain(|s| s.id != "a1");
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert_eq!(w.ids(), ["y1"]);
     }
 
     #[test]
     fn a_new_rule_does_not_inherit_what_an_old_one_added() {
         let mut w = World::new(true, "T");
-        w.run(Start::Apply);
+        w.run(Start::Now);
         w.change(|c| c.links[0].id = "l2".into());
-        w.run(Start::Apply);
+        w.run(Start::Now);
         assert!(w.memory.matches("l1").is_empty());
         assert_eq!(w.ids(), ["y1"]);
     }

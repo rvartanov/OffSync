@@ -280,10 +280,6 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         job.too_little_room(missing);
         return false;
     }
-    if job.preview {
-        job.summary(&shown, plan.copy.len(), plan.remove.len(), plan.same);
-        return true;
-    }
     if target.is_none() {
         let r = run(&tools.create, &[folder, &music.to_string(), "0"], LOOK);
         target = new_id(&r.out, "New folder created with ID:");
@@ -545,7 +541,6 @@ mod tests {
                 may: May { remove: true, convert: true },
                 looked: Default::default(),
                 filled,
-                preview: false,
             };
             let watch =
                 Watch { label: "Garmin Example".into(), serial: serial.into(), ..Watch::default() };

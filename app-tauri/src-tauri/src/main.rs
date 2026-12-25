@@ -219,7 +219,7 @@ impl App {
 
     /// Only while the Music app is open: OffSync does not start it by itself.
     fn follow_links(&self, cfg: &Config) {
-        let due: Vec<_> = cfg.links.iter().filter(|l| l.enabled && l.approved).collect();
+        let due: Vec<_> = cfg.links.iter().filter(|l| l.enabled).collect();
         if due.is_empty() || !AppleMusic::default().is_running() {
             return;
         }
@@ -389,6 +389,7 @@ fn main() {
             commands::link_search,
             commands::link_choose,
             commands::link_run,
+            commands::open_apple_search,
             commands::remove_rule,
             commands::repair_rule,
             commands::start,

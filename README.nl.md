@@ -19,11 +19,10 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
    ontkoppelen".
-3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat of alleen de eerste
-   nummers. Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
+3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat.
+   Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
    van de playlist; de map voor alle downloads staat in Instellingen.
-4. **Downloaden**, dan het **voorbeeld** bekijken bij Apparaten (wat komt erbij, wat gaat eraf), dan
-   **Nu syncen**.
+4. **Downloaden**, dan **Nu syncen**.
 
 Daarna:
 
@@ -53,13 +52,16 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 
 1. **Regel maken:** kies de playlist die leidend is en de playlist die volgt, of laat OffSync een nieuwe
    maken (op YouTube alleen voor jou zichtbaar). macOS vraagt één keer of OffSync de Muziek-app mag gebruiken.
-2. **Nummers nakijken.** OffSync zoekt elk nummer op titel, artiest en lengte. Een zekere treffer vult het
-   in; bij twijfel laat het zien wat het kan zijn, en kies jij, zoek je zelf of sla je het over. Je kunt elke
-   keuze later wijzigen. Nummers die niet gevonden zijn, blijven zichtbaar.
-3. **Akkoord en toevoegen.** Pas nu wijzigt OffSync de andere playlist. Daarna volgt het vanzelf, elk
-   kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf. "Automatisch syncen
-   pauzeren" stopt dit ook.
+2. **Klaar.** OffSync zoekt elk nummer op titel, artiest en lengte en voegt het toe. Daarna volgt het
+   vanzelf, elk kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf.
+   "Automatisch syncen pauzeren" stopt dit ook.
+3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem de andere versie die gevonden is,
+   zoek zelf, of sla het nummer over. Bij "Alle nummers" zie je wat er gekozen is en kun je dat wijzigen.
 
+- Kleine verschillen maken niet uit: gastartiesten, "remastered" of "radio edit", accenten, haakjes,
+  spelling, een ander schrift of een andere lengte van hetzelfde nummer. Een live-versie, remix,
+  karaokeversie of versie in een andere taal is een andere opname; die laat OffSync zien en dan kies jij.
+- Een nummer dat al in de tweede playlist staat, komt er niet nog een keer bij.
 - Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
   tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.
 - Verdwijnen de meeste van die nummers in één keer uit de eerste playlist, dan vraagt OffSync het eerst.
@@ -68,7 +70,8 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en
   zegt de regel waarom.
 - Naar Apple Music kan OffSync alleen nummers toevoegen die al in je bibliotheek staan: de Muziek-app
-  biedt geen manier voor andere. Voeg een nummer toe aan je bibliotheek en OffSync vindt het de volgende keer.
+  biedt geen manier voor andere. Met "Zoeken in Apple Music" in de regel open je het
+  nummer daar. Voeg het toe aan je bibliotheek en OffSync neemt het de volgende keer mee.
 
 ## Wat OffSync weghaalt en wat niet
 
@@ -77,7 +80,7 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
   gekopieerd, en OffSync meldt dat.
 - Wat al op het apparaat stond voor de eerste sync is niet van OffSync, hoe het ook heet. Dat geldt
   ook voor muziek van een eerdere installatie: na een schone installatie blijft die staan, en het
-  voorbeeld zegt om hoeveel bestanden het gaat. Ook de
+  logboek zegt om hoeveel bestanden het gaat. Ook de
   eerste sync van een regel naar een map die OffSync eerder vulde, bijvoorbeeld met een oudere versie,
   haalt niets weg.
 - Met Wijzigen geef je een regel later een apparaat, of haal je het er weer af. OffSync downloadt dan

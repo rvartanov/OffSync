@@ -98,15 +98,8 @@ impl Rip<'_> {
         done.then_some(last)
     }
 
-    /// Returns true when the playlist or its downloads changed. `limit`: only the first songs; 0 = all.
-    fn playlist(
-        &self,
-        cfg: &Config,
-        rule: &Rule,
-        limit: usize,
-        web: &mut dyn Browse,
-        running: &Running,
-    ) -> bool {
+    /// Returns true when the playlist or its downloads changed.
+    fn playlist(&self, cfg: &Config, rule: &Rule, web: &mut dyn Browse, running: &Running) -> bool {
         let name = &rule.name;
         let listed = match tracks(web, &rule.id) {
             Ok(t) => {
@@ -156,7 +149,6 @@ impl Rip<'_> {
         }
         let missing: Vec<&Track> = songs
             .iter()
-            .take(if limit == 0 { usize::MAX } else { limit })
             .filter(|t| !found.contains_key(&t.video_id))
             .filter(|t| !self.quiet || !self.state.failed_lately(&t.video_id))
             .collect();
@@ -247,10 +239,7 @@ impl Rip<'_> {
             if !done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
                 continue;
             }
-            // Two devices can want a different part of the same playlist.
-            let limits = || rules.iter().filter(|r| r.id == rule.id).map(|r| r.limit);
-            let limit = if limits().any(|l| l == 0) { 0 } else { limits().max().unwrap_or(0) };
-            let news = self.playlist(&cfg, rule, limit as usize, web, &running);
+            let news = self.playlist(&cfg, rule, web, &running);
             changed |= news && rules.iter().any(|r| r.id == rule.id && !r.device.is_empty());
         }
         if running.cancelled() {
@@ -436,29 +425,5 @@ mod tests {
         }
         assert_eq!(rip.run(&mut Pages(vec![Err(Msg::new("yt.offline"))])), Some(false));
         assert_eq!((state.broken("PL-made-up", ""), count()), (Some("yt.offline"), 1));
-    }
-
-    #[test]
-    fn only_the_first_songs_are_downloaded_and_the_rest_is_not_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let (env, state, store, session) = world(dir.path(), true);
-        let mut cfg = store.load();
-        cfg.playlists[0].limit = 1;
-        store.save(&cfg).unwrap();
-        let rip = Rip {
-            env: &env,
-            state: &state,
-            store: &store,
-            session: &session,
-            pause: Duration::ZERO,
-            quiet: false,
-        };
-        let songs = |ids: &[&str]| first(ids.iter().map(|i| item(i, i, "Band")).collect());
-        rip.run(&mut Pages(vec![Ok(songs(&["video-0001", "video-0002"]))]));
-        let music = dir.path().join("Music/OffSync/Calm");
-        let count = || crate::files::audio_files(&music).len();
-        assert_eq!(count(), 1);
-        rip.run(&mut Pages(vec![Ok(songs(&["video-0002", "video-0001"]))]));
-        assert_eq!(count(), 2);
     }
 }

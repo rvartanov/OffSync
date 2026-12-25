@@ -1,6 +1,6 @@
 'use strict';
 // Playlists between music services. Uses the helpers of app.js.
-/* global $, cfg, status, t, el, button, setText, ask, save, store, busy, refresh, invoke, structuredClone */
+/* global $, cfg, status, t, el, button, problem, setText, ask, save, store, busy, refresh, invoke, structuredClone */
 
 const serviceName = (service) => t(`service.${service}`);
 const otherService = (service) => (service === 'apple' ? 'youtube' : 'apple');
@@ -25,7 +25,8 @@ const changeLink = (id, change) => save((c) => {
 function linkCard(link) {
   const name = `${serviceName(link.source.service)}: ${link.source.name} → ${serviceName(link.target.service)}: ${link.target.name}`;
   const label = (key) => ({ 'aria-label': `${t(key)}: ${name}` });
-  const run = (apply) => async () => { await ask('link_run', { id: link.id, apply }); await refresh(); };
+  const count = countOf(link.id);
+  const failed = count.open + count.missing;
   const check = (field, key) => {
     const input = el('input', { type: 'checkbox', checked: link[field] });
     input.onchange = async () => {
@@ -36,17 +37,93 @@ function linkCard(link) {
   };
   const broken = status ? status.broken.find((b) => b.id === link.id) : null;
   const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
-    el('p', { className: 'ds-hint', textContent: t('link.counts', countOf(link.id)) }));
+    el('p', { className: 'ds-hint', textContent: t('link.counts', { ...count, failed }) }));
+  if (cfg.paused || !cfg.live) card.append(el('p', { className: 'ds-hint', textContent: t('link.paused') }));
   if (broken) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('link.why', { why: broken.why }) }));
-  if (!link.approved) card.append(el('p', { textContent: t('link.waiting') }));
+  if (failed) card.append(failures(link, failed));
   card.append(check('enabled', 'link.on'), check('remove', 'link.remove'));
-  const again = link.approved ? 'link.update' : 'link.look';
   card.append(el('div', { className: 'line' },
     button(t('link.songs'), () => openSongs(link.id), label('link.songs')),
-    button(t(again), run(link.approved), label(again)),
+    button(t('link.update'), () => runLink(link.id), label('link.update')),
     button(t('act.remove'), () => openUnlink(link), label('act.remove'))));
   return card;
 }
+
+// ---------- What did not work, inside the rule itself ----------
+
+const unfolded = new Set(); // the rules whose list is open
+let waiting = {}; // for each rule the songs that did not work
+const failedOf = (list) => list.filter((m) => ['open', 'missing'].includes(kindOf(m)));
+async function runLink(id, automatic = false) {
+  await ask('link_run', { id, automatic });
+  await refresh();
+}
+/** After a choice OffSync goes on by itself; a few choices in a row go together. */
+const later = {};
+function runSoon(id) {
+  clearTimeout(later[id]);
+  later[id] = setTimeout(() => {
+    if (status && status.link.running) runSoon(id);
+    else if (linkOf(id)) runLink(id, true);
+  }, 3000);
+}
+async function choose(id, m, pick) {
+  await invoke('link_choose', { id, song: m.song.id, pick });
+  runSoon(id);
+}
+function failure(link, m) {
+  const label = (key) => ({ 'aria-label': `${t(key)}: ${songText(m.song)}` });
+  const [offer] = m.offers;
+  const apple = link.target.service === 'apple';
+  const values = { offer: offer ? [songText(offer.song), songDetail(offer.song)].filter(Boolean).join(' · ') : '', service: serviceName(link.target.service) };
+  const why = m.pick ? 'fail.refused' : offer ? 'fail.other' : apple ? 'fail.library' : 'fail.missing';
+  const buttons = [];
+  if (!m.pick && offer) {
+    buttons.push(button(t('fail.take'), async () => {
+      try { await choose(link.id, m, offer.song); problem(''); } catch (e) { problem(t(String(e))); }
+      await refresh();
+      const summary = document.querySelector(`#links [data-link="${link.id}"] summary`);
+      (summary || $('link-new')).focus();
+    }, label('fail.take')));
+  }
+  if (apple && !m.pick) buttons.push(button(t('fail.open'), () => ask('open_apple_search', { text: [m.song.artist, m.song.title].filter(Boolean).join(' ') }), label('fail.open')));
+  buttons.push(button(t('fail.choose'), () => { shownLink = link.id; openPick(m); }, label('fail.choose')));
+  return el('li', { className: 'ds-card' }, el('div', { className: 'name', textContent: songText(m.song) }),
+    el('p', { className: 'ds-hint', textContent: t(why, values) }), el('div', { className: 'line' }, ...buttons));
+}
+function failures(link, count) {
+  const list = el('ul', { className: 'plain stack' }, ...(waiting[link.id] || []).map((m) => failure(link, m)));
+  const box = el('details', { open: unfolded.has(link.id) },
+    el('summary', { textContent: t('fail.title', { count }) }), list);
+  box.dataset.link = link.id;
+  box.ontoggle = () => { if (box.open) unfolded.add(link.id); else unfolded.delete(link.id); };
+  return box;
+}
+let reading = 0;
+async function readFailures() {
+  const mine = ++reading;
+  const now = {};
+  for (const { id } of cfg.links) {
+    const { open, missing } = countOf(id);
+    if (open + missing) {
+      try { now[id] = failedOf(await invoke('link_matches', { id })); } catch { now[id] = waiting[id] || []; }
+    }
+  }
+  if (mine !== reading) return;
+  waiting = now;
+  drawLinks();
+}
+function drawLinks() {
+  // A button that is pressed or has the focus stays where it is.
+  const focus = document.activeElement && $('links').contains(document.activeElement)
+    ? document.activeElement.getAttribute('aria-label') : null;
+  $('links').replaceChildren(...cfg.links.map(linkCard));
+  if (focus) {
+    const same = [...$('links').querySelectorAll('[aria-label]')].find((n) => n.getAttribute('aria-label') === focus);
+    if (same) same.focus();
+  }
+}
+
 let drawnLinks = '';
 function renderLinks() {
   const apple = !status || status.apple;
@@ -54,11 +131,12 @@ function renderLinks() {
   $('link-new').hidden = !apple;
   $('link-stop').hidden = !(status && status.link.running);
   // Drawn again only after a change, so that a button keeps the focus.
-  const now = JSON.stringify([cfg.links, cfg.language, status && [status.links, status.broken]]);
+  const now = JSON.stringify([cfg.links, cfg.language, cfg.paused, cfg.live, status && [status.links, status.broken]]);
   if (now === drawnLinks) return;
   drawnLinks = now;
   $('links-none').hidden = cfg.links.length > 0;
-  $('links').replaceChildren(...cfg.links.map(linkCard));
+  drawLinks();
+  readFailures();
   if ($('songs').open) loadSongs();
 }
 
@@ -115,7 +193,7 @@ async function saveLink(e) {
   const to = otherService(from);
   const target = (lists[to] || []).find((p) => p.id === $('link-target').value);
   const link = {
-    id: '', enabled: true, approved: false, remove: $('link-remove').checked,
+    id: '', enabled: true, remove: $('link-remove').checked,
     source: { service: from, id: chosen.id, name: chosen.title },
     target: { service: to, id: target ? target.id : '', name: target ? target.title : chosen.title },
   };
@@ -130,17 +208,17 @@ async function saveLink(e) {
   } catch (error) { say($('link-problem'), t(String(error))); return; }
   $('link').close();
   const made = cfg.links.find((l) => !before.has(l.id));
-  if (made) await ask('link_run', { id: made.id, apply: false });
-  await refresh();
+  if (made) await runLink(made.id, true);
+  else renderLinks();
   $('link-new').focus();
 }
 
 // ---------- Songs ----------
 
-const KINDS = ['open', 'missing', 'found', 'skipped'];
+const KINDS = ['found', 'open', 'missing', 'skipped'];
 function kindOf(m) {
   if (m.skip) return 'skipped';
-  if (m.pick) return 'found';
+  if (m.pick) return m.refused ? 'missing' : 'found';
   return m.offers.length ? 'open' : 'missing';
 }
 let shownLink = null;
@@ -150,7 +228,7 @@ function renderSongs() {
   $('songs-kind').replaceChildren(...KINDS.map((k) => el('option', {
     value: k, textContent: t(`songs.${k}`, { count: matches.filter((m) => kindOf(m) === k).length }),
   })));
-  $('songs-kind').value = kind || 'open';
+  $('songs-kind').value = kind || 'found';
   const shown = matches.filter((m) => kindOf(m) === $('songs-kind').value);
   $('songs-list').replaceChildren(...(shown.length ? shown.map((m) => {
     const key = m.pick || m.skip ? 'act.change' : 'songs.choose';
@@ -159,9 +237,6 @@ function renderSongs() {
     return el('li', { className: 'line' }, lines,
       button(t(key), () => openPick(m), { 'aria-label': `${t(key)}: ${songText(m.song)}` }));
   }) : [el('li', { className: 'ds-hint', textContent: t('songs.none') })]));
-  const link = linkOf(shownLink);
-  $('songs-apply').textContent = t(link && link.approved ? 'link.update' : 'link.agree');
-  $('songs-apply').disabled = Boolean(status && status.link.running) || !matches.some((m) => m.pick);
 }
 async function loadSongs() {
   if (!linkOf(shownLink)) { $('songs').close(); return; }
@@ -219,11 +294,12 @@ async function savePick(e) {
   if (!chosen) { say($('pick-problem'), t('pick.need')); return; }
   const pick = chosen.value === 'skip' ? null : offered[Number(chosen.value)].song;
   try {
-    await invoke('link_choose', { id: shownLink, song: picking.song.id, pick });
+    await choose(shownLink, picking, pick);
   } catch (error) { say($('pick-problem'), t(String(error))); return; }
   $('pick').close();
-  await loadSongs();
-  $('songs-kind').focus();
+  drawnLinks = '';
+  await refresh();
+  if ($('songs').open) $('songs-kind').focus();
 }
 
 $('link-new').onclick = openLink;
@@ -234,11 +310,6 @@ $('link-form').onsubmit = saveLink;
 $('link-cancel').onclick = () => $('link').close();
 $('songs-kind').onchange = renderSongs;
 $('songs-close').onclick = () => $('songs').close();
-$('songs-apply').onclick = async () => {
-  $('songs').close();
-  await ask('link_run', { id: shownLink, apply: true });
-  await refresh();
-};
 $('pick-search').onsubmit = searchPick;
 $('pick-form').onsubmit = savePick;
 $('pick-cancel').onclick = () => $('pick').close();

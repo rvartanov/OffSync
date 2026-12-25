@@ -183,12 +183,21 @@ pub async fn link_choose(
     .await?
 }
 
-/// `apply`: the user agreed with the songs. Without it OffSync only looks them up.
+/// `automatic`: OffSync goes on by itself after a choice, so a pause holds.
 #[tauri::command]
-pub fn link_run(app: State<Shared>, id: String, apply: bool) {
+pub fn link_run(app: State<Shared>, id: String, automatic: bool) {
     let app = app.inner().clone();
-    let start = if apply { Start::Apply } else { Start::Look };
+    let start = if automatic { Start::Automatic } else { Start::Now };
     std::thread::spawn(move || app.link(&id, start));
+}
+
+/// Look for a song in Apple Music, so that the user can add it to the library.
+#[tauri::command]
+pub async fn open_apple_search(app: State<'_, Shared>, text: String) -> Result<(), String> {
+    background(&app, move |app| {
+        offsync_core::apple::open_search(&text).map_err(|m| m.text(&app.lang()))
+    })
+    .await?
 }
 
 #[derive(Serialize)]
@@ -362,7 +371,6 @@ pub fn start(app: State<Shared>, task: String) {
             app.download(false);
         }
         "sync" => app.sync(How::All),
-        "preview" => app.sync(How::Preview),
         _ => {}
     });
 }

@@ -5,7 +5,7 @@
 use crate::i18n::Msg;
 use crate::links::{Added, Item, Listing, Playlist, Service};
 use crate::proc::run;
-use crate::songs::{judge, Song};
+use crate::songs::{compare, take_apart, Song, Title};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -106,7 +106,18 @@ end repeat"
 
 pub struct AppleMusic {
     exe: PathBuf,
-    library: Option<Vec<Song>>,
+    /// With the titles taken apart: each song that is looked for is compared with all of it.
+    library: Option<Vec<(Song, Title)>>,
+}
+
+/// The page of Apple Music with this song. macOS opens it in the Music app or in the browser.
+pub fn open_search(text: &str) -> Result<(), Msg> {
+    let page = reqwest::Url::parse_with_params("https://music.apple.com/search", [("term", text)]);
+    let exe = Path::new("/usr/bin/open");
+    let page = page.ok().filter(|_| cfg!(target_os = "macos"));
+    let page = page.ok_or_else(|| Msg::new("apple.only_mac"))?;
+    let r = run(exe, &[page.as_str()], Duration::from_secs(20));
+    r.ok.then_some(()).ok_or_else(|| Msg::new("error.generic"))
 }
 
 impl Default for AppleMusic {
@@ -204,9 +215,11 @@ impl AppleMusic {
     }
 
     /// Read once: it can be large.
-    fn library(&mut self) -> Result<&[Song], Msg> {
+    fn library(&mut self) -> Result<&[(Song, Title)], Msg> {
         if self.library.is_none() {
-            self.library = Some(self.read("library")?);
+            let songs = self.read("library")?;
+            let songs = songs.into_iter().map(|s| (s.clone(), take_apart(&s)));
+            self.library = Some(songs.collect());
         }
         Ok(self.library.as_deref().unwrap_or_default())
     }
@@ -236,16 +249,18 @@ impl Service for AppleMusic {
     }
 
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
-        Ok(self.library()?.iter().filter(|s| judge(song, s).is_some()).cloned().collect())
+        let title = take_apart(song);
+        let can_be = |(s, t): &&(Song, Title)| compare(song, &title, s, t).is_some();
+        Ok(self.library()?.iter().filter(can_be).map(|(s, _)| s.clone()).collect())
     }
 
     fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg> {
         let words = crate::files::normalize(text);
-        let has = |s: &&Song| {
+        let has = |(s, _): &&(Song, Title)| {
             let all = crate::files::normalize(&format!("{} {} {}", s.title, s.artist, s.album));
             words.split(' ').all(|w| all.contains(w))
         };
-        Ok(self.library()?.iter().filter(has).take(20).cloned().collect())
+        Ok(self.library()?.iter().filter(has).take(20).map(|(s, _)| s.clone()).collect())
     }
 
     fn create(&mut self, name: &str) -> Result<String, Msg> {
