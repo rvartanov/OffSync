@@ -113,16 +113,15 @@ fn storage_id(info: &[u8], apfs: impl FnOnce() -> Vec<u8>) -> Option<String> {
 fn volume_id(path: &Path) -> Option<String> {
     let p = path.to_string_lossy();
     if cfg!(target_os = "macos") {
-        // A folder that a disk left behind is on the start disk.
-        let disk = |p: &Path| fs::metadata(p).ok().map(|m| m.dev());
-        if disk(path)? == disk(path.parent()?)? || path.join("System/Library/CoreServices").exists()
-        {
-            return None;
-        }
+        // First with a time limit: a network share that hangs would hold up the rest.
         let ask = |args: &[&str]| run(Path::new("/usr/sbin/diskutil"), args, SHORT);
         let info = ask(&["info", "-plist", &p]);
         let apfs = || ask(&["apfs", "list", "-plist"]).out.into_bytes();
-        info.ok.then(|| storage_id(info.out.as_bytes(), apfs))?
+        let uuid = info.ok.then(|| storage_id(info.out.as_bytes(), apfs))??;
+        // A folder that a disk left behind is on the start disk.
+        let disk = |p: &Path| fs::metadata(p).ok().map(|m| m.dev());
+        let mounted = disk(path)? != disk(path.parent()?)?;
+        (mounted && !path.join("System/Library/CoreServices").exists()).then_some(uuid)
     } else {
         // Without an answer it is an ordinary folder and no disk.
         let r = run(Path::new("/usr/bin/findmnt"), &["-no", "UUID", "-M", &p], SHORT);
