@@ -62,7 +62,20 @@ fn a_song_gets_its_details_and_cover_and_keeps_them_when_converted() {
     };
     let says =
         |file: &Path| run(&ffmpeg, &["-hide_banner", "-i", &file.to_string_lossy()], limit).err;
-    assert!(write(&env, &song, &about, Some(std::fs::read(&image).unwrap()), &|| false));
+    let work = dir.path().join(".work");
+    let at = (song.as_path(), work.as_path());
+    let drawn = std::fs::read(&image).unwrap();
+    // Told to stop at the last moment, nothing changes.
+    let before = std::fs::read(&song).unwrap();
+    assert!(!write(&env, at, &about, Some(&drawn), &mut |_| false, &|| false));
+    assert!(std::fs::read(&song).unwrap() == before);
+    let mut told = 0;
+    let mut ready = |now| {
+        told = now;
+        true
+    };
+    assert!(write(&env, at, &about, Some(&drawn), &mut ready, &|| false));
+    assert_eq!(std::fs::metadata(&song).unwrap().len(), told);
     let has_all = |said: &str| {
         for part in ["A = \"B\"", "Various", "1998", ": 2", "544x544", "attached pic"] {
             assert!(said.contains(part), "{part}: {said}");
@@ -75,7 +88,7 @@ fn a_song_gets_its_details_and_cover_and_keeps_them_when_converted() {
     has_all(&says(&make(&env, &wanted[0], &|| false).unwrap().path));
     // A picture that is none: the song stays as it was.
     let before = std::fs::read(&song).unwrap();
-    assert!(!write(&env, &song, &about, Some(b"nonsense".to_vec()), &|| false));
+    assert!(!write(&env, at, &about, Some(b"nonsense"), &mut |_| true, &|| false));
     assert!(std::fs::read(&song).unwrap() == before);
 }
 

@@ -1,7 +1,8 @@
 //! What YouTube Music knows for certain about a song goes into a new download: the album, who made
 //! it, the year, the number on it and the square cover. What it does not say stays empty.
 
-use crate::files::normalize;
+use crate::files::{file_name, normalize};
+use crate::i18n::Msg;
 use crate::proc::run_until;
 use crate::tools::Env;
 use crate::ytm::{columns, runs, walk, Browse, Track};
@@ -23,7 +24,7 @@ pub struct About {
 
 /// What was asked in this run: songs of one album ask only once.
 #[derive(Default)]
-pub struct Albums(HashMap<String, Option<Value>>);
+pub struct Albums(HashMap<String, Value>);
 
 fn first<'v>(root: &'v Value, name: &str) -> Option<&'v Value> {
     let mut found = None;
@@ -47,12 +48,27 @@ fn cover(song: &Value) -> Option<String> {
     Some(best.get("url")?.as_str()?.to_string())
 }
 
-/// `None` when YouTube Music has no album with this song.
-pub fn about(web: &mut dyn Browse, albums: &mut Albums, track: &Track) -> Option<About> {
+/// `Err` when there was no answer, `None` when YouTube Music has no album with this song.
+pub fn about(
+    web: &mut dyn Browse,
+    albums: &mut Albums,
+    track: &Track,
+) -> Result<Option<About>, Msg> {
     let id = &track.video_id;
-    let answer = web.ask("next", json!({"videoId": id, "isAudioOnly": true})).ok()?;
+    let answer = web.ask("next", json!({"videoId": id, "isAudioOnly": true}))?;
+    let Some((mut about, album_id)) = of_song(&answer, id) else { return Ok(None) };
+    if !albums.0.contains_key(&album_id) {
+        let page = web.browse(json!({ "browseId": album_id }))?;
+        albums.0.insert(album_id.clone(), page);
+    }
+    of_album(&albums.0[&album_id], track, &mut about);
+    Ok(Some(about))
+}
+
+/// What the answer says of the song itself, and the id of its album.
+fn of_song(answer: &Value, id: &str) -> Option<(About, String)> {
     let mut song = None;
-    walk(&answer, &mut |node| {
+    walk(answer, &mut |node| {
         let this = node.get("playlistPanelVideoRenderer");
         let same = |s: &&Value| s.get("videoId").and_then(Value::as_str) == Some(id);
         song = song.or_else(|| this.filter(same));
@@ -70,17 +86,16 @@ pub fn about(web: &mut dyn Browse, albums: &mut Albums, track: &Track) -> Option
     if album.is_empty() {
         return None;
     }
-    let mut about = About {
+    let about = About {
         album,
         year: year(&runs(line)).unwrap_or_default(),
         cover: cover(song).unwrap_or_default(),
         ..About::default()
     };
-    let page = albums
-        .0
-        .entry(album_id.clone())
-        .or_insert_with(|| web.browse(json!({ "browseId": album_id })).ok());
-    let Some(page) = page else { return Some(about) };
+    Some((about, album_id))
+}
+
+fn of_album(page: &Value, track: &Track, about: &mut About) {
     if let Some(head) = first(page, "musicResponsiveHeaderRenderer") {
         about.album_artist = runs(head.get("straplineTextOne"));
         if about.year.is_empty() {
@@ -103,20 +118,22 @@ pub fn about(web: &mut dyn Browse, albums: &mut Albums, track: &Track) -> Option
             about.track.clone_from(number);
         }
     }
-    Some(about)
 }
 
 /// Put it into the song. The sound stays as it is; when anything fails, so does the file.
+/// `work` is the start of the names to work under, beside the song. `ready` hears the new size just
+/// before the new file takes its place, and can still stop that.
 pub fn write(
     env: &Env,
-    file: &Path,
+    (file, work): (&Path, &Path),
     about: &About,
-    picture: Option<Vec<u8>>,
+    picture: Option<&[u8]>,
+    ready: &mut dyn FnMut(u64) -> bool,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
     let Some(ffmpeg) = env.tool("ffmpeg") else { return false };
-    // Beside the song, under names that are cleaned up together with it.
-    let (image, made) = (file.with_extension("jpg"), file.with_extension("tagged.m4a"));
+    let beside = |end: &str| work.with_file_name(format!("{}.{end}", file_name(work)));
+    let (image, made) = (beside("jpg"), beside("tagged.m4a"));
     let with_picture = picture.is_some_and(|p| fs::write(&image, p).is_ok());
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let mut args: Vec<String> =
@@ -147,8 +164,8 @@ pub fn write(
     let r = run_until(&ffmpeg, &args, Duration::from_secs(120), cancelled);
     let size = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     // Never a song that lost a part of itself.
-    let whole = size(&made) > 0 && size(&made) >= size(file) / 10 * 9;
-    let done = r.ok && whole && fs::rename(&made, file).is_ok();
+    let whole = size(&made) > 0 && size(&made) >= size(file) / 100 * 98;
+    let done = r.ok && whole && ready(size(&made)) && fs::rename(&made, file).is_ok();
     let _ = fs::remove_file(&made);
     let _ = fs::remove_file(&image);
     done
@@ -157,7 +174,6 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Msg;
 
     /// Answers by what is asked, and counts.
     struct Music(Value, Value, Vec<String>);
@@ -211,9 +227,9 @@ mod tests {
             track: "2".into(),
             cover: "https://example.test/544".into(),
         };
-        assert_eq!(about(&mut web, &mut albums, &track("v-2", "Two")), Some(want));
+        assert_eq!(about(&mut web, &mut albums, &track("v-2", "Two")).unwrap(), Some(want));
         // The album is asked for once.
-        about(&mut web, &mut albums, &track("v-2", "Two"));
+        about(&mut web, &mut albums, &track("v-2", "Two")).unwrap();
         assert_eq!(web.2, ["next", "browse", "next"]);
     }
 
@@ -222,14 +238,14 @@ mod tests {
         // The same title twice on the album: which one it is cannot be told.
         let page = album(&[("1", "a", "Two"), ("2", "b", "Two")]);
         let mut web = Music(song("v-2", on_album(), &[(1280, 720)]), page, vec![]);
-        let got = about(&mut web, &mut Albums::default(), &track("v-2", "Two")).unwrap();
+        let got = about(&mut web, &mut Albums::default(), &track("v-2", "Two")).unwrap().unwrap();
         assert_eq!((got.track.as_str(), got.cover.as_str()), ("", ""));
         // A clip has no album, and views are no year.
         let clip = json!([{"text": "Band"}, {"text": " • "}, {"text": "1998 views"}]);
         let mut web = Music(song("v-2", clip, &[(853, 479)]), json!({}), vec![]);
-        assert_eq!(about(&mut web, &mut Albums::default(), &track("v-2", "Two")), None);
+        assert_eq!(about(&mut web, &mut Albums::default(), &track("v-2", "Two")).unwrap(), None);
         // An answer about another song.
         let mut web = Music(song("v-9", on_album(), &[(544, 544)]), json!({}), vec![]);
-        assert_eq!(about(&mut web, &mut Albums::default(), &track("v-2", "Two")), None);
+        assert_eq!(about(&mut web, &mut Albums::default(), &track("v-2", "Two")).unwrap(), None);
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::config::ORIGINAL;
 use crate::files::{extension, file_name, private_dir};
+use crate::library::Index;
 use crate::mirror::Wanted;
 use crate::proc::{run, run_until};
 use crate::tools::Env;
@@ -17,6 +18,18 @@ fn parse_rate(text: &str) -> Option<u32> {
     rest.split_whitespace().next()?.parse().ok()
 }
 
+/// What ffmpeg says about a file. It only prints that and then stops: there is no output file.
+fn look(env: &Env, file: &Path) -> Option<String> {
+    let args = ["-hide_banner", "-nostdin", "-i", &file.to_string_lossy()];
+    Some(run(&env.tool("ffmpeg")?, &args, Duration::from_secs(20)).err)
+}
+
+/// The bitrate, and does it have a cover?
+pub fn rate_and_cover(env: &Env, file: &Path) -> Option<(u32, bool)> {
+    let said = look(env, file)?;
+    Some((parse_rate(&said)?, said.contains("attached pic")))
+}
+
 #[derive(Default)]
 pub struct Rates(Mutex<HashMap<(PathBuf, u64), Option<u32>>>);
 
@@ -26,12 +39,7 @@ impl Rates {
         if let Some(rate) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return *rate;
         }
-        // ffmpeg only prints what it found and then stops: there is no output file.
-        let path = file.to_string_lossy();
-        let rate = env.tool("ffmpeg").and_then(|ffmpeg| {
-            let args = ["-hide_banner", "-nostdin", "-i", &path];
-            parse_rate(&run(&ffmpeg, &args, Duration::from_secs(20)).err)
-        });
+        let rate = look(env, file).and_then(|said| parse_rate(&said));
         self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key, rate);
         rate
     }
@@ -47,26 +55,29 @@ pub fn prepare(
     plays: &[&str],
 ) -> Vec<Wanted> {
     let can_convert = env.tool("ffmpeg").is_some();
+    let mut covered = HashMap::new();
     files
         .iter()
         .filter_map(|file| {
-            let size = fs::metadata(file).ok()?.len();
+            let now = fs::metadata(file).ok()?.len();
             let name = file_name(file);
+            let folder = file.parent()?;
+            let before = covered
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| Index::load(folder).covered)
+                .get(&name)
+                .filter(|c| c.now == now);
+            let size = before.map_or(now, |c| c.size);
             let playable = plays.contains(&extension(&name).as_str());
-            let mut wanted = Wanted {
-                source: file.clone(),
-                name,
-                source_size: size,
-                bitrate: 0,
-                estimate: size,
-            };
+            let mut wanted =
+                Wanted { source: file.clone(), name, source_size: size, bitrate: 0, estimate: now };
             if playable && (target >= ORIGINAL || !can_convert) {
                 return Some(wanted);
             }
             if !can_convert {
                 return None;
             }
-            let rate = rates.of(env, file, size);
+            let rate = before.map(|c| c.rate).or_else(|| rates.of(env, file, now));
             // Making a file again that is hardly larger costs quality and gains nothing.
             if playable && rate.is_some_and(|r| r * 100 <= target * 115) {
                 return Some(wanted);

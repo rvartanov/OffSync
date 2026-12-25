@@ -3,8 +3,9 @@
 ## Unreleased
 
 - New downloads get the square cover of the album, the album artist, the year and the number on the album, when YouTube
-  Music has them. What it does not say stays empty; a clip has no album and so no cover. Songs that are there already
-  stay as they are.
+  Music has them. What it does not say stays empty; a clip has no album and so no cover. Songs that OffSync
+  has on the computer already and that have no cover get one too, a few at a time. A device that has such a song does
+  not get it again.
 - A song that is converted for a device keeps its cover.
 
 ## 0.1.0-beta.4 (25-12-2026)

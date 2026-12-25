@@ -25,6 +25,21 @@ pub struct Index {
     pub made: BTreeSet<String>,
     /// Listed id to "artist - title", to show also what is not there yet.
     pub names: BTreeMap<String, String>,
+    /// File name to what the file was before OffSync put a cover in it.
+    pub covered: BTreeMap<String, Covered>,
+    /// Listed id to how often its cover was looked for; at `LOOKS` that is over.
+    pub looked: BTreeMap<String, u8>,
+}
+
+pub const LOOKS: u8 = 3;
+
+/// A cover makes the file larger, but not another song: a device that has it needs no new copy.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Covered {
+    pub size: u64,
+    pub rate: u32,
+    /// The size with the cover. With any other size this is about another file.
+    pub now: u64,
 }
 
 /// A song of a rule, for the page.
@@ -80,6 +95,7 @@ impl Index {
         self.names.extend(tracks.iter().map(|t| (t.video_id.clone(), t.display())));
         let used: HashSet<&String> = self.playlists.values().flatten().collect();
         self.names.retain(|id, _| used.contains(id));
+        self.looked.retain(|id, _| used.contains(id));
         let gone: Vec<String> = before.into_iter().filter(|id| !used.contains(id)).collect();
         let names: Vec<String> = gone.iter().filter_map(|id| self.files.remove(id)).collect();
         let still: HashSet<&String> = self.files.values().collect();

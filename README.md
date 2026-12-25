@@ -54,7 +54,8 @@ After that:
 - Songs download beside each other, five at once. "Downloads at once" in Settings changes that, from 1 to 10. With many
   at once YouTube can slow you down or block you for a while.
 - New downloads get the square cover of the album, the album artist, the year and the number on the album, when YouTube
-  Music has them. A clip has no album, so it gets none of these. Songs that are there already stay as they are.
+  Music has them. A clip has no album, so it gets none of these. Songs
+  that OffSync has on the computer already and that have no cover get one bit by bit. What is on a device stays as it is.
 - "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
   keep working.
 - Every rule shows how many songs are downloaded and how many are on each device, with a bar while OffSync

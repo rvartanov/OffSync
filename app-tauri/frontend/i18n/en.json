@@ -7,6 +7,7 @@
   "yt.no_playlists": "No playlists were found. Try again or sign in again.",
   "yt.empty": "The playlist is empty.",
   "yt.incomplete": "The playlist did not arrive completely.",
+  "rip.cover": "{name}: looking for the cover of {track}",
   "rip.progress": "{name}, {at} of {of}: {track}",
   "rip.done": "{name}: {new} downloaded, {present} already there, {removed} removed, {failed} did not work.",
   "list.title": "Songs",
