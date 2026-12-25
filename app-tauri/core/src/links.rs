@@ -528,16 +528,19 @@ impl Runner<'_> {
                 // Not brought over yet: the user can have the same song there by now.
                 let known =
                     m.chosen || kept.added.contains(&pick.id) || kept.taken_out.contains(&pick.id);
-                let known = known || kept.trying.contains_key(&pick.id);
+                let known =
+                    known || kept.sent.contains_key(&pick.id) || kept.trying.contains_key(&pick.id);
                 if known || there.iter().any(|i| i.song.id == pick.id) {
                     continue;
                 }
                 if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
-                    m.pick = Some(same);
+                    (m.pick, m.other) = (Some(same), false);
+                    m.offers.clear();
                 } else if target.comes_later(&pick.id) {
                     // What needs no web is better; and without the web this one cannot be added.
                     if let Some(near) = best(song, target.near(song)?) {
-                        m.pick = Some(near);
+                        (m.pick, m.other) = (Some(near), false);
+                        m.offers.clear();
                     } else if target.reach() == 0 {
                         (m.pick, m.other, m.looked) = (None, false, 0);
                     }
@@ -1405,5 +1408,34 @@ mod tests {
         w.from.list = vec![song("a9", "Nine", "Band", 100)];
         w.run(Start::Automatic);
         assert_eq!(w.ids(), ["AA"]);
+    }
+
+    #[test]
+    fn a_song_that_comes_back_while_it_is_on_its_way_does_not_go_twice() {
+        let mut w = with_shop(false);
+        w.run(Start::Automatic);
+        let one = std::mem::replace(&mut w.from.list, vec![song("a9", "Nine", "Band", 100)]);
+        w.run(Start::Automatic);
+        // Apple put it in the library already, and the playlist follows later.
+        w.from.list = one;
+        w.to.own = vec![song("AA", "One", "Band", 100)];
+        w.run(Start::Now);
+        assert_eq!((w.to.far.len(), w.to.list.len()), (1, 0));
+    }
+
+    #[test]
+    fn the_right_song_in_place_of_another_recording_is_no_longer_marked() {
+        let mut w = with_shop(false);
+        w.to.shop = vec![song("c.1", "One (Live)", "Band", 100)];
+        w.to.fail_write = true;
+        w.run(Start::Automatic);
+        w.to.fail_write = false;
+        w.to.own = vec![song("y1", "One", "Band", 100)];
+        w.run(Start::Automatic);
+        let m = &w.memory.matches("l1")[0];
+        assert_eq!(
+            (m.pick.as_ref().unwrap().id.as_str(), m.other, m.offers.len()),
+            ("y1", false, 0)
+        );
     }
 }

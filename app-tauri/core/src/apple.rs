@@ -116,6 +116,8 @@ pub struct AppleMusic {
     shop: Option<Shop>,
     /// The shop did not answer. Then it is not asked again in this run.
     trouble: Option<Msg>,
+    /// How often it gave an error for one song. That says little about the others.
+    failed: u8,
 }
 
 /// The page of Apple Music with this song. macOS opens it in the Music app or in the browser.
@@ -163,7 +165,7 @@ fn seconds(text: &str) -> Option<u32> {
 
 impl AppleMusic {
     pub fn with(exe: PathBuf) -> Self {
-        AppleMusic { exe, library: None, shop: None, trouble: None }
+        AppleMusic { exe, library: None, shop: None, trouble: None, failed: 0 }
     }
 
     /// Everything of Apple Music, when the user is signed in there.
@@ -269,7 +271,12 @@ impl Service for AppleMusic {
                 return Err(why.clone());
             }
             let found = shop.like(song, &|found| best(song, found.to_vec()).is_some());
-            own.extend(found.inspect_err(|why| self.trouble = Some(why.clone()))?);
+            own.extend(found.inspect_err(|why| {
+                self.failed += u8::from(why.key == "apple.web_failed");
+                if why.key != "apple.web_failed" || self.failed > 3 {
+                    self.trouble = Some(why.clone());
+                }
+            })?);
         }
         Ok(own)
     }
@@ -466,5 +473,22 @@ mod tests {
         assert_eq!(app.add(B, &["c.22".into()]).unwrap_err().key, "apple.web_twice");
         app = app.and_shop(None);
         assert_eq!(app.add(A, &["c.22".into()]).unwrap_err().key, "apple.web_out");
+    }
+
+    #[test]
+    fn one_search_that_fails_does_not_hold_up_the_others() {
+        use crate::shop::tests::{shop, songs, storefront};
+        let dir = tempfile::tempdir().unwrap();
+        let bad = |code| ("/search", code, serde_json::Value::Null);
+        let two = songs(&[("22", "Two", "Band", 180)]);
+        let (web, made) = shop(vec![storefront(), bad(500), two, bad(401)]);
+        let mut app = music(dir.path(), "0\u{1f}\n", 0).and_shop(Some(web));
+        let mut like = |t: &str| app.like(&crate::songs::tests::song("x", t, "Band", 180));
+        assert_eq!(like("Odd").unwrap_err().key, "apple.web_failed");
+        assert_eq!(like("Two").unwrap()[0].id, "c.22");
+        // Signed out there: then it is not asked again.
+        assert_eq!(like("Three").unwrap_err().key, "apple.web_expired");
+        assert_eq!(like("Four").unwrap_err().key, "apple.web_expired");
+        assert_eq!(made.asked.lock().unwrap().len(), 4);
     }
 }
