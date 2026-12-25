@@ -114,6 +114,8 @@ pub struct AppleMusic {
     /// With the titles taken apart: each song that is looked for is compared with all of it.
     library: Option<Vec<(Song, Title)>>,
     shop: Option<Shop>,
+    /// The shop did not answer. Then it is not asked again in this run.
+    trouble: Option<Msg>,
 }
 
 /// The page of Apple Music with this song. macOS opens it in the Music app or in the browser.
@@ -161,7 +163,7 @@ fn seconds(text: &str) -> Option<u32> {
 
 impl AppleMusic {
     pub fn with(exe: PathBuf) -> Self {
-        AppleMusic { exe, library: None, shop: None }
+        AppleMusic { exe, library: None, shop: None, trouble: None }
     }
 
     /// Everything of Apple Music, when the user is signed in there.
@@ -261,14 +263,21 @@ impl Service for AppleMusic {
     }
 
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
-        let title = take_apart(song);
-        let can_be = |(s, t): &&(Song, Title)| compare(song, &title, s, t).is_some();
-        let mut own: Vec<Song> =
-            self.library()?.iter().filter(can_be).map(|(s, _)| s.clone()).collect();
+        let mut own = self.near(song)?;
         if let Some(shop) = self.shop.as_mut().filter(|_| best(song, own.clone()).is_none()) {
-            own.extend(shop.like(song, &|found| best(song, found.to_vec()).is_some())?);
+            if let Some(why) = &self.trouble {
+                return Err(why.clone());
+            }
+            let found = shop.like(song, &|found| best(song, found.to_vec()).is_some());
+            own.extend(found.inspect_err(|why| self.trouble = Some(why.clone()))?);
         }
         Ok(own)
+    }
+
+    fn near(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
+        let title = take_apart(song);
+        let can_be = |(s, t): &&(Song, Title)| compare(song, &title, s, t).is_some();
+        Ok(self.library()?.iter().filter(can_be).map(|(s, _)| s.clone()).collect())
     }
 
     fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg> {
@@ -306,8 +315,10 @@ impl Service for AppleMusic {
             if lists.iter().filter(|p| p.title == *name).count() > 1 {
                 return Err(Msg::new("apple.web_twice").with("name", name));
             }
-            let shop = self.shop.as_mut().ok_or_else(|| Msg::new("apple.web_out"))?;
-            return shop.add(name, songs);
+            let out = || Msg::new("apple.web_out");
+            let known = self.shop.as_ref().ok_or_else(out)?.knows(name);
+            let here = if known { vec![] } else { self.read(playlist)? };
+            return self.shop.as_mut().ok_or_else(out)?.add(name, &here, songs);
         }
         let lists = self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?)?;
         let [done, gone, code, refused] = &lists[..] else { return Err(odd()) };
@@ -317,8 +328,8 @@ impl Service for AppleMusic {
             done: asked(done),
             gone: asked(gone),
             refused: asked(refused),
-            there: vec![],
             error: (code != "0").then(|| problem(&code)),
+            ..Added::default()
         })
     }
 
@@ -328,7 +339,7 @@ impl Service for AppleMusic {
         self.ask(REMOVE, &numbers(std::iter::once(&list).chain(handles))?).map(|_| ())
     }
 
-    /// Looking again costs nothing, and the library grows.
+    /// In the library OffSync looks each time: that costs nothing, and it grows.
     fn look_again_after(&self) -> Duration {
         if self.shop.is_some() {
             return Duration::from_secs(7 * 24 * 3600);
@@ -357,7 +368,8 @@ mod tests {
         fs::write(dir.join("answer"), answer).unwrap();
         let script = format!(
             "#!/bin/sh\nshift 3\nprintf '%s\\n' \"$@\" >> '{0}/asked'\n\
-             if [ {code} != 0 ]; then cat '{0}/answer' >&2; exit 1; fi\ncat '{0}/answer'\n",
+             if [ {code} != 0 ]; then cat '{0}/answer' >&2; exit 1; fi\n\
+             if [ $# = 1 ] && [ -f '{0}/songs' ]; then cat '{0}/songs'; else cat '{0}/answer'; fi\n",
             dir.display()
         );
         fs::write(&exe, script).unwrap();
@@ -446,6 +458,7 @@ mod tests {
 
         // By the name that the playlist has in the Music app.
         let lists = format!("{A}\u{1e}Run\u{1e}false\u{1f}{B}\u{1e}Twice\u{1e}false\u{1f}{C}\u{1e}Twice\u{1e}false\u{1f}\n", C = "00000000000000CC");
+        fs::write(dir.path().join("songs"), "0\u{1f}\n").unwrap();
         let added = ("POST", 204, serde_json::Value::Null);
         let (web, _) = shop(vec![playlists(&[("p.a1", "Run", true)]), EMPTY, added]);
         let mut app = music(dir.path(), &lists, 0).and_shop(Some(web));

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-beta.6 (26-12-2026)
+
 - A rule to Apple Music can add songs that are not in your library. Sign in to Apple Music under Services for that. It goes
   through the website of Apple and is no official connection.
 

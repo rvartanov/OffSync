@@ -114,7 +114,8 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
   what it finds through the website. You need a subscription, and "Sync Library" on in the Music app. The song reaches
   your Mac a little later. This is no official connection: Apple does not offer one for free and its terms may not allow it,
   so using it is your own choice. When it stops working, songs from your library still go.
-- That route finds the playlist by its name. If two of your playlists have that name, OffSync adds nothing there and says so.
+- That route finds the playlist by its name. If two of your playlists have that name, OffSync adds nothing there and says so. The same
+  goes when it holds other songs there than in the Music app, for example with another Apple account.
 
 ## What it removes, and what it leaves alone
 

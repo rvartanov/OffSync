@@ -6,7 +6,7 @@ differs.
 
 ## What OffSync keeps and sends
 
-- **Sign-in.** The cookies of YouTube, and only those, are in the keychain of the system. Without a
+- **Sign-in.** The cookies of YouTube are in the keychain of the system, and no others except the one below. Without a
   usable keychain they stay in memory until OffSync closes. The downloader reads cookies from a file
   only, so during a download there is a file, one for each download that runs, that only the user can read, in the app's own folder; it
   is removed after the download, when OffSync closes, or at the next start if the app was broken off. Anyone who can use

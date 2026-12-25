@@ -8,7 +8,7 @@ use sha1::{Digest, Sha1};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -104,14 +104,31 @@ fn cookie_file(cookies: &[Cookie]) -> String {
     out
 }
 
+/// The sign-ins in memory. `None`: not known yet. What the user does in this session always wins over
+/// what is read later.
+#[derive(Default)]
+struct Held {
+    youtube: Option<Vec<Cookie>>,
+    apple: Option<Option<Cookie>>,
+    /// The keychain was read. Until then nothing is written there: something can be in it.
+    read: bool,
+    /// How often the keychain gave an error, and when.
+    missed: (u8, Option<Instant>),
+}
+
+impl Held {
+    fn take_in(&mut self, text: Option<String>) {
+        let all: Vec<Cookie> = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
+        self.apple.get_or_insert_with(|| apple_sign_in(&all));
+        self.youtube.get_or_insert_with(|| keep(all));
+        self.read = true;
+    }
+}
+
 pub struct Session {
     store: Box<dyn SecretStore>,
-    /// `None` until the keychain was read. It is asked once, because it can show a question.
-    cookies: Mutex<Option<Vec<Cookie>>>,
-    /// Read together with the cookies of YouTube.
-    apple: Mutex<Option<Cookie>>,
-    /// How often the keychain gave an error, and when.
-    missed: Mutex<(u8, Option<Instant>)>,
+    /// The keychain is asked once, because it can show a question.
+    held: Mutex<Held>,
     wait: Duration,
     tmp: PathBuf,
 }
@@ -122,42 +139,44 @@ impl Session {
         let tmp = data.join("private-tmp");
         let _ = fs::remove_dir_all(&tmp);
         let wait = Duration::from_secs(60);
-        Session {
-            store,
-            cookies: Mutex::new(None),
-            apple: Mutex::default(),
-            missed: Mutex::default(),
-            wait,
-            tmp,
+        Session { store, held: Mutex::default(), wait, tmp }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What is known, after a look in the keychain if that is still to be done.
+    fn look(&self) -> MutexGuard<'_, Held> {
+        let mut held = self.lock();
+        // Right after signing in to the computer the keychain may not be ready yet. A few times
+        // only: each look can ask the user something.
+        let (times, last) = held.missed;
+        if held.read || times > 3 || last.is_some_and(|at| at.elapsed() < self.wait) {
+            return held;
         }
+        match self.store.get() {
+            Ok(text) => held.take_in(text),
+            Err(_) => held.missed = (times + 1, Some(Instant::now())),
+        }
+        held
+    }
+
+    /// Write both sign-ins, as they are now.
+    fn save(&self, held: &mut Held) -> Result<(), String> {
+        if !held.read {
+            held.take_in(self.store.get()?);
+        }
+        let mut all = held.youtube.clone().unwrap_or_default();
+        all.extend(held.apple.clone().flatten());
+        if all.is_empty() {
+            return self.store.delete();
+        }
+        self.store.set(&serde_json::to_string(&all).map_err(|e| e.to_string())?)
     }
 
     pub fn cookies(&self) -> Vec<Cookie> {
-        let mut held = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cookies) = &*held {
-            return cookies.clone();
-        }
-        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
-        if missed.1.is_some_and(|at| at.elapsed() < self.wait) {
-            return vec![];
-        }
-        let cookies = match self.store.get() {
-            // Right after signing in to the computer the keychain may not be ready yet. A few times
-            // only: each look can ask the user something.
-            Err(_) if missed.0 < 3 => {
-                *missed = (missed.0 + 1, Some(Instant::now()));
-                return vec![];
-            }
-            text => {
-                let all: Vec<Cookie> =
-                    serde_json::from_str(&text.ok().flatten().unwrap_or_default())
-                        .unwrap_or_default();
-                *self.lock_apple() = apple_sign_in(&all);
-                keep(all)
-            }
-        };
-        *held = Some(cookies.clone());
-        cookies
+        self.look().youtube.clone().unwrap_or_default()
     }
 
     pub fn signed_in(&self) -> bool {
@@ -171,46 +190,28 @@ impl Session {
         if signing_id(&cookies).is_none() {
             return Ok(false);
         }
-        // What is in the keychain already has to be known before it is written again.
-        self.cookies();
-        *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(cookies);
-        self.save().map(|()| true)
-    }
-
-    fn lock_apple(&self) -> std::sync::MutexGuard<'_, Option<Cookie>> {
-        self.apple.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Both sign-ins, as they are now.
-    fn save(&self) -> Result<(), String> {
-        let held = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
-        // It could not be read, so what is in it is not known. Then it stays as it is.
-        let mut all = held.clone().ok_or("not read")?;
-        all.extend(self.lock_apple().clone());
-        if all.is_empty() {
-            return self.store.delete();
-        }
-        self.store.set(&serde_json::to_string(&all).map_err(|e| e.to_string())?)
+        let mut held = self.lock();
+        held.youtube = Some(cookies);
+        self.save(&mut held).map(|()| true)
     }
 
     /// What goes to Apple Music with a change of a playlist.
     pub fn apple(&self) -> Option<String> {
-        self.cookies();
-        self.lock_apple().as_ref().map(|c| c.value.clone())
+        self.look().apple.clone().flatten().map(|c| c.value)
     }
 
     /// Keep the sign-in at Apple Music, or forget it. An error as with `replace`.
     pub fn set_apple(&self, cookie: Option<Cookie>) -> Result<(), String> {
-        self.cookies();
-        *self.lock_apple() = cookie;
-        self.save()
+        let mut held = self.lock();
+        held.apple = Some(cookie);
+        self.save(&mut held)
     }
 
     pub fn sign_out(&self) -> Result<(), String> {
-        self.cookies();
-        *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(vec![]);
         let _ = fs::remove_dir_all(&self.tmp);
-        self.save()
+        let mut held = self.lock();
+        held.youtube = Some(vec![]);
+        self.save(&mut held)
     }
 
     /// An earlier version kept the sign-in in a plain file. Move it, and remove that file only when
@@ -537,5 +538,59 @@ mod tests {
         assert!(!session.signed_in() && session.apple().is_some());
         session.set_apple(None).unwrap();
         assert_eq!(store.get(), Ok(None));
+    }
+
+    #[test]
+    fn a_keychain_that_cannot_be_read_loses_no_sign_in() {
+        /// Refuses as long as the switch is on.
+        struct Flaky(Arc<MemoryStore>, Arc<Mutex<bool>>);
+        impl Flaky {
+            fn open(&self) -> Result<(), String> {
+                (!*self.1.lock().unwrap()).then_some(()).ok_or("locked".into())
+            }
+        }
+        impl SecretStore for Flaky {
+            fn get(&self) -> Result<Option<String>, String> {
+                self.open().and_then(|()| self.0.get())
+            }
+            fn set(&self, text: &str) -> Result<(), String> {
+                self.open().and_then(|()| self.0.set(text))
+            }
+            fn delete(&self) -> Result<(), String> {
+                self.open().and_then(|()| self.0.delete())
+            }
+        }
+        let token = |v: &str| cookie("music.apple.com", "media-user-token", &v.repeat(20));
+        let dir = tempfile::tempdir().unwrap();
+        // Both ways, with a sign-in and with a sign-out; before it is given up and after that.
+        for looks in [1, 6] {
+            for what in 0..3 {
+                let store = Arc::new(MemoryStore::default());
+                let old = [cookie("youtube.com", "SAPISID", "old"), token("a")];
+                store.set(&serde_json::to_string(&old).unwrap()).unwrap();
+                let locked = Arc::new(Mutex::new(true));
+                let flaky = Flaky(store.clone(), locked.clone());
+                let mut s = Session::new(Box::new(flaky), dir.path());
+                s.wait = Duration::ZERO;
+                (0..looks).for_each(|_| assert!(!s.signed_in()));
+                let work = || match what {
+                    0 => s.set_apple(Some(token("b"))),
+                    1 => s.replace(vec![cookie("youtube.com", "SAPISID", "new")]).map(|_| ()),
+                    _ => s.sign_out(),
+                };
+                // Refused, but it holds in this session, also when the keychain opens later.
+                assert!(work().is_err());
+                *locked.lock().unwrap() = false;
+                match what {
+                    0 => assert_eq!(s.apple(), Some("b".repeat(20))),
+                    1 => assert_eq!(s.header(), "SAPISID=new"),
+                    _ => assert!(!s.signed_in()),
+                }
+                work().unwrap();
+                let s = Session::new(Box::new(store), dir.path());
+                assert_eq!(s.apple(), Some(if what == 0 { "b" } else { "a" }.repeat(20)));
+                assert_eq!(s.header(), ["SAPISID=old", "SAPISID=new", ""][what]);
+            }
+        }
     }
 }

@@ -122,7 +122,8 @@ via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log
   de website. Je hebt een abonnement nodig, en in de Muziek-app moet "Synchroniseer bibliotheek" aanstaan. Het nummer
   staat iets later op je Mac. Dit is geen officiële koppeling: Apple biedt die niet gratis aan en de voorwaarden staan dit
   misschien niet toe, dus je kiest er zelf voor. Werkt het niet meer, dan gaan nummers uit je bibliotheek nog gewoon door.
-- Deze route zoekt de playlist op naam. Hebben twee playlists dezelfde naam, dan voegt OffSync daar niets toe en zegt dat.
+- Deze route zoekt de playlist op naam. Hebben twee playlists dezelfde naam, dan voegt OffSync daar niets toe en zegt dat. Dat geldt
+  ook als er op internet andere nummers in staan dan in de Muziek-app, bijvoorbeeld bij een ander Apple-account.
 
 ## Wat OffSync weghaalt en wat niet
 

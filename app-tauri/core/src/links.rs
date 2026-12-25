@@ -8,7 +8,7 @@ use crate::songs::{offers, plain, same_name, Offer, Song, Sure};
 use crate::state::{Running, State, Task};
 use crate::ytm;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -47,6 +47,10 @@ pub struct Added {
     pub refused: Vec<String>,
     /// Not added, because they are in the playlist already.
     pub there: Vec<String>,
+    /// There was no clear answer: these can be in the playlist, or come there.
+    pub unsure: Vec<String>,
+    /// Nothing was added, because of one of them. Ask for each alone.
+    pub one_by_one: bool,
     pub error: Option<Msg>,
 }
 
@@ -63,6 +67,10 @@ pub trait Service {
     fn remove(&mut self, playlist: &str, items: &[Item]) -> Result<(), Msg>;
     /// When to look again for a song that was not found.
     fn look_again_after(&self) -> Duration;
+    /// As `like`, but only what costs nothing to look in.
+    fn near(&mut self, _song: &Song) -> Result<Vec<Song>, Msg> {
+        Ok(vec![])
+    }
     /// Another number when the service can look in more places than before.
     fn reach(&self) -> u32 {
         0
@@ -176,6 +184,8 @@ struct Kept {
     tried: bool,
     /// Added by OffSync, but not seen in the target yet. There they get another number.
     sent: BTreeMap<String, Song>,
+    /// Being added, since when in seconds. After a clear answer they are no longer here.
+    trying: BTreeMap<String, u64>,
     /// Which way of comparing found nothing for the songs without a match.
     way: u32,
 }
@@ -183,12 +193,9 @@ struct Kept {
 impl Kept {
     /// Songs that OffSync added get the number that they have in the target. When two there look the
     /// same, one of them can be the user's: then neither is OffSync's.
-    fn arrive(&mut self, there: &[Item], comes_later: impl Fn(&str) -> bool) {
-        let twins = |song: &Song| -> Vec<&Item> {
-            there.iter().filter(|i| same_song(&i.song, song)).collect()
-        };
+    fn arrive(&mut self, there: &[Item]) {
         for (id, song) in std::mem::take(&mut self.sent) {
-            let found = twins(&song);
+            let found = twins(there, &song);
             let Some(first) = found.first() else {
                 self.sent.insert(id, song);
                 continue;
@@ -201,15 +208,19 @@ impl Kept {
             }
             self.renumber(&id, &first.song);
         }
-        // There by the user's own hand.
+    }
+
+    /// Songs that are in the target already by the user's own hand, or after an unclear answer.
+    fn own(&mut self, there: &[Item], comes_later: impl Fn(&str) -> bool) {
         let picks = self.songs.values().filter_map(|m| m.pick.clone());
         let picks: Vec<Song> = picks.filter(|p| comes_later(&p.id)).collect();
         for pick in picks {
             if self.sent.contains_key(&pick.id) {
                 continue;
             }
-            if let Some(first) = twins(&pick).first() {
+            if let Some(first) = twins(there, &pick).first() {
                 self.taken_out.remove(&pick.id);
+                self.trying.remove(&pick.id);
                 self.renumber(&pick.id, &first.song);
             }
         }
@@ -351,6 +362,8 @@ struct Pass<'a> {
     link: &'a Link,
     start: Start,
     running: &'a Running<'a>,
+    /// What went wrong at the web of the service.
+    late: Option<Msg>,
 }
 
 /// Goes up when OffSync gets better at finding songs. Then it looks again for what is missing.
@@ -375,6 +388,25 @@ fn same_song(a: &Song, b: &Song) -> bool {
     let near = |a: u32, b: u32| a.abs_diff(b) <= 2;
     text(a) == text(b) && a.seconds.zip(b.seconds).is_some_and(|(a, b)| near(a, b))
 }
+
+fn twins<'a>(there: &'a [Item], song: &Song) -> Vec<&'a Item> {
+    there.iter().filter(|i| same_song(&i.song, song)).collect()
+}
+
+fn seconds_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Something is wrong with the web of a service, while the rest of it can go on.
+fn is_web(why: &Msg) -> bool {
+    why.key.starts_with("apple.web")
+}
+
+/// After an unclear answer OffSync waits this long, in seconds, before it adds the song again.
+const UNSURE: u64 = 3600;
+
+/// A playlist that was just made takes a while to get to the web: how often to look, and how long between.
+const LOOKS: (u32, Duration) = (6, Duration::from_secs(5));
 
 /// What came of looking for the songs.
 enum Looked {
@@ -460,16 +492,16 @@ impl Runner<'_> {
             kept.songs.values_mut().filter(|m| m.pick.is_none()).for_each(|m| m.looked = 0);
             kept.way = way;
         }
-        kept.arrive(&there, |id| target.comes_later(id));
+        kept.arrive(&there);
+        kept.own(&there, |id| target.comes_later(id));
         let late = match self.look_up(link, &list, &there, &mut kept, running, target)? {
             Looked::Stopped => return Ok(None),
             Looked::Done(late) => late,
         };
-        let done = self.write(Pass { link, start, running }, &list, &there, &mut kept, target)?;
-        match late {
-            Some(why) if done.is_some() => Err(why),
-            _ => Ok(done),
-        }
+        // Also for what was found just now.
+        kept.own(&there, |id| target.comes_later(id));
+        let pass = Pass { link, start, running, late };
+        self.write(pass, &list, &there, &mut kept, target)
     }
 
     /// Find each song at the target.
@@ -483,7 +515,7 @@ impl Runner<'_> {
         target: &mut dyn Service,
     ) -> Result<Looked, Msg> {
         let mut late = None;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let now = seconds_now();
         let again = target.look_again_after().as_secs();
         for (at, item) in list.items.iter().enumerate() {
             let song = &item.song;
@@ -496,13 +528,23 @@ impl Runner<'_> {
                 // Not brought over yet: the user can have the same song there by now.
                 let known =
                     m.chosen || kept.added.contains(&pick.id) || kept.taken_out.contains(&pick.id);
+                let known = known || kept.trying.contains_key(&pick.id);
                 if known || there.iter().any(|i| i.song.id == pick.id) {
                     continue;
                 }
                 if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
                     m.pick = Some(same);
+                } else if target.comes_later(&pick.id) {
+                    // What needs no web is better; and without the web this one cannot be added.
+                    if let Some(near) = best(song, target.near(song)?) {
+                        m.pick = Some(near);
+                    } else if target.reach() == 0 {
+                        (m.pick, m.other, m.looked) = (None, false, 0);
+                    }
                 }
-                continue;
+                if m.pick.is_some() {
+                    continue;
+                }
             }
             // In the target already, put there by the user. Then it is never added a second time.
             if let Some(same) = best(song, there.iter().map(|i| i.song.clone()).collect()) {
@@ -510,7 +552,11 @@ impl Runner<'_> {
                 m.offers.clear();
                 continue;
             }
-            if late.is_some() || m.looked > 0 && now.saturating_sub(m.looked) < again {
+            if m.looked > 0 && now.saturating_sub(m.looked) < again {
+                if let Some(near) = best(song, target.near(song)?) {
+                    m.pick = Some(near);
+                    m.offers.clear();
+                }
                 continue;
             }
             running.progress(
@@ -519,9 +565,8 @@ impl Runner<'_> {
             let found = target.like(song);
             let mut found = match found {
                 Ok(f) => offers(song, f),
-                // The shop of Apple does not answer. The library of the user still does.
-                Err(why) if why.key.starts_with("apple.web") => {
-                    late = Some(why);
+                Err(why) if is_web(&why) => {
+                    late.get_or_insert(why);
                     continue;
                 }
                 Err(why) => {
@@ -565,7 +610,7 @@ impl Runner<'_> {
 
     fn write(
         &self,
-        Pass { link, start, running }: Pass,
+        Pass { link, start, running, mut late }: Pass,
         list: &Listing,
         there: &[Item],
         kept: &mut Kept,
@@ -602,9 +647,11 @@ impl Runner<'_> {
             // They stay in the target, also when the user wants removal later.
             kept.added.retain(|id| !left.contains(id) || kept.wrong.contains(id));
         }
-        let out: BTreeSet<String> = left.intersection(&kept.added).cloned().collect();
+        let out = left.intersection(&kept.added).filter(|id| here.contains(id.as_str()));
+        let out: BTreeSet<String> = out.cloned().collect();
+        let ours = kept.added.iter().filter(|id| here.contains(id.as_str())).count();
         // A source that is still being filled looks like this. Then the user says whether it is right.
-        if start == Start::Automatic && out.len() >= 5 && out.len() * 2 > kept.added.len() {
+        if start == Start::Automatic && out.len() >= 5 && out.len() * 2 > ours {
             return Err(Msg::new("link.many").with("count", out.len()));
         }
 
@@ -618,6 +665,7 @@ impl Runner<'_> {
             .iter()
             .filter_map(|m| m.pick.as_ref())
             .filter(|s| !kept.sent.contains_key(&s.id))
+            .filter(|s| kept.trying.get(&s.id).is_none_or(|at| at.abs_diff(seconds_now()) > UNSURE))
             .filter(|s| !kept.taken_out.contains(&s.id) && seen.insert(s.id.as_str()))
             .map(|s| s.id.clone())
             .collect();
@@ -638,7 +686,11 @@ impl Runner<'_> {
         let mut added = 0;
         let (web, app): (Vec<String>, Vec<String>) =
             new.iter().cloned().partition(|id| target.comes_later(id));
-        for part in app.chunks(BATCH).chain(web.chunks(BATCH)) {
+        let mut looks = LOOKS.0;
+        let parts = app.chunks(BATCH).chain(web.chunks(BATCH));
+        let mut parts: VecDeque<Vec<String>> = parts.map(<[String]>::to_vec).collect();
+        while let Some(part) = parts.pop_front() {
+            let on_web = part.iter().any(|id| target.comes_later(id));
             if !self.may_go_on(link, start, running) {
                 return Ok(None);
             }
@@ -647,8 +699,39 @@ impl Runner<'_> {
                 kept.tried = true;
                 save(kept)?;
             }
-            let got = match target.add(&playlist, part) {
+            if on_web {
+                // Known also after a crash, so that nothing is added twice.
+                kept.trying.extend(part.iter().map(|id| (id.clone(), seconds_now())));
+                save(kept)?;
+            }
+            let answer = target.add(&playlist, &part);
+            if on_web {
+                let unsure = |id: &String| answer.as_ref().is_ok_and(|got| got.unsure.contains(id));
+                kept.trying.retain(|id, _| !part.contains(id) || unsure(id));
+                save(kept)?;
+            }
+            let got = match answer {
+                Ok(got) if got.one_by_one && part.len() > 1 => {
+                    part.into_iter().rev().for_each(|id| parts.push_front(vec![id]));
+                    continue;
+                }
                 Ok(got) => got,
+                // What the Music app just did takes a while to get there.
+                Err(why)
+                    if looks > 0
+                        && (why.key == "apple.web_not_there"
+                            || why.key == "apple.web_other" && added > 0) =>
+                {
+                    looks -= 1;
+                    std::thread::sleep(if cfg!(test) { Duration::ZERO } else { LOOKS.1 });
+                    parts.push_front(part);
+                    continue;
+                }
+                // The Music app can still take songs out.
+                Err(why) if on_web => {
+                    late = Some(why);
+                    break;
+                }
                 Err(why) => {
                     // A refusal: the list is certainly still as it was.
                     let refused = ["yt.not_changed", "yt.signed_out", "yt.expired"];
@@ -670,7 +753,7 @@ impl Runner<'_> {
             kept.taken_out.extend(got.there.iter().cloned());
             // The songs go one by one, so the first that is missing is the one that went wrong.
             let refused = |id: &String| {
-                ![&got.gone, &got.refused, &got.there].iter().any(|l| l.contains(id))
+                ![&got.gone, &got.refused, &got.there, &got.unsure].iter().any(|l| l.contains(id))
                     && !kept.added.contains(id)
             };
             let refused = got.error.as_ref().and_then(|_| part.iter().find(|id| refused(id)));
@@ -688,8 +771,13 @@ impl Runner<'_> {
                 }
             }
             save(kept)?;
-            if let Some(why) = got.error {
-                return Err(why);
+            match got.error {
+                Some(why) if on_web => {
+                    late = Some(why);
+                    break;
+                }
+                Some(why) => return Err(why),
+                None => {}
             }
         }
         let mut removed = 0;
@@ -710,6 +798,9 @@ impl Runner<'_> {
                 kept.wrong.remove(&i.song.id);
             }
             save(kept)?;
+        }
+        if let Some(why) = late {
+            return Err(why);
         }
         Ok(Some((added, removed)))
     }
@@ -744,6 +835,10 @@ mod tests {
         far: Vec<String>,
         /// The web of the service says no.
         web: Option<&'static str>,
+        /// Adding over the web gives no clear answer, though it works.
+        unclear: bool,
+        /// The user's own library.
+        own: Vec<Song>,
     }
     impl Service for Made {
         fn playlists(&mut self) -> Result<Vec<Playlist>, Msg> {
@@ -757,9 +852,10 @@ mod tests {
             let items = items.map(|s| Item { handle: format!("h-{}", s.id), song: s.clone() });
             Ok(Listing { items: items.collect(), unplayable: self.unplayable.clone() })
         }
-        fn like(&mut self, _: &Song) -> Result<Vec<Song>, Msg> {
+        fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
             if let Some(key) = self.web {
-                return Err(Msg::new(key));
+                let own = self.near(song)?;
+                return best(song, own.clone()).map(|_| own).ok_or_else(|| Msg::new(key));
             }
             self.asked += 1;
             if let Some(state) = &self.stop {
@@ -786,6 +882,15 @@ mod tests {
                     continue;
                 }
                 if id.starts_with("c.") {
+                    if let Some(key) = self.web {
+                        return Err(Msg::new(key));
+                    }
+                    if self.unclear {
+                        self.far.push(id.clone());
+                        got.unsure.push(id.clone());
+                        got.error = Some(Msg::new("apple.web_offline"));
+                        continue;
+                    }
                     if self.far.contains(id) {
                         got.there.push(id.clone());
                     } else {
@@ -798,7 +903,12 @@ mod tests {
                     got.error = Some(Msg::new("apple.failed"));
                     break;
                 }
-                match self.shop.iter().find(|s| s.id == *id && self.empty != Some(id)) {
+                match self
+                    .shop
+                    .iter()
+                    .chain(&self.own)
+                    .find(|s| s.id == *id && self.empty != Some(id))
+                {
                     Some(s) => {
                         self.list.push(s.clone());
                         got.done.push(id.clone());
@@ -818,6 +928,17 @@ mod tests {
         }
         fn look_again_after(&self) -> Duration {
             Duration::from_secs(1000)
+        }
+        fn near(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
+            Ok(self
+                .own
+                .iter()
+                .filter(|s| best(song, vec![(*s).clone()]).is_some())
+                .cloned()
+                .collect())
+        }
+        fn reach(&self) -> u32 {
+            1
         }
         fn comes_later(&self, id: &str) -> bool {
             id.starts_with("c.")
@@ -1214,5 +1335,75 @@ mod tests {
         w.to.web = None;
         w.run(Start::Automatic);
         assert!(w.memory.count("l1").open > 0);
+    }
+
+    #[test]
+    fn the_library_goes_on_and_songs_go_out_while_the_web_fails() {
+        let mut w = World::new(true, "T");
+        w.to.own = vec![song("y2", "Two", "Band", 100), song("y3", "Three", "Band", 100)];
+        w.to.shop = vec![song("c.1", "One", "Band", 100)];
+        w.to.web = Some("apple.web_expired");
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y2", "y3"]);
+        // Found, but the web fails when it is added.
+        w.to.web = None;
+        w.to.fail_write = true;
+        w.run(Start::Now);
+        (w.to.fail_write, w.to.web) = (false, Some("apple.web_expired"));
+        w.from.list.pop();
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.state.view("en").broken.len()), (vec!["y2"], 1));
+        // The user puts it in the library after all.
+        w.to.own.push(song("y1", "One", "Band", 100));
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y2", "y1"]);
+        assert!(w.to.far.is_empty() && w.state.view("en").broken.is_empty());
+    }
+
+    #[test]
+    fn after_an_unclear_answer_a_song_does_not_go_twice() {
+        let mut w = with_shop(true);
+        w.to.unclear = true;
+        w.run(Start::Automatic);
+        w.to.unclear = false;
+        // As if Apple's own list is behind: it would take the song again.
+        w.to.far.clear();
+        w.run(Start::Now);
+        assert!(w.to.far.is_empty());
+        w.to.list.push(song("AA", "One", "Band", 100));
+        w.run(Start::Automatic);
+        w.from.list = vec![song("a9", "Nine", "Band", 100)];
+        w.run(Start::Automatic);
+        // It can be the user's own, so it stays.
+        assert_eq!(w.ids(), ["AA"]);
+    }
+
+    #[test]
+    fn songs_on_their_way_do_not_block_a_rule() {
+        let mut w = World::new(true, "T");
+        let names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+        let list = |id: &str| -> Vec<Song> {
+            let each = names.iter().enumerate();
+            each.map(|(i, t)| song(&format!("{id}{i}"), t, "Band", 100)).collect()
+        };
+        (w.from.list, w.to.shop) = (list("a"), list("c."));
+        w.run(Start::Automatic);
+        assert_eq!(w.to.far.len(), 6);
+        w.from.list = vec![song("a9", "Nine", "Band", 100)];
+        w.run(Start::Automatic);
+        assert!(w.state.view("en").broken.is_empty());
+    }
+
+    #[test]
+    fn a_take_of_the_user_that_looks_the_same_is_used_and_never_claimed() {
+        let mut w = World::new(true, "T");
+        w.from.list = vec![song("a1", "One", "Band", 201)];
+        w.to.list = vec![song("AA", "One (Live)", "Band", 200)];
+        w.to.shop = vec![song("c.1", "One (Live)", "Band", 201)];
+        w.run(Start::Automatic);
+        assert!(w.to.far.is_empty());
+        w.from.list = vec![song("a9", "Nine", "Band", 100)];
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["AA"]);
     }
 }

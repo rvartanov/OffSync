@@ -267,6 +267,7 @@
   "apple.web_failed": "Apple Music gaf een fout ({code}). OffSync probeert het later opnieuw.",
   "apple.web_twice": "Er zijn meer playlists met de naam {name}. Geef er één een andere naam, zodat OffSync weet welke je bedoelt.",
   "apple.web_not_there": "De playlist {name} staat nog niet bij Apple op internet. OffSync probeert het later opnieuw. Blijft dit zo, zet dan in de Muziek-app bij Instellingen \"Synchroniseer bibliotheek\" aan.",
+  "apple.web_other": "De playlist {name} heeft bij Apple op internet andere nummers dan in de Muziek-app, dus OffSync voegt daar niets toe. Net gewijzigd? Dan komt het vanzelf goed. Controleer anders of je overal met hetzelfde Apple-account bent ingelogd en of \"Synchroniseer bibliotheek\" aanstaat.",
   "apple.login_title": "Inloggen bij Apple Music",
   "apple.login_done": "Je bent ingelogd bij Apple Music.",
   "apple.login_out": "Je bent uitgelogd bij Apple Music en de login is van deze computer gewist.",

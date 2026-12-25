@@ -267,6 +267,7 @@
   "apple.web_failed": "Apple Music gave an error ({code}). OffSync tries again later.",
   "apple.web_twice": "There are more playlists with the name {name}. Give one of them another name, so that OffSync knows which one you mean.",
   "apple.web_not_there": "The playlist {name} is not at Apple on the internet yet. OffSync tries again later. If this stays so, switch on \"Sync Library\" in the settings of the Music app.",
+  "apple.web_other": "The playlist {name} has other songs at Apple on the internet than in the Music app, so OffSync adds nothing there. Changed just now? Then it comes right by itself. Otherwise check that you use the same Apple account everywhere and that \"Sync Library\" is on.",
   "apple.login_title": "Sign in to Apple Music",
   "apple.login_done": "You are signed in to Apple Music.",
   "apple.login_out": "You are signed out of Apple Music and the sign-in was removed from this computer.",
