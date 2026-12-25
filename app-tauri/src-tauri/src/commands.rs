@@ -116,10 +116,6 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
 pub async fn find_devices(app: State<'_, Shared>) -> Result<(), String> {
     background(&app, |app| {
         app.look_for_volumes();
-        // Looking at the watch would break off a transfer.
-        if app.state.running(Task::Sync) {
-            return;
-        }
         app.look_for_watch();
     })
     .await

@@ -345,6 +345,24 @@ test('a player can be ejected, and during a sync only after a question', async (
   await page.close();
 });
 
+test('a change of the room leaves the choice that the user is making alone', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  const rate = page.locator('#paired select').first();
+  await rate.focus();
+  await rate.evaluate((n) => { n.dataset.same = 'yes'; });
+  await page.evaluate(() => { window.state.paired[0].room.free = 2e9; window.state.volumes[0].free = 2e9; });
+  await page.locator('#paired').getByText('2 GB gebruikt, 2 GB vrij').waitFor();
+  await page.locator('#disks').getByText('2 GB vrij').waitFor();
+  assert.deepEqual(await rate.evaluate((n) => [n.dataset.same, n === document.activeElement]), ['yes', true]);
+  // Halfway a sync a part is there already, so nothing says whether the rest fits.
+  await page.locator('#paired').getByText('Geschat').first().waitFor();
+  await page.evaluate(() => { window.state.sync = { running: true, progress: 'x', device: 'mass:U-1', done: 1, of: 10 }; });
+  await page.waitForFunction(() => !document.getElementById('paired').textContent.includes('Geschat'));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('the devices tab can be refreshed', async () => {
   const page = await open();
   await go(page, 'devices');

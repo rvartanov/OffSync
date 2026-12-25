@@ -141,9 +141,14 @@ impl App {
         }
     }
 
-    /// Look at the watch itself, which other programs then cannot use for a moment.
+    /// Look at the watch itself, which other programs then cannot use for a moment. Not during a
+    /// sync: that would break off a transfer.
     pub fn look_for_watch(&self) {
-        let (watch, error) = match offsync_core::mtp::detect(&self.env) {
+        let busy = || self.state.running(Task::Sync);
+        let Some(found) = offsync_core::mtp::detect_unless(&self.env, &busy) else {
+            return;
+        };
+        let (watch, error) = match found {
             Ok(w) => (w, None),
             Err(e) => (None, Some(e)),
         };
@@ -301,7 +306,7 @@ impl App {
 
     /// Sync a paired device when it is connected, and again when its playlists changed, unless
     /// automatic sync is paused.
-    fn follow_devices(&self) {
+    fn follow_devices(self: &Shared) {
         let mut mounted: HashSet<PathBuf> = mount_points().into_iter().collect();
         self.look_for_volumes();
         let cfg = self.store.load();
@@ -311,6 +316,7 @@ impl App {
         let mut before = self.ready(&cfg, watches(&cfg) && watch_on_usb());
         let mut garmin = false;
         let mut round = 0u32;
+        let mut tries = 0;
         let mut waiting = BTreeSet::new();
         loop {
             std::thread::sleep(Duration::from_secs(4));
@@ -327,11 +333,13 @@ impl App {
             let on_usb = if often || round.is_multiple_of(4) { watch_on_usb() } else { garmin };
             round = round.wrapping_add(1);
             // Shown without a question, once each time it is connected. A sync has the watch for itself.
-            // It can also be in its other way of talking first, or be switched over later.
-            let other =
-                || self.devices().watch_error.as_ref().is_some_and(|e| e.key == "watch.not_mtp");
-            let again = on_usb && round.is_multiple_of(4) && other();
+            // It can be busy at first, or in its other way of talking and switched over a bit later.
+            let again = on_usb
+                && tries < 8
+                && round.is_multiple_of(4)
+                && self.devices().watch_error.is_some();
             if (on_usb != garmin || again) && !self.state.running(Task::Sync) {
+                tries = if on_usb == garmin { tries + 1 } else { 0 };
                 garmin = on_usb;
                 self.look_for_watch();
             }
@@ -352,7 +360,8 @@ impl App {
             // A sync or a removal that is still busy goes first.
             if !waiting.is_empty() && !self.state.running(Task::Sync) {
                 let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
-                self.sync(How::Automatic(&devices));
+                let app = self.clone();
+                std::thread::spawn(move || app.sync(How::Automatic(&devices)));
             }
         }
     }
