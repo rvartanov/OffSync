@@ -2,6 +2,8 @@
 name = "offsync-core"
 description = "What OffSync does, without a window: playlists, downloads and mirroring to a player."
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 edition.workspace = true
 publish = false
 

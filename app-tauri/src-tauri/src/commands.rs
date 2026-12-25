@@ -563,10 +563,11 @@ pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String
                 .user_agent("OffSync")
                 .build()
                 .ok()?;
-            let url = "https://api.github.com/repos/rvartanov/OffSync/releases/latest";
+            let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=1";
             let answer: serde_json::Value =
                 client.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
-            Some(answer.get("tag_name")?.as_str()?.trim_start_matches('v').into())
+            // The newest, a beta too: `latest` leaves those out.
+            Some(answer.get(0)?.get("tag_name")?.as_str()?.trim_start_matches('v').into())
         };
         let own = env!("CARGO_PKG_VERSION");
         let mut notes = vec![match latest() {

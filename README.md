@@ -6,7 +6,21 @@ OffSync downloads playlists from YouTube Music and puts them on an offline playe
 (such as a Shokz) or a Garmin watch that plays music. It is a desktop app for macOS and Linux, part
 of MegaVibe, and not affiliated with YouTube or Google.
 
-**Status:** in development. There is no release yet; build it yourself (see below).
+**Status:** beta. It works with the devices named above, but expect rough edges.
+
+**Your own responsibility.** OffSync is meant for music that you may keep a copy of, for yourself. The
+[terms of YouTube](https://www.youtube.com/t/terms) allow downloading only where YouTube or the holder of the
+rights permits it. Whether you may use OffSync for a playlist is up to you to check.
+
+## Install
+
+**macOS 11 or later:** download `OffSync.dmg` from
+[Releases](https://github.com/rvartanov/OffSync/releases), open it and drag OffSync to your
+Applications folder. OffSync has no developer certificate of Apple, so macOS stops it the first time.
+Open System Settings, Privacy & Security, and choose "Open Anyway" there. After each new version, macOS asks
+once whether OffSync may use the keychain; enter the password of your Mac and choose "Always allow".
+
+**Linux:** build it yourself (see [Build](#build)).
 
 ## Use
 
@@ -98,8 +112,8 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
   says how many files that are. The first sync
   of a rule to a folder that OffSync filled before, for example with an earlier version, removes
   nothing either.
-- A rule can get more devices later, or lose one, with Change. That downloads nothing again and
-  removes nothing, on the device or on the computer. The next sync fills a new device.
+- A rule can get more devices later, or lose one, with Change. That downloads nothing again,
+  and removes nothing unless you choose so. The next sync fills a new device.
 - Removing a rule leaves all files, unless you tick that OffSync also deletes its own files on the
   device or its own downloads.
 - Nothing is removed when a playlist cannot be read completely, or was never downloaded to this
@@ -153,5 +167,10 @@ says whether there is a newer OffSync. The other programs are renewed with OffSy
 ## Development
 
 [AGENTS.md](AGENTS.md) holds the working rules and all checks, [CHANGELOG.md](CHANGELOG.md) what
-changed. Report a security problem as [SECURITY.md](SECURITY.md) says. Artwork and icons:
+changed. Ideas and problems are welcome as an issue. Report a security problem as [SECURITY.md](SECURITY.md) says. Artwork and icons:
 [brand/](brand/README.md).
+
+## Licence
+
+[MIT](LICENSE). The programs that OffSync brings along have their own licences:
+[THIRD-PARTY.md](THIRD-PARTY.md).
