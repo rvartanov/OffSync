@@ -9,6 +9,7 @@ use crate::ytm::{columns, runs, walk, Browse, Track};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -132,6 +133,8 @@ pub fn write(
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
     let Some(ffmpeg) = env.tool("ffmpeg") else { return false };
+    let state = |p: &Path| fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok(), m.ino()));
+    let before = state(file);
     let beside = |end: &str| work.with_file_name(format!("{}.{end}", file_name(work)));
     let (image, made) = (beside("jpg"), beside("tagged.m4a"));
     let with_picture = picture.is_some_and(|p| fs::write(&image, p).is_ok());
@@ -165,7 +168,12 @@ pub fn write(
     let size = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     // Never a song that lost a part of itself.
     let whole = size(&made) > 0 && size(&made) >= size(file) / 100 * 98;
-    let done = r.ok && whole && ready(size(&made)) && fs::rename(&made, file).is_ok();
+    // On the disk before it takes the place of the old one.
+    let kept = || fs::File::open(&made).and_then(|f| f.sync_all()).is_ok();
+    // The user can have put another file there meanwhile.
+    let same = || state(file).is_some_and(|now| Some(now) == before);
+    let done =
+        r.ok && whole && kept() && same() && ready(size(&made)) && fs::rename(&made, file).is_ok();
     let _ = fs::remove_file(&made);
     let _ = fs::remove_file(&image);
     done

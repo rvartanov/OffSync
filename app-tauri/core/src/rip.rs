@@ -15,7 +15,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Rip<'a> {
     pub env: &'a Env,
@@ -228,8 +228,14 @@ impl Rip<'_> {
             .filter(|(_, name)| fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file()))
             .collect();
         let mut asked = 0;
-        for (track, name) in &left {
-            if asked == COVERS || running.cancelled() || !self.wanted(rule) {
+        // Each time from another place, so that a few that never get an answer do not hold up the rest.
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+        let from = time as usize % left.len().max(1);
+        let mut silent: Vec<&str> = vec![];
+        // A device that is being filled goes first, and sees no song change halfway.
+        let syncing = || self.state.running(Task::Sync);
+        for (track, name) in left[from..].iter().chain(&left[..from]) {
+            if asked == COVERS || running.cancelled() || syncing() || !self.wanted(rule) {
                 break;
             }
             let file = dir.join(name);
@@ -245,8 +251,17 @@ impl Rip<'_> {
                             .with("track", track.display()),
                     );
                     std::thread::sleep(self.pause);
-                    // Without an answer the next ones get none either.
-                    let Ok(about) = tags::about(web, albums, track) else { break };
+                    let Ok(about) = tags::about(web, albums, track) else {
+                        silent.push(&track.video_id);
+                        if silent.len() == 3 {
+                            break;
+                        }
+                        continue;
+                    };
+                    // The others did get an answer, so it was about these.
+                    for id in silent.drain(..) {
+                        *index.looked.entry(id.into()).or_default() += 1;
+                    }
                     let was = index.covered.get(name).filter(|c| c.now == size).copied();
                     let was = was.unwrap_or(Covered { size, rate, now: size });
                     match about.filter(|a| !a.cover.is_empty()) {
@@ -256,6 +271,9 @@ impl Rip<'_> {
                             Some(picture) => {
                                 // Written down first: a break in between does no harm then.
                                 let mut ready = |now| {
+                                    if syncing() {
+                                        return false;
+                                    }
                                     index.covered.insert(name.clone(), Covered { now, ..was });
                                     index.save(dir).is_ok()
                                 };
@@ -273,7 +291,8 @@ impl Rip<'_> {
                     }
                 }
             };
-            if running.cancelled() {
+            // Then it may have been held back.
+            if looked < LOOKS && (running.cancelled() || syncing()) {
                 break;
             }
             *index.looked.entry(track.video_id.clone()).or_default() += looked;
@@ -677,6 +696,9 @@ mod tests {
                 return Ok(if list { first(self.0.clone()) } else { json!({}) });
             }
             self.1 += 1;
+            if id.contains("mute") {
+                return Err(Msg::new("yt.offline"));
+            }
             let album = if id.contains("clip") { "UC-x" } else { "MPREb_x" };
             Ok(json!({"playlistPanelVideoRenderer": {"videoId": id,
                 "longBylineText": {"runs": [{"text": "Blue",
@@ -749,6 +771,45 @@ mod tests {
         assert_ne!(goes(), before);
         let hidden = fs::read_dir(&music).unwrap().flatten().count();
         assert_eq!(hidden, songs.len() + 1);
+    }
+
+    #[test]
+    fn a_cover_waits_for_a_sync_and_a_song_without_an_answer_is_left_in_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), false);
+        let script = "#!/bin/sh\nfor last; do :; done\ncase \"$*\" in *' ipod '*) printf 'music attached pic' > \"$last\";;\n\
+            *) echo 'bitrate: 150 kb/s' >&2; cat \"$last\" >&2; exit 1;; esac\n";
+        fs::write(env.bins[0].join("ffmpeg"), script).unwrap();
+        fs::set_permissions(env.bins[0].join("ffmpeg"), fs::Permissions::from_mode(0o755)).unwrap();
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        let mut index = Index::default();
+        for name in ["One", "Two"] {
+            fs::write(music.join(format!("Band - {name}.m4a")), "music").unwrap();
+            index.made.insert(format!("Band - {name}.m4a"));
+        }
+        index.save(&music).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: true,
+            only: None,
+        };
+        let songs = vec![item("s-mute", "One", "Band"), item("s-two", "Two", "Band")];
+        let mut web = Covers(songs, 0);
+        let sync = state.start(Task::Sync).unwrap();
+        rip.run(&mut web);
+        assert_eq!(web.1, 0);
+        drop(sync);
+        rip.run(&mut web);
+        let index = Index::load(&music);
+        assert_eq!(index.looked.get("s-two"), Some(&LOOKS));
+        assert!(index.looked.get("s-mute").is_none_or(|n| *n < LOOKS));
+        assert_eq!(fs::read_to_string(music.join("Band - One.m4a")).unwrap(), "music");
+        assert_eq!(index.covered.len(), 1);
     }
 
     #[test]
