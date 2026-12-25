@@ -375,22 +375,26 @@ impl App {
                 waiting.extend(ready.iter().cloned());
             }
             waiting.retain(|d| ready.contains(d));
-            // A sync that began before all songs were there goes on, also one that the user asked for.
-            let busy = self.state.running(Task::Sync);
-            let rest = if busy { BTreeSet::new() } else { self.state.take_unfinished() };
-            if !rest.is_empty() {
-                let there = self.there(&cfg, watch_on_usb());
-                waiting.extend(rest.into_iter().filter(|d| there.contains(d)));
-            }
             before = ready;
             if cfg.paused {
                 waiting.clear();
+            }
+            // A sync that could not do everything goes on, also one that the user asked for.
+            let busy = self.state.running(Task::Sync);
+            let rest = if busy { BTreeSet::new() } else { self.state.take_unfinished(cfg.paused) };
+            if !rest.is_empty() {
+                let there = self.there(&cfg, watch_on_usb());
+                waiting.extend(rest.into_iter().filter(|d| there.contains(d)));
             }
             // A sync or a removal that is still busy goes first.
             if !waiting.is_empty() && !self.state.running(Task::Sync) {
                 let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
                 let app = self.clone();
-                std::thread::spawn(move || app.sync(How::Automatic(&devices)));
+                // While paused there is only what the user asked for.
+                let asked = cfg.paused;
+                std::thread::spawn(move || {
+                    app.sync(if asked { How::Only(&devices) } else { How::Automatic(&devices) })
+                });
             }
         }
     }

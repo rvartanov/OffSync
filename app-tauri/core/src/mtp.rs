@@ -356,6 +356,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
             ours.insert(w.name.clone(), Made { source: 0, bitrate: 0, size: 0 });
             begun.insert(w.name.clone());
             save_list(&list, &ours).ok()?;
+            let stop = || job.running.at_once();
             (delete(&w.name) && tools.send(&ready.path, target, &stop)).then_some(size)
         });
         match sent {

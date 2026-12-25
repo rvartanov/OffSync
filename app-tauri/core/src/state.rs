@@ -59,8 +59,8 @@ impl Shared {
 
 pub struct State {
     shared: Mutex<Shared>,
-    /// Devices that were synced while songs were still being downloaded.
-    unfinished: Mutex<BTreeSet<String>>,
+    /// Devices whose sync has to go on later, and whether the user asked for it.
+    unfinished: Mutex<BTreeMap<String, bool>>,
     log_file: PathBuf,
 }
 
@@ -172,16 +172,16 @@ impl State {
         job.cancel = job.running;
     }
 
-    /// Keep a job from one part of its work, as long as the caller keeps the answer. When it is busy
-    /// with that part, only that ends first. `None` when it takes too long.
-    pub fn hold(&self, task: Task, part: &str, patience: Duration) -> Option<Held<'_>> {
-        self.lock().held.push((task, part.into()));
-        let held = Held { state: self, task, part: part.into() };
+    /// Keep a job from these parts of its work, as long as the caller keeps the answer. When it is
+    /// busy with one of them, only that ends first. `None` when it takes too long.
+    pub fn hold(&self, task: Task, parts: &[String], patience: Duration) -> Option<Held<'_>> {
+        self.lock().held.extend(parts.iter().map(|p| (task, p.clone())));
+        let held = Held { state: self, task, parts: parts.to_vec() };
         let begin = Instant::now();
         loop {
             let mut s = self.lock();
             let job = s.job(task);
-            if job.part.as_deref() != Some(part) {
+            if !job.part.as_ref().is_some_and(|p| parts.contains(p)) {
                 return Some(held);
             }
             job.skip = true;
@@ -200,15 +200,21 @@ impl State {
 
     /// This device needs another sync once the download is done. False when that was known already.
     pub fn sync_again(&self, device: &str) -> bool {
-        self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).insert(device.into())
+        let asked = !self.lock().sync.automatic;
+        let mut all = self.unfinished.lock().unwrap_or_else(|e| e.into_inner());
+        let before = all.get(device).copied();
+        all.insert(device.into(), asked || before == Some(true));
+        before.is_none()
     }
 
-    /// The devices to sync again now. None as long as a download is busy.
-    pub fn take_unfinished(&self) -> BTreeSet<String> {
+    /// The devices to sync again now. None as long as a download is busy. While automatic sync is
+    /// paused only what the user asked for.
+    pub fn take_unfinished(&self, paused: bool) -> BTreeSet<String> {
         if self.running(Task::Download) {
             return BTreeSet::new();
         }
-        std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()))
+        let all = std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()));
+        all.into_iter().filter(|(_, asked)| *asked || !paused).map(|(device, _)| device).collect()
     }
 
     pub fn view(&self, lang: &str) -> View {
@@ -332,6 +338,12 @@ impl Running<'_> {
         let job = s.job(self.task);
         job.cancel || job.skip
     }
+    /// Stopped by the user, so at once. Otherwise a step that is better not cut off can end first.
+    pub fn at_once(&self) -> bool {
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        job.cancel && !job.again
+    }
     /// Stopped for something else, after which it goes on.
     pub fn again(&self) -> bool {
         self.state.lock().job(self.task).again
@@ -377,18 +389,20 @@ impl Drop for Part<'_> {
     }
 }
 
-/// A job leaves this part of its work alone.
+/// A job leaves these parts of its work alone.
 pub struct Held<'a> {
     state: &'a State,
     task: Task,
-    part: String,
+    parts: Vec<String>,
 }
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         let mut s = self.state.lock();
-        if let Some(at) = s.held.iter().position(|h| h.0 == self.task && h.1 == self.part) {
-            s.held.remove(at);
+        for part in &self.parts {
+            if let Some(at) = s.held.iter().position(|h| h.0 == self.task && h.1 == *part) {
+                s.held.remove(at);
+            }
         }
     }
 }
@@ -406,18 +420,27 @@ mod tests {
         assert!(!sync.cancelled() && !sync.again());
         s.interrupt(Task::Sync);
         s.cancel(Task::Sync);
-        assert!(sync.cancelled() && sync.again());
+        assert!(sync.cancelled() && sync.again() && !sync.at_once());
+        s.interrupt(Task::Sync);
+        assert!(sync.again());
         drop(sync);
         let sync = s.start(Task::Sync).unwrap();
         s.cancel(Task::Sync);
         s.interrupt(Task::Sync);
-        assert!(sync.cancelled() && !sync.again());
+        assert!(sync.at_once() && !sync.again());
+        // While automatic sync is paused only what the user asked for goes on.
+        s.sync_again("asked");
+        drop(sync);
+        let sync = s.start_automatic(Task::Sync).unwrap();
+        s.sync_again("asked");
+        s.sync_again("by itself");
+        assert_eq!(s.take_unfinished(true).into_iter().collect::<Vec<_>>(), ["asked"]);
         // Held back: the job leaves only this part out.
-        let held = s.hold(Task::Sync, "a", Duration::ZERO).unwrap();
+        let held = s.hold(Task::Sync, &["a".into()], Duration::ZERO).unwrap();
         assert!(sync.part("a").is_none() && sync.part("b").is_some());
         drop(held);
         let part = sync.part("a");
-        assert!(part.is_some() && s.hold(Task::Sync, "a", Duration::ZERO).is_none());
+        assert!(part.is_some() && s.hold(Task::Sync, &["a".into()], Duration::ZERO).is_none());
     }
 
     #[test]
