@@ -13,6 +13,7 @@ pub mod proc;
 pub mod rip;
 pub mod rules;
 pub mod session;
+pub mod startup;
 pub mod state;
 pub mod sync;
 pub mod tools;

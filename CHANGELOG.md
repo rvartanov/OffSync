@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- "Start OffSync when I sign in": OffSync starts without a window and stays available through an icon in
+  the menu bar or system tray, also after closing the window. The icon says when a rule does not work
+  or you are signed out. Off until you switch it on. Starting OffSync twice opens the window of the first.
+- A device that is too full is now shown at the rule too.
 - Sync rules: choose a playlist and a paired device, see the estimated size and the room that is left
   before you save, and change or remove the rule later. Removing asks whether the files go too. Several
   players can be paired, and the room on each is always visible.

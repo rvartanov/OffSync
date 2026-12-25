@@ -21,6 +21,10 @@ differs.
 - **Files.** Names from YouTube are cleaned before they become file names, and programs get them as
   separate arguments, never through a shell. OffSync writes only to the chosen folders and paired
   devices, and removes there only what it put there (README.md says how it knows).
+- **Starting at sign-in** is one file of the user, without administrator rights, and only while the user
+  has the switch on. It starts the app itself and nothing else.
+- **A second start** asks the first, through a socket in the app's own private folder, to show its
+  window. Nothing is read from that socket, and it is no network port.
 - **Bundled programs** are checked against the checksum in `app-tauri/deps.json` at build time. The
   downloader can update itself from its official release, when the user asks for it.
 

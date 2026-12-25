@@ -1,5 +1,6 @@
 //! What is going on now. Messages keep their key, so the window can show them in its language.
 
+use crate::config::Config;
 use crate::i18n::Msg;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -181,8 +182,29 @@ impl State {
         before != why
     }
 
-    pub fn is_broken(&self, playlist: &str, device: &str) -> bool {
-        self.lock().broken.contains_key(&(playlist.to_string(), device.to_string()))
+    /// The key of the message that says why.
+    pub fn broken(&self, playlist: &str, device: &str) -> Option<&'static str> {
+        let key = (playlist.to_string(), device.to_string());
+        self.lock().broken.get(&key).map(|why| why.key)
+    }
+
+    /// One line for the icon of the app, and whether the user has to look at something.
+    pub fn summary(&self, cfg: &Config, signed_in: bool) -> (Msg, bool) {
+        let rules: Vec<_> = cfg.playlists.iter().filter(|r| r.enabled).collect();
+        if !signed_in && !rules.is_empty() {
+            return (Msg::new("yt.signed_out"), true);
+        }
+        let s = self.lock();
+        let is_broken =
+            |id: &str, device: &str| s.broken.contains_key(&(id.to_string(), device.to_string()));
+        let broken = rules.iter().filter(|r| is_broken(&r.id, "") || is_broken(&r.id, &r.device));
+        match broken.count() {
+            0 if cfg.paused => (Msg::new("sync.paused"), false),
+            0 if s.sync.running => (Msg::new("tray.syncing"), false),
+            0 if s.download.running => (Msg::new("tray.downloading"), false),
+            0 => (Msg::new("app.ready"), false),
+            count => (Msg::new("tray.broken").with("count", count), true),
+        }
     }
 
     pub fn failed(&self, song: &str) {
@@ -223,6 +245,27 @@ impl Drop for Running<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_says_what_the_user_has_to_look_at() {
+        use crate::config::Rule;
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::new(dir.path().join("x.log"));
+        let mut cfg = Config::default();
+        let says = |cfg: &Config, signed_in| {
+            let (msg, look) = state.summary(cfg, signed_in);
+            (msg.key, look)
+        };
+        assert_eq!(says(&cfg, false), ("app.ready", false));
+        cfg.playlists = vec![Rule { id: "PL-a".into(), device: "d1".into(), ..Rule::default() }];
+        assert_eq!(says(&cfg, false), ("yt.signed_out", true));
+        // Of a rule that is gone.
+        state.set_broken("PL-old", "d1", Some(Msg::new("yt.empty")));
+        cfg.paused = true;
+        assert_eq!(says(&cfg, true), ("sync.paused", false));
+        state.set_broken("PL-a", "d1", Some(Msg::new("sync.no_room")));
+        assert_eq!(says(&cfg, true), ("tray.broken", true));
+    }
 
     #[test]
     fn a_task_runs_once_and_ends_even_after_a_crash() {

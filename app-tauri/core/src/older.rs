@@ -136,6 +136,7 @@ impl Config {
             prune_rip: self.prune_rip,
             language: self.language,
             live: self.daily_rip,
+            told_background: false,
             devices,
             playlists,
         }

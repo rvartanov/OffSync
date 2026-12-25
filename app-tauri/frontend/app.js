@@ -101,6 +101,7 @@ function showView() {
     else a.removeAttribute('aria-current');
   });
   $('title').textContent = t(`nav.${now}`);
+  if (now === 'settings') renderStartup();
   if (now === 'devices' && !looked) { looked = true; findDevices(); }
 }
 
@@ -468,9 +469,19 @@ async function chooseFolder(start, callback) {
 
 const SWITCHES = ['live', 'paused', 'prune_rip'];
 function renderSettings() {
-  $('base').value = cfg.rip_base;
+  if (document.activeElement !== $('base')) $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
+}
+/** What the system has, which the user can also change outside OffSync. */
+async function renderStartup() {
+  const on = await ask('get_startup');
+  if (on !== undefined) $('startup').checked = on;
+}
+/** The core calls this when the window closes for the first time while OffSync goes on. */
+function sayBackground() {
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  $('background').showModal();
 }
 async function renderVersions() {
   const list = await ask('versions') || [];
@@ -484,6 +495,11 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try { status = await invoke('get_status'); } catch { return; } finally { refreshing = false; }
+  if (status.revision !== cfg.revision) {
+    // Changed elsewhere, for example paused at the icon.
+    const now = await ask('get_config');
+    if (now && now.revision !== cfg.revision) { cfg = now; renderSettings(); }
+  }
   const { download, sync } = status;
   for (const [name, job] of [['download', download], ['sync', sync]]) {
     $(`job-${name}`).hidden = !job.running;
@@ -532,6 +548,12 @@ $('logout').onclick = () => busy($('logout'), '', async () => { await ask('logou
 $('fetch').onclick = fetchPlaylists;
 $('search').oninput = renderRemote;
 $('find').onclick = findDevices;
+$('startup').onchange = async () => {
+  const on = await ask('set_startup', { on: $('startup').checked });
+  $('startup').checked = on === undefined ? await invoke('get_startup') : on;
+};
+$('background-close').onclick = () => invoke('close_window');
+$('background-quit').onclick = () => invoke('quit');
 $('rule-new').onclick = () => openRule(null);
 $('rule-form').onsubmit = saveRule;
 $('rule-device').onchange = ruleChanged;

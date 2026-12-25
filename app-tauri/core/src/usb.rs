@@ -94,7 +94,9 @@ impl Job<'_> {
 
     pub fn too_little_room(&self, missing: u64) {
         let mb = missing.div_ceil(1_000_000);
-        self.state.note(Msg::new("sync.no_room").with("name", self.name).with("mb", mb));
+        let why = Msg::new("sync.no_room").with("name", self.name).with("mb", mb);
+        self.state.set_broken(self.rule.0, self.rule.1, Some(why.clone()));
+        self.state.note(why);
     }
 }
 

@@ -50,7 +50,13 @@ function core() {
   };
   const key = (d) => `${d.kind}:${d.kind === 'mtp' ? d.serial : d.uuid}`;
   const answers = {
-    get_config: () => w.cfg, get_status: () => w.state,
+    get_config: () => w.cfg, get_status: () => ({ ...w.state, revision: w.cfg.revision }),
+    get_startup: () => Boolean(w.startup),
+    set_startup: ({ on }) => {
+      if (w.refuse) throw 'Dat is niet gelukt.';
+      w.startup = on;
+      return on;
+    },
     set_config: ({ cfg }) => {
       if (w.refuse) throw 'Opslaan is niet gelukt.';
       if (cfg.revision !== w.cfg.revision) throw 'save.stale';
@@ -223,6 +229,37 @@ test('two quick changes and one of the core are all kept', async () => {
   await page.close();
 });
 
+test('the switch for starting at sign-in shows what the system has', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.startup = true; });
+  await go(page, 'settings');
+  const box = page.getByLabel('OffSync starten als ik inlog');
+  await page.waitForFunction(() => document.getElementById('startup').checked);
+  await box.click();
+  await page.waitForFunction(() => window.startup === false);
+  await page.evaluate(() => { window.refuse = true; });
+  await box.click();
+  await page.getByRole('alert').getByText('Dat is niet gelukt.').waitFor();
+  assert.equal(await box.isChecked(), false);
+  await page.close();
+});
+
+test('closing the window explains once that OffSync goes on', async () => {
+  const page = await open();
+  await page.evaluate(() => window.sayBackground());
+  await page.getByRole('dialog', { name: 'OffSync blijft werken' }).getByRole('button', { name: 'Venster sluiten' }).click();
+  assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'close_window')));
+  await page.close();
+});
+
+test('a pause from the icon shows in the window', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  await page.evaluate(() => { window.cfg = { ...window.cfg, paused: true, revision: 5 }; });
+  await page.waitForFunction(() => document.getElementById('paused').checked);
+  await page.close();
+});
+
 test('when saving fails the switch goes back and says so', async () => {
   const page = await open();
   await go(page, 'settings');
@@ -257,11 +294,11 @@ test('a running task can be stopped, in English too', async () => {
   await page.close();
 });
 
-const dialogs = ['folder', 'rule', 'remove', 'rate'];
+const dialogs = ['folder', 'rule', 'remove', 'rate', 'background'];
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
-    for (const view of ['playlists', 'devices', 'settings', 'log', 'folder', 'rule', 'remove', 'rate']) {
+    for (const view of ['playlists', 'devices', 'settings', 'log', 'folder', 'rule', 'remove', 'rate', 'background']) {
       if (view === 'folder') {
         await go(page, 'settings');
         await page.getByRole('button', { name: 'Bladeren…', exact: true }).click();
@@ -270,6 +307,8 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
         await go(page, 'playlists');
         await page.getByRole('button', { name: view === 'rule' ? /^Wijzigen/ : /^Verwijderen/ }).click();
         await page.locator(`#${view}`).waitFor();
+      } else if (view === 'background') {
+        await page.evaluate(() => window.sayBackground());
       } else if (view === 'rate') {
         await go(page, 'devices');
         await page.getByLabel('Bitrate').first().selectOption('320');

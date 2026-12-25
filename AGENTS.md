@@ -65,8 +65,10 @@ request which of these were not.
 
 - `app-tauri/core/`: everything OffSync does, without a window, so that it can be tested. `mirror.rs`
   decides what a sync changes; `usb.rs` and `mtp.rs` carry it out. `rules.rs` removes a rule and
-  estimates its size; `older.rs` turns settings of earlier versions into rules.
-- `app-tauri/src-tauri/`: the window, the commands the page can call, and the keychain.
+  estimates its size; `older.rs` turns settings of earlier versions into rules; `startup.rs` starts the
+  app at sign-in.
+- `app-tauri/src-tauri/`: the window (`window.rs`), the icon (`tray.rs`), the commands the page can
+  call, and the keychain.
 - `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the
   page and for the messages of `core/`. `ds/` is the design system, copied: never edit it; own styles
   use its tokens only.

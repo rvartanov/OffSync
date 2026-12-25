@@ -35,8 +35,13 @@ Daarna:
 - Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet
   omzetten, of alleen nieuwe nummers.
 - Een regel die nu niet kan werken blijft staan en zegt waarom: de playlist is leeg, weg of niet
-  helemaal te lezen, je bent uitgelogd, of de map is van het apparaat verdwenen. Dan wordt er niets
+  helemaal te lezen, je bent uitgelogd, het apparaat is vol, of de map is van het apparaat verdwenen. Dan wordt er niets
   verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
+- "OffSync starten als ik inlog" (Instellingen) staat uit totdat je het aanzet. OffSync start dan zonder
+  venster en toont een icoon in de menubalk of het systeemvak. Dat zegt wat er gebeurt, opent het
+  venster, pauzeert het automatisch syncen en stopt OffSync. Het icoon zegt ook wanneer je ergens naar
+  moet kijken: op macOS met een "!". Het venster sluiten stopt OffSync dan niet. Geen icoon, zoals op
+  sommige Linux-bureaubladen? Start OffSync nog een keer om het venster te openen.
 - Sluit Garmin Express voordat je een horloge synct: maar één programma tegelijk kan erbij.
 
 ## Wat OffSync weghaalt en wat niet
@@ -65,7 +70,12 @@ Daarna:
 | Muziek | `~/Music/OffSync` (Instellingen) | hetzelfde |
 | Instellingen (`config.json`) | `~/Library/Application Support/OffSync` | `~/.local/share/offsync` |
 | Log | `~/Library/Logs/offsync.log` | `~/.local/share/offsync/offsync.log` |
+| Starten bij inloggen | `~/Library/LaunchAgents/nl.megavibe.offsync.start.plist` | `~/.config/autostart/offsync.desktop` |
 | Login | Sleutelhanger, `nl.megavibe.offsync` | de sleutelbos van het bureaublad |
+
+Het bestand voor starten bij inloggen is er alleen zolang die schakelaar aan staat. Verwijder je de app,
+dan ruimt het bestand zichzelf op als je weer inlogt. Verplaats je de app, zet de schakelaar dan
+opnieuw aan.
 
 Instellingen van het oudere syncscript (`~/.config/shokz-sync/config.json`) worden één keer gelezen
 en nooit gewijzigd. Gebruik dat script en OffSync niet tegelijk.
@@ -76,7 +86,8 @@ bestand blijft ernaast staan als `config.before-rules.json`.
 ## Bouwen
 
 Nodig: [Rust](https://rustup.rs) en Python 3; op macOS de Xcode Command Line Tools; op Linux een
-C-compiler, `make` en de ontwikkelpakketten van WebKitGTK 4.1, librsvg en D-Bus.
+C-compiler, `make` en de ontwikkelpakketten van WebKitGTK 4.1, librsvg en D-Bus. Voor
+het icoon in het systeemvak is `libayatana-appindicator3` nodig als OffSync draait; zonder werkt de rest.
 
 ```bash
 app-tauri/scripts/build-local.sh --native --install   # macOS: voor deze Mac, in ~/Applications

@@ -398,7 +398,7 @@ mod tests {
         };
         for answer in [Err(Msg::new("yt.offline")), Ok(first(vec![])), Ok(serde_json::json!({}))] {
             assert_eq!(rip.run(&mut Pages(vec![answer])), Some(false));
-            assert!(state.is_broken("PL-made-up", ""));
+            assert!(state.broken("PL-made-up", "").is_some());
         }
         assert!(music.join("Band - Left.m4a").exists());
         session.sign_out().unwrap();
