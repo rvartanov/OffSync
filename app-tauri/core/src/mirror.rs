@@ -196,7 +196,8 @@ mod tests {
         let covered = Wanted { estimate: 6, ..wanted("a.m4a", 5, 0) };
         for size in [5, 6] {
             for ours in [Ours::new(), Ours::from([("a.m4a".into(), made(0, 0, 0))])] {
-                let p = plan(&[covered.clone()], &on(&[("a.m4a", size)]), &ours, &[], ALL);
+                let p =
+                    plan(std::slice::from_ref(&covered), &on(&[("a.m4a", size)]), &ours, &[], ALL);
                 assert_eq!((p.same, p.copy.len(), p.blocked), (1, 0, 0));
             }
         }
