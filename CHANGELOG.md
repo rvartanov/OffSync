@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Settings has frequently asked questions. The explanation about the keychain is there now, not on the first page.
+
 ## 0.1.0-beta.4 (25-12-2026)
 
 - "Check for updates" says whether there is a new version, and "Update" is a choice after that. OffSync also looks once

@@ -468,7 +468,7 @@ test('a rule shows how far the download and the sync are', async () => {
   await page.close();
 });
 
-test('the page says why the keychain is needed, and more when the computer asks for it', async () => {
+test('the first page speaks of the keychain only while it waits, and the settings explain it', async () => {
   const page = await browser.newPage();
   await page.addInitScript(core);
   await page.addInitScript(() => {
@@ -482,13 +482,22 @@ test('the page says why the keychain is needed, and more when the computer asks 
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const waits = page.getByText('OffSync wacht op de sleutelhanger.');
   await waits.waitFor();
-  const why = page.getByText('OffSync bewaart je YouTube-login in de sleutelhanger');
-  assert.equal(await why.isVisible(), true);
   await page.evaluate(() => window.answer());
   await waits.waitFor({ state: 'hidden' });
+  const question = page.getByText('Waarom vraagt OffSync om de sleutelhanger?');
+  assert.equal(await question.isVisible(), false);
+  await go(page, 'settings');
+  const why = page.getByText('OffSync bewaart je YouTube-login in de sleutelhanger');
   assert.equal(await why.isVisible(), false);
-  await page.getByText('Waarom vraagt OffSync om de sleutelhanger?').click();
+  await question.click();
   assert.equal(await why.isVisible(), true);
+  for (const one of await page.locator('#faq details').all()) {
+    if (!await one.evaluate((d) => d.open)) await one.locator('summary').click();
+    assert.ok((await one.locator('p').first().textContent()).length > 40);
+  }
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#faq', { runOnly: ['wcag2a', 'wcag2aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  if (process.env.SHOT) await page.locator('#faq').screenshot({ path: process.env.SHOT });
   await page.close();
 });
 
