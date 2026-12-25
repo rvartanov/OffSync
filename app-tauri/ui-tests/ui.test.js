@@ -460,6 +460,19 @@ test('a rule shows how far the download and the sync are', async () => {
   await page.close();
 });
 
+test('a player can be ejected from the first page too', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.state.sync = { running: true, progress: '', device: 'mass:U-1', done: 3, of: 10 }; });
+  const eject = page.locator('#storage').getByRole('button', { name: 'Uitwerpen: PLAYER' });
+  await eject.click();
+  const dialog = page.getByRole('dialog', { name: 'PLAYER uitwerpen?' });
+  await dialog.getByRole('button', { name: 'Stoppen en uitwerpen' }).click();
+  await eject.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.state.paired[0].connected), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('a player can be ejected, and during a sync only after a question', async () => {
   const page = await open();
   await go(page, 'devices');

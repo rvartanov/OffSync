@@ -213,8 +213,11 @@ function renderRooms() {
 function renderStorage() {
   const here = cfg.devices.filter(isOn);
   $('storage').hidden = here.length === 0 || view() === 'devices';
-  $('storage-list').replaceChildren(...here.map((dev) => el('div', { className: 'ds-card' },
-    el('div', { className: 'name', textContent: dev.name }), connectedMark(true), ...roomBar(dev, true))));
+  const cards = here.map((dev) => el('div', { className: 'ds-card' },
+    el('div', { className: 'name', textContent: dev.name }), connectedMark(true), ...roomBar(dev, true),
+    ...(dev.kind === 'mtp' ? [] : [ejectLine(dev)])));
+  // Only after a change, so that the button keeps the focus.
+  if ($('storage-list').innerHTML !== cards.map((c) => c.outerHTML).join('')) $('storage-list').replaceChildren(...cards);
 }
 const connectedMark = (on) => el('span', {},
   el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
@@ -604,8 +607,7 @@ function deviceCard(dev, on) {
   const end = [];
   if (on && dev.kind === 'mtp') end.push(el('p', { className: 'ds-hint', textContent: t('eject.watch') }));
   if (on && dev.kind !== 'mtp') {
-    end.push(el('div', { className: 'line gap' }, button(t('eject.do'), (e) => busy(e.target, 'eject.busy', () => eject(key, false)),
-      { 'aria-label': `${t('eject.do')}: ${dev.name}` })));
+    end.push(ejectLine(dev));
   }
   const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${dev.name}` });
   bar.dataset.device = key;
@@ -626,6 +628,8 @@ function deviceCard(dev, on) {
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
     ...switches, roomHere, doing, bar, ...end);
 }
+const ejectLine = (dev) => el('div', { className: 'line gap' }, button(t('eject.do'),
+  (e) => busy(e.target, 'eject.busy', () => eject(keyOf(dev), false)), { 'aria-label': `${t('eject.do')}: ${dev.name}` }));
 let ejecting = null;
 async function eject(key, stop) {
   try {

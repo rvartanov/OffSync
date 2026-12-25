@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "Eject" is also at the connected player at the bottom of the other pages.
+
 ## 0.1.0-beta.2 (25-12-2026)
 
 - One button, "Update", renews everything: on a Mac also OffSync itself with the programs that it brings along. It waits
