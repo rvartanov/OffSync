@@ -1,12 +1,14 @@
 //! A rule whose source is a folder of the user. OffSync only reads it: nothing here writes.
 
 use crate::config::{Config, Rule};
-use crate::files::{extension, file_name, is_audio_name, same_name_key, same_stem_key, sanitize};
+use crate::files::{extension, file_name, is_audio_name, same_name_key, sanitize};
 use crate::mirror::Wanted;
+use sha1::{Digest, Sha1};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,9 +16,10 @@ use std::time::Duration;
 const DEEP: usize = 8;
 
 /// All music in a folder and the folders below it. `None` when a part of it cannot be read: then it
-/// is not certain that a song is gone. Links are not followed.
+/// is not certain that a song is gone. Links are not followed, and other disks that appear below it
+/// are not a part of it: when such a disk is off, its songs would look gone.
 pub fn songs(dir: &Path) -> Option<Vec<PathBuf>> {
-    fn look(dir: &Path, deep: usize, found: &mut Vec<PathBuf>) -> Option<()> {
+    fn look(dir: &Path, disk: u64, deep: usize, found: &mut Vec<PathBuf>) -> Option<()> {
         for entry in fs::read_dir(dir).ok()? {
             let entry = entry.ok()?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -25,7 +28,9 @@ pub fn songs(dir: &Path) -> Option<Vec<PathBuf>> {
                 if deep == 0 {
                     return None;
                 }
-                look(&entry.path(), deep - 1, found)?;
+                if entry.metadata().ok()?.dev() == disk {
+                    look(&entry.path(), disk, deep - 1, found)?;
+                }
             } else if kind.is_file() && is_audio_name(&name) {
                 found.push(entry.path());
             }
@@ -33,7 +38,7 @@ pub fn songs(dir: &Path) -> Option<Vec<PathBuf>> {
         Some(())
     }
     let mut found = Vec::new();
-    look(dir, DEEP, &mut found)?;
+    look(dir, fs::metadata(dir).ok()?.dev(), DEEP, &mut found)?;
     found.sort();
     Some(found)
 }
@@ -46,27 +51,38 @@ pub fn overlaps(source: &Path, device: &Path) -> bool {
     }
 }
 
-/// All songs go to one folder on the device. Give those with the same name the name of their own
-/// folder too, and make each name one that every disk takes.
+/// All songs go to one folder on the device. Songs with the same name get the name of their own
+/// folder too, and then a mark of their own place. The name of a song never depends on how many
+/// others there are before it: then it would get the file of another one.
 pub fn name(wanted: &mut [Wanted]) {
-    let mut times: HashMap<String, usize> = HashMap::new();
-    for w in wanted.iter() {
-        *times.entry(same_stem_key(&w.name)).or_default() += 1;
-    }
-    let mut taken: HashMap<String, usize> = HashMap::new();
-    for w in wanted.iter_mut() {
-        let path = Path::new(&w.name);
-        let mut stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if times.get(&same_stem_key(&w.name)).is_some_and(|n| *n > 1) {
-            let folder = w.source.parent().map(file_name).unwrap_or_default();
-            stem = format!("{folder} - {stem}");
+    let mut stems: Vec<String> =
+        wanted.iter().map(|w| sanitize(&stem(Path::new(&w.name)))).collect();
+    let ways: [fn(&Path) -> String; 2] = [
+        |source| {
+            let folder = source.parent().map(file_name).unwrap_or_default();
+            sanitize(&format!("{folder} - {}", stem(source)))
+        },
+        |source| {
+            let mark = format!("{:x}", Sha1::digest(source.as_os_str().as_encoded_bytes()));
+            format!("{} ({})", sanitize(&stem(source)), &mark[..8])
+        },
+    ];
+    for way in ways {
+        let mut times: HashMap<String, usize> = HashMap::new();
+        stems.iter().for_each(|s| *times.entry(same_name_key(s)).or_default() += 1);
+        for (stem, w) in stems.iter_mut().zip(wanted.iter()) {
+            if times[&same_name_key(stem)] > 1 {
+                *stem = way(&w.source);
+            }
         }
-        let stem = sanitize(&stem);
-        let nth = taken.entry(same_name_key(&stem)).or_default();
-        *nth += 1;
-        let stem = if *nth > 1 { format!("{stem} ({nth})") } else { stem };
+    }
+    for (stem, w) in stems.iter().zip(wanted.iter_mut()) {
         w.name = format!("{stem}.{}", extension(&w.name));
     }
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Size on the device, without opening each song: a folder can have thousands.
@@ -139,11 +155,26 @@ mod tests {
             one("/x/B/01 Intro.mp3"),
         ];
         name(&mut all);
-        let names: Vec<_> = all.iter().map(|w| w.name.as_str()).collect();
+        let names: Vec<_> = all.iter().map(|w| w.name.clone()).collect();
+        assert_eq!([&names[0], &names[2]], ["A - 01 Intro.mp3", "Why-.mp3"]);
+        assert!(names[1].starts_with("01 intro (") && names[3].starts_with("01 Intro ("));
+        // One more song before them changes no name, and names that are hardly different stay apart.
+        let mut more = [
+            one("/a/B/01 Intro.mp3"),
+            one("/m/A/01 Intro.mp3"),
+            one("/m/B/01 intro.m4a"),
+            one("/m/B/Why- (2).mp3"),
+            one("/m/B/Why-.mp3"),
+            one("/m/B/Why?.mp3"),
+            one("/x/B/01 Intro.mp3"),
+        ];
+        name(&mut more);
         assert_eq!(
-            names,
-            ["A - 01 Intro.mp3", "B - 01 intro.m4a", "Why-.mp3", "B - 01 Intro (2).mp3"]
+            [&more[1].name, &more[2].name, &more[6].name],
+            [&names[0], &names[1], &names[3]]
         );
+        let all: std::collections::HashSet<_> = more.iter().map(|w| &w.name).collect();
+        assert_eq!(all.len(), more.len());
     }
 
     #[test]

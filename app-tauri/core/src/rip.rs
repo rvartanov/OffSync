@@ -218,7 +218,8 @@ impl Rip<'_> {
             for rule in &rules {
                 news |= self.state.set_broken(&rule.id, "", Some(why.clone()));
             }
-            if news || !self.quiet {
+            // With folders of the user only, nothing here needs YouTube.
+            if news || !self.quiet && !(rules.is_empty() && !cfg.playlists.is_empty()) {
                 self.state.note(why);
             }
             return None;

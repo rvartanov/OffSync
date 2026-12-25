@@ -277,15 +277,23 @@ impl Sync<'_> {
                 .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
         });
         let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
-        let mut wanted: Vec<Wanted> =
-            prepare(self.env, self.rates, &music.files, device.bitrate, plays);
+        // Looking at the bitrate of thousands of songs takes minutes, so it can be stopped.
+        let mut wanted: Vec<Wanted> = vec![];
+        for some in music.files.chunks(20) {
+            if running.cancelled() {
+                self.state.note(Msg::new("sync.stopped"));
+                return false;
+            }
+            wanted.extend(prepare(self.env, self.rates, some, device.bitrate, plays));
+        }
         if rule.is_folder() {
             // A song that cannot go now can be there under another name: then nothing is removed.
             music.certain &= wanted.len() == music.files.len();
             local::name(&mut wanted);
         }
         // What cannot be made playable now stays as it is on the player.
-        let left = music.files.iter().filter(|f| wanted.iter().all(|w| w.source != **f));
+        let can: HashSet<&Path> = wanted.iter().map(|w| w.source.as_path()).collect();
+        let left = music.files.iter().filter(|f| !can.contains(f.as_path()));
         let stems = left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned()));
         let keep: Vec<String> = music.keep.iter().cloned().chain(stems).collect();
         self.state.set_broken(&rule.id, &key, None);

@@ -261,6 +261,7 @@ function renderRules() {
 
 let editing = null; // the rule that is changed, or nothing for a new one
 let picked = null; // the playlist: { id, title }, or a folder: { id, title, path }
+let pickedBefore = null; // the choice at the other source, to come back to
 function draft(now = cfg) {
   const next = structuredClone(now);
   const device = $('rule-device').value;
@@ -319,6 +320,7 @@ function renderSource() {
   setText($('source-path'), picked && picked.path ? picked.path : t('rule.no_folder'));
 }
 function openRule(rule) {
+  pickedBefore = null;
   editing = rule || null;
   picked = rule ? { id: rule.id, title: rule.name, ...(isFolder(rule) ? { path: rule.source_dir } : {}) } : null;
   $(rule && isFolder(rule) ? 'from-folder' : 'from-list').checked = true;
@@ -657,7 +659,12 @@ $('quit').onclick = () => invoke('quit');
 $('rule-new').onclick = () => openRule(null);
 $('rule-form').onsubmit = saveRule;
 $('rule-device').onchange = ruleChanged;
-$('from-list').onchange = $('from-folder').onchange = () => { renderSource(); ruleChanged(); };
+$('from-list').onchange = $('from-folder').onchange = () => {
+  [picked, pickedBefore] = [pickedBefore, picked];
+  renderSource();
+  renderRemote();
+  ruleChanged();
+};
 $('source-browse').onclick = () => chooseFolder(picked && picked.path ? picked.path : '~/Music', (path) => {
   const title = path.split('/').filter(Boolean).pop() || path;
   picked = { id: `folder:${path}`, title, path };
