@@ -20,6 +20,7 @@ pub mod songs;
 pub mod startup;
 pub mod state;
 pub mod sync;
+pub mod tags;
 pub mod tools;
 pub mod transcode;
 pub mod update;

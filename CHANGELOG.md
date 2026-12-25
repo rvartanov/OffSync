@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New downloads get the square cover of the album, the album artist, the year and the number on the album, when YouTube
+  Music has them. What it does not say stays empty; a clip has no album and so no cover. Songs that are there already
+  stay as they are.
+- A song that is converted for a device keeps its cover.
+
 ## 0.1.0-beta.4 (25-12-2026)
 
 - A song that did not work has a coloured row in the list, under Playlists and under Services.

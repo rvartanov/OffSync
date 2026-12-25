@@ -7,6 +7,7 @@ use crate::library::{is_song, match_existing, Index};
 use crate::proc::run_until;
 use crate::session::Session;
 use crate::state::{Running, State, Task};
+use crate::tags::{self, Albums};
 use crate::tools::Env;
 use crate::ytm::{tracks, Browse, Track};
 use std::collections::{HashSet, VecDeque};
@@ -123,6 +124,7 @@ impl Rip<'_> {
         track: &Track,
         dir: &Path,
         cookies: &Path,
+        music: &Mutex<(&mut dyn Browse, Albums)>,
         running: &Running,
     ) -> Result<PathBuf, Failed> {
         let downloader = self.env.tool("yt-dlp").ok_or(Failed::Now)?;
@@ -145,6 +147,9 @@ impl Rip<'_> {
             "--audio-quality",
             "256K",
             "--embed-metadata",
+            // The day of the upload is not the year of the song.
+            "--parse-metadata",
+            ":(?P<meta_date>)",
             "-o",
         ]
         .map(String::from)
@@ -167,6 +172,21 @@ impl Rip<'_> {
         let made = dir.join(format!("{part}.m4a"));
         let last = dir.join(track.download_name());
         let mut failed = Failed::Now;
+        if r.ok && made.is_file() && self.env.tool("ffmpeg").is_some() {
+            // Without the details it is still a good song.
+            let found = {
+                let mut m = music.lock().unwrap_or_else(|e| e.into_inner());
+                let (web, albums) = &mut *m;
+                tags::about(&mut **web, albums, track).map(|a| (web.picture(&a.cover), a))
+            };
+            if let Some((picture, about)) = found {
+                let stop = || running.cancelled();
+                let pictured = picture.is_some();
+                if !tags::write(self.env, &made, &about, picture, &stop) && pictured {
+                    tags::write(self.env, &made, &about, None, &stop);
+                }
+            }
+        }
         let done = r.ok && made.is_file() && !last.exists() && fs::rename(&made, &last).is_ok();
         remove_parts(dir, track);
         if !done && !running.cancelled() {
@@ -279,6 +299,7 @@ impl Rip<'_> {
             stopped: false,
         });
         let locked = || work.lock().unwrap_or_else(|e| e.into_inner());
+        let music = Mutex::new((web, Albums::default()));
         // What does not come in gets another try after the rest: often it is only for a moment.
         let mut told = vec![];
         for time in 1..=TRIES {
@@ -334,7 +355,7 @@ impl Rip<'_> {
                 for cookies in &files {
                     threads.spawn(|| {
                         while let Some(track) = next() {
-                            let result = self.download(track, &dir, cookies, running);
+                            let result = self.download(track, &dir, cookies, &music, running);
                             let mut w = locked();
                             w.busy.remove(&same_name_key(&track.download_name()));
                             match result {

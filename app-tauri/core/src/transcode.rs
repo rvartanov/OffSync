@@ -114,28 +114,22 @@ pub fn make(env: &Env, wanted: &Wanted, cancelled: &dyn Fn() -> bool) -> Option<
     let ffmpeg = env.tool("ffmpeg")?;
     let rate = format!("{}k", wanted.bitrate);
     let (from, to) = (wanted.source.to_string_lossy(), ready.path.to_string_lossy());
-    let args = [
-        "-hide_banner",
-        "-nostdin",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        &from,
-        "-vn",
-        "-map_metadata",
-        "0",
-        "-c:a",
-        "aac",
-        "-b:a",
-        &rate,
-        "-f",
-        "ipod",
-        &to,
-    ];
-    let r = run_until(&ffmpeg, &args, Duration::from_secs(900), cancelled);
-    let made = fs::metadata(&ready.path).map(|m| m.len()).unwrap_or(0);
-    (r.ok && made > 0).then_some(ready)
+    // With the cover that the song has. A kind of picture that does not fit goes, not the song.
+    let cover = ["-map", "0:a:0", "-map", "0:disp:attached_pic?", "-c:v", "copy"];
+    for pictures in [&cover[..], &["-vn"]] {
+        let start = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", &from];
+        let end = ["-map_metadata", "0", "-c:a", "aac", "-b:a", &rate, "-f", "ipod", &to];
+        let args = [&start[..], pictures, &end].concat();
+        let r = run_until(&ffmpeg, &args, Duration::from_secs(900), cancelled);
+        let made = fs::metadata(&ready.path).map(|m| m.len()).unwrap_or(0);
+        if r.ok && made > 0 {
+            return Some(ready);
+        }
+        if cancelled() {
+            break;
+        }
+    }
+    None
 }
 
 #[cfg(test)]
