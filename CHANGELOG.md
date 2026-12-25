@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A sync rule can take a folder on the computer instead of a playlist, and bring it to a device. OffSync
+  only reads that folder. Songs with the same name in different folders get the name of their folder too.
 - Devices: the room is kept up to date while a device is connected, also when you change something on it
   yourself. "Refresh" looks again, "Eject" lets go of a player and asks first when a sync is busy, and a
   bar shows how far the copying is. A device that is not connected shows only in Devices, with what was

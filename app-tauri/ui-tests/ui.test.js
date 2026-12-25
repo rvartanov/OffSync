@@ -164,7 +164,7 @@ test('a rule is made from a playlist and a device, with its size first', async (
   await dialog.getByRole('button', { name: 'Opslaan' }).click();
   await dialog.getByRole('alert').getByText('Kies een playlist.').waitFor();
   await dialog.getByLabel('Zoeken in playlists').fill('run');
-  assert.equal(await dialog.getByRole('radio').count(), 1);
+  assert.equal(await dialog.locator('#remote').getByRole('radio').count(), 1);
   await dialog.getByLabel('Run/Fast · 600 nummers').check();
   await dialog.getByLabel('Apparaat').selectOption('PLAYER');
   await dialog.getByText('Dat past niet').waitFor();
@@ -359,6 +359,42 @@ test('a change of the room leaves the choice that the user is making alone', asy
   await page.locator('#paired').getByText('Geschat').first().waitFor();
   await page.evaluate(() => { window.state.sync = { running: true, progress: 'x', device: 'mass:U-1', done: 1, of: 10 }; });
   await page.waitForFunction(() => !document.getElementById('paired').textContent.includes('Geschat'));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a rule can bring a folder of the user to a device', async () => {
+  const page = await open();
+  await go(page, 'playlists');
+  await page.getByRole('button', { name: 'Regel maken' }).click();
+  const dialog = page.locator('#rule');
+  await dialog.getByLabel('Map op deze computer').check();
+  assert.equal(await page.locator('#search').isVisible(), false);
+  const save = dialog.getByRole('button', { name: 'Opslaan' });
+  await save.click();
+  await dialog.getByText('Kies een map.').waitFor();
+  await dialog.getByRole('button', { name: 'Map kiezen' }).click();
+  await page.locator('#folder').getByRole('button', { name: /Sub/ }).click();
+  await page.waitForFunction(() => document.getElementById('folder-path').textContent.endsWith('/Sub'));
+  await page.locator('#folder-use').click();
+  const path = await page.locator('#source-path').textContent();
+  assert.match(path, /\/Sub$/);
+  await page.locator('#rule-device').selectOption('');
+  await save.click();
+  await dialog.getByText('Kies een apparaat om de map').waitFor();
+  await page.locator('#rule-device').selectOption('mass:U-1');
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  const made = await page.evaluate(() => window.calls.filter((c) => c[0] === 'set_config').at(-1)[1].cfg.playlists.at(-1));
+  assert.deepEqual([made.id, made.source_dir, made.name, made.device], [`folder:${path}`, path, 'Sub', 'mass:U-1']);
+  await page.locator('#rules').getByText(`Uit de map ${path}`).waitFor();
+  // Changing it starts from the folder, and removing it never offers the music of the user.
+  await page.getByRole('button', { name: /^Wijzigen: Sub/ }).click();
+  assert.equal(await dialog.getByLabel('Map op deze computer').isChecked(), true);
+  await page.locator('#rule-cancel').click();
+  await page.getByRole('button', { name: /^Verwijderen: Sub/ }).click();
+  await page.locator('#remove').getByText('De map op deze computer verandert niet').waitFor();
+  assert.equal(await page.locator('#remove-downloads').isVisible(), false);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

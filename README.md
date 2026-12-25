@@ -19,6 +19,8 @@ of MegaVibe, and not affiliated with YouTube or Google.
    switches for "Sync when connected" and, for a player, "Eject after the sync".
 3. **Make a rule** (Playlists): choose a playlist and, if you like, a device.
    Without a device OffSync keeps the playlist up to date in its folder on the computer.
+   Instead of a playlist you can choose a folder of your own, which then goes to a device. Music in
+   the folders below it goes along. OffSync only reads that folder and changes nothing in it.
    OffSync estimates the size and says whether it fits before you save. The folders get the name of the
    playlist; the folder for all downloads is in Settings.
 4. **Download**, then **Sync now**.
@@ -33,6 +35,9 @@ After that:
   keep working.
 - Changing the bitrate of a device asks whether to convert the music that is there, or to use it for
   new tracks only.
+- A folder of your own is followed as well: what you add goes along with the next sync, and what you take
+  out is removed from the device, but only when OffSync put it there. When the folder is empty, gone or
+  not completely readable, nothing is removed.
 - A rule that cannot work now stays, and says why: the playlist is empty, gone or not completely
   readable, you are signed out, the device is full, or its folder disappeared from the device. Then nothing is removed.
   Try it again, change it or remove it.

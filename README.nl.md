@@ -20,7 +20,9 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
    uitwerpen".
 3. **Regel maken** (Playlists): kies een playlist en, als je wilt, een apparaat.
-   Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
+   Zonder apparaat houdt OffSync de playlist bij in zijn map op de computer.
+   In plaats van een playlist kun je ook een eigen map kiezen, die dan naar een apparaat gaat. Muziek in
+   de mappen daaronder gaat mee. OffSync leest die map alleen en verandert er niets in. OffSync schat de grootte en zegt voor het opslaan of het past. De mappen krijgen de naam
    van de playlist; de map voor alle downloads staat in Instellingen.
 4. **Downloaden**, dan **Nu syncen**.
 
@@ -34,6 +36,9 @@ Daarna:
   blijven werken.
 - Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet
   omzetten, of alleen nieuwe nummers.
+- Een eigen map wordt ook gevolgd: wat je erbij zet gaat mee met de volgende sync, en wat je eruit haalt
+  gaat van het apparaat, maar alleen als OffSync het daar had gezet. Is de map leeg, weg of niet helemaal
+  te lezen, dan wordt er niets verwijderd.
 - Een regel die nu niet kan werken blijft staan en zegt waarom: de playlist is leeg, weg of niet
   helemaal te lezen, je bent uitgelogd, het apparaat is vol, of de map is van het apparaat verdwenen. Dan wordt er niets
   verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
