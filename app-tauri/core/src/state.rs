@@ -3,7 +3,7 @@
 use crate::config::{Config, Device};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,11 +24,18 @@ struct Job {
     /// Started by OffSync itself.
     automatic: bool,
     cancel: bool,
+    /// Stopped for a moment, to go on afterwards.
+    again: bool,
+    /// What it works on now, and whether only that has to end.
+    part: Option<String>,
+    skip: bool,
     progress: Option<Msg>,
 }
 
 #[derive(Default)]
 struct Shared {
+    /// Parts of a job that have to wait, for example because their rule is being removed.
+    held: Vec<(Task, String)>,
     download: Job,
     sync: Job,
     link: Job,
@@ -52,8 +59,8 @@ impl Shared {
 
 pub struct State {
     shared: Mutex<Shared>,
-    /// Devices that were synced while songs were still being downloaded.
-    unfinished: Mutex<BTreeSet<String>>,
+    /// Devices whose sync has to go on later, and whether the user asked for it.
+    unfinished: Mutex<BTreeMap<String, bool>>,
     log_file: PathBuf,
 }
 
@@ -156,21 +163,63 @@ impl State {
         job.cancel = job.running;
     }
 
+    /// Stop a job to do something else first. The job itself sees to it that it goes on later.
+    pub fn interrupt(&self, task: Task) {
+        let mut s = self.lock();
+        let job = s.job(task);
+        // Not when the user stopped it.
+        job.again |= job.running && !job.cancel;
+        job.cancel = job.running;
+    }
+
+    /// Keep a job from these parts of its work, as long as the caller keeps the answer. When it is
+    /// busy with one of them, only that ends first. `None` when it takes too long.
+    pub fn hold(&self, task: Task, parts: &[String], patience: Duration) -> Option<Held<'_>> {
+        self.lock().held.extend(parts.iter().map(|p| (task, p.clone())));
+        let held = Held { state: self, task, parts: parts.to_vec() };
+        let begin = Instant::now();
+        loop {
+            let mut s = self.lock();
+            let job = s.job(task);
+            if !job.part.as_ref().is_some_and(|p| parts.contains(p)) {
+                return Some(held);
+            }
+            job.skip = true;
+            // Letting go of `held` needs the same lock.
+            drop(s);
+            if begin.elapsed() > patience {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     pub fn running(&self, task: Task) -> bool {
         self.lock().job(task).running
     }
 
     /// This device needs another sync once the download is done. False when that was known already.
     pub fn sync_again(&self, device: &str) -> bool {
-        self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).insert(device.into())
+        let asked = !self.lock().sync.automatic;
+        self.sync_later(device, asked)
     }
 
-    /// The devices to sync again now. None as long as a download is busy.
-    pub fn take_unfinished(&self) -> BTreeSet<String> {
+    /// The same, with whether the user asked for the sync.
+    pub fn sync_later(&self, device: &str, asked: bool) -> bool {
+        let mut all = self.unfinished.lock().unwrap_or_else(|e| e.into_inner());
+        let before = all.get(device).copied();
+        all.insert(device.into(), asked || before == Some(true));
+        before.is_none()
+    }
+
+    /// The devices to sync again now. None as long as a download is busy. While automatic sync is
+    /// paused only what the user asked for.
+    pub fn take_unfinished(&self, paused: bool) -> BTreeMap<String, bool> {
         if self.running(Task::Download) {
-            return BTreeSet::new();
+            return BTreeMap::new();
         }
-        std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()))
+        let all = std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()));
+        all.into_iter().filter(|(_, asked)| *asked || !paused).collect()
     }
 
     pub fn view(&self, lang: &str) -> View {
@@ -288,8 +337,30 @@ pub struct Running<'a> {
 }
 
 impl Running<'_> {
+    /// The job has to stop, or the part it is busy with.
     pub fn cancelled(&self) -> bool {
-        self.state.lock().job(self.task).cancel
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        job.cancel || job.skip
+    }
+    /// Stopped by the user, so at once. Otherwise a step that is better not cut off can end first.
+    pub fn at_once(&self) -> bool {
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        job.cancel && !job.again
+    }
+    /// Stopped for something else, after which it goes on.
+    pub fn again(&self) -> bool {
+        self.state.lock().job(self.task).again
+    }
+    /// Begin a part of the work. `None` when it is held, so that it has to be left out now.
+    pub fn part(&self, name: &str) -> Option<Part<'_>> {
+        let mut s = self.state.lock();
+        if s.held.iter().any(|(task, part)| *task == self.task && part == name) {
+            return None;
+        }
+        s.job(self.task).part = Some(name.into());
+        Some(Part { state: self.state, task: self.task })
     }
     pub fn progress(&self, msg: Msg) {
         self.state.progress(self.task, msg);
@@ -302,10 +373,80 @@ impl Drop for Running<'_> {
     }
 }
 
+/// A job is busy with one part of its work.
+pub struct Part<'a> {
+    state: &'a State,
+    task: Task,
+}
+
+impl Part<'_> {
+    /// Only this part had to end.
+    pub fn ended(&self) -> bool {
+        self.state.lock().job(self.task).skip
+    }
+}
+
+impl Drop for Part<'_> {
+    fn drop(&mut self) {
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        (job.part, job.skip) = (None, false);
+    }
+}
+
+/// A job leaves these parts of its work alone.
+pub struct Held<'a> {
+    state: &'a State,
+    task: Task,
+    parts: Vec<String>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut s = self.state.lock();
+        for part in &self.parts {
+            if let Some(at) = s.held.iter().position(|h| h.0 == self.task && h.1 == *part) {
+                s.held.remove(at);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Rule;
+
+    #[test]
+    fn a_job_goes_on_after_something_else_unless_the_user_stopped_it() {
+        let s = State::new(tempfile::tempdir().unwrap().path().join("x.log"));
+        s.interrupt(Task::Sync);
+        let sync = s.start(Task::Sync).unwrap();
+        assert!(!sync.cancelled() && !sync.again());
+        s.interrupt(Task::Sync);
+        s.cancel(Task::Sync);
+        assert!(sync.cancelled() && sync.again() && !sync.at_once());
+        s.interrupt(Task::Sync);
+        assert!(sync.again());
+        drop(sync);
+        let sync = s.start(Task::Sync).unwrap();
+        s.cancel(Task::Sync);
+        s.interrupt(Task::Sync);
+        assert!(sync.at_once() && !sync.again());
+        // While automatic sync is paused only what the user asked for goes on.
+        s.sync_again("asked");
+        drop(sync);
+        let sync = s.start_automatic(Task::Sync).unwrap();
+        s.sync_again("asked");
+        s.sync_again("by itself");
+        assert_eq!(s.take_unfinished(true).into_keys().collect::<Vec<_>>(), ["asked"]);
+        // Held back: the job leaves only this part out.
+        let held = s.hold(Task::Sync, &["a".into()], Duration::ZERO).unwrap();
+        assert!(sync.part("a").is_none() && sync.part("b").is_some());
+        drop(held);
+        let part = sync.part("a");
+        assert!(part.is_some() && s.hold(Task::Sync, &["a".into()], Duration::ZERO).is_none());
+    }
 
     #[test]
     fn the_status_line_drops_what_is_no_longer_true() {

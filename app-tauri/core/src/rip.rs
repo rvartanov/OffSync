@@ -38,7 +38,32 @@ fn remove_parts(dir: &Path, track: &Track) {
     }
 }
 
+/// What a download of this rule works on.
+fn download_part(rule: &Rule) -> String {
+    [&rule.id[..], &rule.rip_dir, &rule.source_dir].join("\n")
+}
+
+/// The parts of a download that have to wait when this rule goes. With `downloads` also those of
+/// other playlists in the same folder, however the settings write it: they keep one list there.
+pub fn parts_beside(cfg: &Config, rule: &Rule, home: &Path, downloads: bool) -> Vec<String> {
+    let place = |r: &Rule| cfg.rule_dir(r, home).map(|d| d.canonicalize().unwrap_or(d));
+    let mut parts = vec![download_part(rule)];
+    if downloads {
+        let same = |r: &&Rule| !r.is_folder() && place(r) == place(rule);
+        parts.extend(cfg.playlists.iter().filter(same).map(download_part));
+    }
+    parts
+}
+
 impl Rip<'_> {
+    /// Is the rule still there? The user can change or remove it at any moment.
+    fn wanted(&self, rule: &Rule) -> bool {
+        self.store.load().playlists.iter().any(|r| {
+            r.enabled
+                && (&r.id, &r.rip_dir, &r.source_dir) == (&rule.id, &rule.rip_dir, &rule.source_dir)
+        })
+    }
+
     fn download(
         &self,
         track: &Track,
@@ -115,6 +140,10 @@ impl Rip<'_> {
                 return false;
             }
         };
+        // Nothing of this was written down yet, so it can be done again as a whole.
+        if running.cancelled() {
+            return false;
+        }
         let songs = listed.tracks;
         let dir = cfg.rule_dir(rule, &self.env.home);
         let Some(dir) = dir.filter(|d| fs::create_dir_all(d).is_ok()) else {
@@ -137,7 +166,8 @@ impl Rip<'_> {
         };
         gone.retain(|n| !stays(&Path::new(n).file_stem().unwrap_or_default().to_string_lossy()));
         let mut removed = 0;
-        if cfg.prune_rip && !running.cancelled() {
+        // Also when it has to stop now: the list below no longer knows these songs.
+        if cfg.prune_rip {
             for file in &gone {
                 removed += usize::from(fs::remove_file(dir.join(file)).is_ok());
                 index.made.remove(file);
@@ -159,7 +189,7 @@ impl Rip<'_> {
                 failed = missing.len();
                 break;
             };
-            if running.cancelled() || !self.session.signed_in() {
+            if running.cancelled() || !self.session.signed_in() || !self.wanted(rule) {
                 break;
             }
             running.progress(
@@ -234,15 +264,38 @@ impl Rip<'_> {
         }
         let mut changed = false;
         let mut done = HashSet::new();
+        let mut held = vec![];
+        let mut one = |rule: &Rule, held: Option<&mut Vec<Rule>>| {
+            let mut part = running.part(&download_part(rule));
+            // The last time: then it waits until the removal is done.
+            while part.is_none() && held.is_none() && !running.cancelled() {
+                std::thread::sleep(Duration::from_millis(50));
+                part = running.part(&download_part(rule));
+            }
+            if part.is_some() && !self.wanted(rule) {
+                return;
+            }
+            if part.is_some() {
+                let news = self.playlist(&cfg, rule, web, &running);
+                changed |= news && rules.iter().any(|r| r.id == rule.id && !r.device.is_empty());
+            }
+            // Held back because another rule was being removed.
+            if let (true, Some(held)) = (part.is_none_or(|p| p.ended()), held) {
+                held.push(rule.clone());
+            }
+        };
         for rule in &rules {
             if running.cancelled() {
                 break;
             }
-            if !done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
-                continue;
+            if done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
+                one(rule, Some(&mut held));
             }
-            let news = self.playlist(&cfg, rule, web, &running);
-            changed |= news && rules.iter().any(|r| r.id == rule.id && !r.device.is_empty());
+        }
+        for rule in &held {
+            if !running.cancelled() {
+                one(rule, None);
+            }
         }
         if running.cancelled() {
             self.state.note(Msg::new("rip.stopped"));
@@ -298,6 +351,41 @@ mod tests {
             }])
             .unwrap();
         (env, State::new(dir.join("x.log")), store, session)
+    }
+
+    /// Stops the download while the playlist is being read.
+    struct Stops<'a>(&'a State, Pages);
+    impl Browse for Stops<'_> {
+        fn ask(&mut self, what: &str, body: serde_json::Value) -> Result<serde_json::Value, Msg> {
+            self.0.cancel(Task::Download);
+            self.1.ask(what, body)
+        }
+    }
+
+    #[test]
+    fn a_stop_halfway_forgets_no_song_that_has_to_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), true);
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        fs::write(music.join("Band - Left.m4a"), "x").unwrap();
+        let index = music.join(".shokz-sync-index.json");
+        let before = r#"{"files":{"video-left":"Band - Left.m4a"},
+            "playlists":{"PL-made-up":["video-left"]},"made":["Band - Left.m4a"]}"#;
+        fs::write(&index, before).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: false,
+        };
+        let page = || Pages(vec![Ok(first(vec![item("video-0001", "New", "Band")]))]);
+        rip.run(&mut Stops(&state, page()));
+        assert_eq!(fs::read_to_string(&index).unwrap(), before);
+        rip.run(&mut page());
+        assert!(!music.join("Band - Left.m4a").exists() && music.join("Band - New.m4a").exists());
     }
 
     #[test]

@@ -6,8 +6,9 @@ use crate::files::{file_name, same_name_key};
 use crate::i18n::Msg;
 use crate::known::{Known, Room};
 use crate::library::Index;
+use crate::rip::parts_beside;
 use crate::state::{Running, State, Task};
-use crate::sync::{connected, device_folder, At, Target};
+use crate::sync::{connected, device_folder, sync_part, At, Target};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::{local, mtp, usb};
@@ -137,24 +138,30 @@ impl Rules<'_> {
 
     /// Eject a player. While a sync is busy this happens only with `stop`, which ends that sync first.
     pub fn eject(&self, device: &str, stop: bool) -> Result<(), Msg> {
-        let _sync = self.end_sync(stop, Duration::from_secs(180))?;
+        let _sync = self.end_sync(stop.then_some(State::cancel), Duration::from_secs(180))?;
         let cfg = self.store.load();
         let found = connected(self.env, self.state, &cfg, &|d| d.key() == device);
         let target = found.first().ok_or_else(|| Msg::new("dev.not_there"))?;
         self.eject_target(target, &eject)
     }
 
-    /// Nothing is written to a device as long as the caller keeps the answer.
-    fn end_sync(&self, stop: bool, patience: Duration) -> Result<Running<'_>, Msg> {
+    /// Nothing is written to a device as long as the caller keeps the answer. `stop`: how to end a
+    /// sync that is busy, if it may be ended.
+    fn end_sync(
+        &self,
+        stop: Option<fn(&State, Task)>,
+        patience: Duration,
+    ) -> Result<Running<'_>, Msg> {
         let begin = Instant::now();
         loop {
             if let Some(running) = self.state.start(Task::Sync) {
                 return Ok(running);
             }
-            if !stop || begin.elapsed() > patience {
-                return Err(Msg::new(if stop { "dev.not_stopped" } else { "dev.sync_busy" }));
+            let Some(stop) = stop else { return Err(Msg::new("dev.sync_busy")) };
+            if begin.elapsed() > patience {
+                return Err(Msg::new("dev.not_stopped"));
             }
-            self.state.cancel(Task::Sync);
+            stop(self.state, Task::Sync);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -179,8 +186,7 @@ impl Rules<'_> {
         downloads: bool,
     ) -> Result<Config, Msg> {
         let busy = || Msg::new("rule.busy");
-        let _sync = self.state.start(Task::Sync).ok_or_else(busy)?;
-        let _download = self.state.start(Task::Download).ok_or_else(busy)?;
+        const PATIENCE: Duration = Duration::from_secs(120);
         let mut cfg = self.store.load();
         let at = cfg.playlists.iter().position(|r| r.id == playlist && r.device == device);
         let Some(at) = at else {
@@ -193,13 +199,40 @@ impl Rules<'_> {
         if downloads && cfg.playlists.iter().any(|r| r.id == rule.id) {
             return Err(Msg::new("rule.shared"));
         }
-        if on_device && !rule.device.is_empty() {
-            self.clear_device(&cfg, &rule)?;
+        // What OffSync does for other rules goes on. Only its work for this one ends first.
+        let on_device = on_device && !rule.device.is_empty();
+        let (_all, _part);
+        if on_device {
+            // Nothing else may use the device meanwhile. The sync goes on by itself afterwards.
+            _all = self.end_sync(Some(State::interrupt), PATIENCE).map_err(|_| busy())?;
+        } else {
+            _part = self.state.hold(Task::Sync, &[sync_part(&rule)], PATIENCE).ok_or_else(busy)?;
+        }
+        let _download = if cfg.playlists.iter().any(|r| r.id == rule.id) {
+            None
+        } else {
+            let parts = parts_beside(&cfg, &rule, &self.env.home, downloads);
+            Some(self.state.hold(Task::Download, &parts, PATIENCE).ok_or_else(busy)?)
+        };
+        // The user can have changed something during the waiting, and again while a watch is cleared.
+        let others = || {
+            let mut now = self.store.load();
+            let at = now.playlists.iter().position(|r| *r == rule).ok_or_else(busy)?;
+            now.playlists.remove(at);
+            let shared = downloads && now.playlists.iter().any(|r| r.id == rule.id);
+            if shared {
+                Err(Msg::new("rule.shared"))
+            } else {
+                Ok(now)
+            }
+        };
+        let now = others()?;
+        if on_device {
+            self.clear_device(&now, &rule)?;
         }
         if downloads {
-            self.clear_downloads(&cfg, &rule)?;
+            self.clear_downloads(&others()?, &rule)?;
         }
-        // Clearing a watch takes long; the user can have changed something meanwhile.
         let gone = |r: &Rule| r.id == playlist && r.device == device && r.folder == rule.folder;
         let cfg = self
             .store
@@ -433,10 +466,77 @@ mod tests {
         };
         assert_eq!(refused(true, false), "rule.connect_first");
         assert_eq!(refused(false, true), "rule.shared");
-        let running = w.state.start(Task::Sync);
-        assert_eq!(refused(false, false), "rule.busy");
-        drop(running);
         assert_eq!(w.store.load().playlists.len(), 3);
+        assert!(music.join("a.m4a").exists());
+    }
+
+    #[test]
+    fn a_rule_can_go_while_offsync_works_on_another_one() {
+        let mut cfg = config();
+        cfg.playlists.iter_mut().for_each(|r| r.device = String::new());
+        cfg.playlists[1].rip_dir = "Other".into();
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let download = w.state.start(Task::Download).unwrap();
+        let _sync = w.state.start(Task::Sync).unwrap();
+        let part = |r: &Rule| parts_beside(&cfg, r, &w.env.home, false).remove(0);
+        let _busy = download.part(&part(&cfg.playlists[1])).unwrap();
+        w.rules().remove("PL-a", "", false, true).unwrap();
+        assert!(!download.cancelled() && !music.join("a.m4a").exists());
+        assert_eq!(w.store.load().playlists.len(), 1);
+    }
+
+    #[test]
+    fn work_for_a_rule_ends_before_its_files_go() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        cfg.playlists[0].device = String::new();
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let download = w.state.start(Task::Download).unwrap();
+        let mine = parts_beside(&cfg, &cfg.playlists[0], &w.env.home, false).remove(0);
+        let part = download.part(&mine).unwrap();
+        std::thread::scope(|s| {
+            let gone = s.spawn(|| w.rules().remove("PL-a", "", false, true).map(|_| ()));
+            while !download.cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(part.ended() && music.join("a.m4a").exists());
+            drop(part);
+            gone.join().unwrap().unwrap();
+        });
+        // The download itself goes on, with the next playlist.
+        assert!(!download.cancelled() && !music.join("a.m4a").exists());
+    }
+
+    #[test]
+    fn downloads_stay_when_another_rule_needs_them_meanwhile() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        cfg.playlists[0].device = String::new();
+        // Another playlist in the same folder, written in another way.
+        let other = Rule {
+            id: "PL-other".into(),
+            rip_dir: String::new(),
+            source_dir: "~/Music/OffSync/../OffSync/Calm".into(),
+            ..cfg.playlists[0].clone()
+        };
+        cfg.playlists.push(other);
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let download = w.state.start(Task::Download).unwrap();
+        let theirs = parts_beside(&cfg, &cfg.playlists[1], &w.env.home, false).remove(0);
+        let part = download.part(&theirs).unwrap();
+        std::thread::scope(|s| {
+            let gone = s.spawn(|| w.rules().remove("PL-a", "", false, true).map(|_| ()));
+            while !download.cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let twin = Rule { device: "mass:U-1".into(), ..cfg.playlists[0].clone() };
+            w.store.change(|c| c.playlists.push(twin)).unwrap();
+            drop(part);
+            assert_eq!(gone.join().unwrap().unwrap_err().key, "rule.shared");
+        });
         assert!(music.join("a.m4a").exists());
     }
 
@@ -491,17 +591,17 @@ mod tests {
         let soon = Duration::from_millis(300);
         let key = |r: Result<Running, Msg>| r.err().map(|m| m.key);
         let busy = w.state.start(Task::Sync).unwrap();
-        assert_eq!(key(rules.end_sync(false, soon)), Some("dev.sync_busy"));
+        assert_eq!(key(rules.end_sync(None, soon)), Some("dev.sync_busy"));
         assert!(!busy.cancelled());
         // It is asked to stop, but goes on: then the player stays.
-        assert_eq!(key(rules.end_sync(true, soon)), Some("dev.not_stopped"));
+        assert_eq!(key(rules.end_sync(Some(State::cancel), soon)), Some("dev.not_stopped"));
         assert!(busy.cancelled());
         std::thread::scope(|s| {
             s.spawn(|| {
                 while !busy.cancelled() {}
                 drop(busy);
             });
-            assert!(rules.end_sync(true, Duration::from_secs(20)).is_ok());
+            assert!(rules.end_sync(Some(State::cancel), Duration::from_secs(20)).is_ok());
         });
         assert!(!w.state.running(Task::Sync));
     }

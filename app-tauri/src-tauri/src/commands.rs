@@ -371,7 +371,7 @@ pub fn start(app: State<Shared>, task: String) {
                 app.news.store(true, Ordering::Relaxed);
             }
         }
-        "sync" => app.sync(How::All),
+        "sync" => _ = app.sync(How::All),
         _ => {}
     });
 }

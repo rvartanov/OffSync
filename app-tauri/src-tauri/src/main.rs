@@ -208,7 +208,8 @@ impl App {
         rip.run(&mut Web::new(&self.session, &self.lang())).unwrap_or(false)
     }
 
-    pub fn sync(&self, how: How) {
+    /// False when it could not begin, because of another one or a removal.
+    pub fn sync(&self, how: How) -> bool {
         let sync = Sync {
             env: &self.env,
             state: &self.state,
@@ -217,11 +218,12 @@ impl App {
             rates: &self.rates,
             known: &self.known,
         };
-        sync.run(&mut Web::new(&self.session, &self.lang()), how);
+        let begun = sync.run(&mut Web::new(&self.session, &self.lang()), how);
         self.look_for_volumes();
         if self.devices().watch.is_some() {
             self.look_for_watch();
         }
+        begun
     }
 
     /// Ask a music service. `None` for a name that OffSync does not know.
@@ -375,22 +377,35 @@ impl App {
                 waiting.extend(ready.iter().cloned());
             }
             waiting.retain(|d| ready.contains(d));
-            // A sync that began before all songs were there goes on, also one that the user asked for.
-            let busy = self.state.running(Task::Sync);
-            let rest = if busy { BTreeSet::new() } else { self.state.take_unfinished() };
-            if !rest.is_empty() {
-                let there = self.there(&cfg, watch_on_usb());
-                waiting.extend(rest.into_iter().filter(|d| there.contains(d)));
-            }
             before = ready;
             if cfg.paused {
                 waiting.clear();
             }
+            // A sync that could not do everything goes on, also one that the user asked for.
+            let mut rest = self.state.take_unfinished(cfg.paused);
+            if !rest.is_empty() {
+                let there = self.there(&cfg, watch_on_usb());
+                rest.retain(|d, _| there.contains(d));
+            }
             // A sync or a removal that is still busy goes first.
-            if !waiting.is_empty() && !self.state.running(Task::Sync) {
-                let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
+            if self.state.running(Task::Sync) {
+                rest.iter().for_each(|(d, asked)| _ = self.state.sync_later(d, *asked));
+            } else if !waiting.is_empty() || !rest.is_empty() {
+                let mut all = rest;
+                std::mem::take(&mut waiting)
+                    .into_iter()
+                    .for_each(|d| _ = all.entry(d).or_default());
                 let app = self.clone();
-                std::thread::spawn(move || app.sync(How::Automatic(&devices)));
+                // While paused there is only what the user asked for.
+                let asked = cfg.paused;
+                std::thread::spawn(move || {
+                    let devices: Vec<String> = all.keys().cloned().collect();
+                    let how = if asked { How::Only(&devices) } else { How::Automatic(&devices) };
+                    if !app.sync(how) {
+                        // Something else was first.
+                        all.iter().for_each(|(d, asked)| _ = app.state.sync_later(d, *asked));
+                    }
+                });
             }
         }
     }

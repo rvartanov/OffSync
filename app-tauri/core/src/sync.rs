@@ -97,6 +97,11 @@ pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
     relative_folder(&rule.folder)
 }
 
+/// What a sync works on for this rule.
+pub fn sync_part(rule: &Rule) -> String {
+    format!("{}\n{}", rule.device, rule.id)
+}
+
 impl Target {
     /// The place of a disk, when it may be changed now.
     pub fn disk(&self, volume: &Volume) -> Result<PathBuf, Msg> {
@@ -198,23 +203,43 @@ impl Sync<'_> {
     }
 
     fn to(&self, cfg: &Config, targets: &[Target], web: &mut dyn Browse, running: &Running) {
-        for target in targets {
+        for (at, target) in targets.iter().enumerate() {
             let device = &target.device;
             let key = device.key();
             let mut folders = HashSet::new();
             let mut all_ok = true;
             // Songs that come in during the sync can miss it. Then the rest goes in a next one.
-            let mut more = false;
+            let (mut more, mut later) = (false, false);
             for rule in cfg.playlists.iter().filter(|r| r.enabled && r.device == key) {
                 more |= !rule.is_folder() && self.state.running(Task::Download);
                 if running.cancelled() {
                     all_ok = false;
                     break;
                 }
-                all_ok &= self.rule(cfg, target, rule, &mut folders, web, running);
+                // Changed or removed by the user since this sync began: then not as it was.
+                let Some(part) = running.part(&sync_part(rule)) else {
+                    later = true;
+                    continue;
+                };
+                if !self.wanted(rule) {
+                    continue;
+                }
+                let ok = self.rule(cfg, target, rule, &mut folders, web, running);
+                // Held back for a removal, which can still fail.
+                later |= part.ended();
+                all_ok &= ok || part.ended();
             }
-            if more && !running.cancelled() {
-                if self.state.sync_again(&key) {
+            // Something else needs the device for a moment. After that this goes on.
+            if running.again() {
+                targets[at..].iter().for_each(|t| _ = self.state.sync_again(&t.device.key()));
+                return;
+            }
+            // The same for a rule that the user made or changed meanwhile.
+            let now = self.store.load().playlists;
+            let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
+            later |= more || now.iter().any(new);
+            if later {
+                if !running.cancelled() && self.state.sync_again(&key) && more {
                     self.state.note(Msg::new("sync.more").with("name", &device.name));
                 }
                 continue;
@@ -228,6 +253,10 @@ impl Sync<'_> {
                 });
             }
         }
+    }
+
+    fn wanted(&self, rule: &Rule) -> bool {
+        self.store.load().playlists.contains(rule)
     }
 
     /// One playlist to one device. Returns false when something could not be done.
@@ -424,6 +453,7 @@ mod tests {
             let disk = Volume { name: "disk".into(), uuid: "U-1".into(), path, free: 0, total: 0 };
             let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk), check };
             let running = self.state.start(Task::Sync).unwrap();
+            self.store.save(cfg).unwrap();
             self.sync().to(cfg, &[target], &mut Pages(answers), &running);
         }
         fn on_disk(&self, folder: &str) -> Vec<String> {
@@ -462,14 +492,29 @@ mod tests {
         assert_eq!(w.on_disk("Calm").len(), 1);
         let tried = |w: &World| w.state.keys().contains(&"sync.not_ejected");
         assert!(!tried(&w) && w.state.keys().contains(&"sync.more"));
-        assert!(w.state.take_unfinished().is_empty());
+        assert!(w.state.take_unfinished(false).is_empty());
         w.downloads("Calm", &["One", "Two"]);
         drop(download);
         // Now the rest, and only then it goes. Here that fails: it is a made-up disk.
-        assert_eq!(w.state.take_unfinished().into_iter().collect::<Vec<_>>(), [PLAYER]);
+        assert_eq!(w.state.take_unfinished(false).into_keys().collect::<Vec<_>>(), [PLAYER]);
         w.to(&cfg, vec![songs(&["One", "Two"])]);
         assert_eq!(w.on_disk("Calm").len(), 2);
-        assert!(tried(&w) && w.state.take_unfinished().is_empty());
+        assert!(tried(&w) && w.state.take_unfinished(false).is_empty());
+    }
+
+    #[test]
+    fn a_player_does_not_go_when_a_rule_was_held_back() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One"]);
+        let mut cfg = config(vec![rule("Calm", "Calm")]);
+        cfg.devices[0].auto_eject = true;
+        let held =
+            w.state.hold(Task::Sync, &[sync_part(&cfg.playlists[0])], std::time::Duration::ZERO);
+        w.to(&cfg, vec![]);
+        drop(held);
+        assert!(w.on_disk("Calm").is_empty() && w.state.keys().is_empty());
+        assert_eq!(w.state.take_unfinished(true).len(), 1);
     }
 
     #[test]
