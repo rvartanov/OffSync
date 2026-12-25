@@ -48,6 +48,7 @@ pub trait Browse {
     }
 }
 
+const SEARCH: &str = "search";
 const EDIT: &str = "browse/edit_playlist";
 
 /// An id from YouTube becomes part of a file name and an address.
@@ -110,10 +111,25 @@ impl<'a> Web<'a> {
 
 impl Browse for Web<'_> {
     fn ask(&mut self, what: &str, mut body: Value) -> Result<Value, Msg> {
+        if what == SEARCH {
+            // Signed in, YouTube can leave out the very song and give only covers of it. Everybody
+            // can search, so the sign-in goes along only when there is nothing without it.
+            if let Ok(found) = self.post(what, &mut body, None) {
+                if has_rows(&found) {
+                    return Ok(found);
+                }
+            }
+        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let Some(auth) = self.session.authorization(now) else {
             return Err(Msg::new("yt.signed_out"));
         };
+        self.post(what, &mut body, Some(auth))
+    }
+}
+
+impl Web<'_> {
+    fn post(&mut self, what: &str, body: &mut Value, auth: Option<String>) -> Result<Value, Msg> {
         let client = self.client()?;
         body["context"] = json!({"client": {"clientName": "WEB_REMIX",
             "clientVersion": self.version, "hl": self.lang}});
@@ -121,17 +137,19 @@ impl Browse for Web<'_> {
         if !self.key.is_empty() {
             url.push_str(&format!("&key={}", self.key));
         }
-        // Errors of the client can hold the address with the key, so they are not shown.
-        let resp = client
+        let mut ask = client
             .post(url)
             .json(&body)
-            .header("Cookie", self.session.header())
             .header("Origin", "https://music.youtube.com")
-            .header("X-Origin", "https://music.youtube.com")
-            .header("X-Goog-AuthUser", "0")
-            .header("Authorization", auth)
-            .send()
-            .map_err(|_| Msg::new("yt.offline"))?;
+            .header("X-Origin", "https://music.youtube.com");
+        if let Some(auth) = auth {
+            ask = ask
+                .header("Cookie", self.session.header())
+                .header("X-Goog-AuthUser", "0")
+                .header("Authorization", auth);
+        }
+        // Errors of the client can hold the address with the key, so they are not shown.
+        let resp = ask.send().map_err(|_| Msg::new("yt.offline"))?;
         match resp.status().as_u16() {
             200 => resp.json().map_err(|_| Msg::new("yt.unexpected")),
             // Not the user's own playlist.
@@ -151,6 +169,12 @@ fn walk<'v>(node: &'v Value, visit: &mut dyn FnMut(&'v Value)) {
         Value::Array(list) => list.iter().for_each(|v| walk(v, visit)),
         _ => {}
     }
+}
+
+fn has_rows(root: &Value) -> bool {
+    let mut any = false;
+    walk(root, &mut |node| any |= node.get("musicResponsiveListItemRenderer").is_some());
+    any
 }
 
 fn runs(node: Option<&Value>) -> String {
@@ -325,15 +349,24 @@ pub const VIDEOS: &str = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
 
 pub fn search(web: &mut dyn Browse, text: &str, kind: &str) -> Result<Vec<Song>, Msg> {
     let body = json!({"query": text, "params": kind});
-    let root = web.ask("search", body)?;
+    let root = web.ask(SEARCH, body)?;
     if root.get("contents").is_none() {
         return Err(Msg::new("yt.unexpected"));
     }
     let mut found = Vec::new();
     walk(&root, &mut |node| {
-        let Some(track) = song(node).filter(|t| !t.video_id.is_empty()) else {
+        let Some(mut track) = song(node) else {
             return;
         };
+        if track.video_id.is_empty() {
+            // Some rows have the number only at what the title plays.
+            let at = "/musicResponsiveListItemRenderer/flexColumns/0\
+                /musicResponsiveListItemFlexColumnRenderer/text/runs/0\
+                /navigationEndpoint/watchEndpoint/videoId";
+            let id = node.pointer(at).and_then(Value::as_str).filter(|i| is_id(i));
+            let Some(id) = id else { return };
+            track.video_id = id.into();
+        }
         // "Artist • Album • 3:45"
         let about = columns(&node["musicResponsiveListItemRenderer"]).into_iter().nth(1);
         let about = about.unwrap_or_default();
@@ -508,6 +541,17 @@ pub mod tests {
         ]))]);
         let got = tracks(&mut web, "PL-made-up").unwrap();
         assert_eq!((got.tracks.len(), got.unplayable[0].title.as_str()), (1, "Bad"));
+    }
+
+    #[test]
+    fn a_row_that_has_its_number_only_at_the_title_is_found_too() {
+        let mut row = item("video-0001", "One", "Band A • Album • 3:45");
+        let row_of = &mut row["musicResponsiveListItemRenderer"];
+        row_of.as_object_mut().unwrap().remove("playlistItemData");
+        row_of["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]
+            ["navigationEndpoint"] = json!({"watchEndpoint": {"videoId": "video-0009"}});
+        let mut web = Pages(vec![Ok(json!({"contents": [row]}))]);
+        assert_eq!(search(&mut web, "x", SONGS).unwrap()[0].id, "video-0009");
     }
 
     #[test]

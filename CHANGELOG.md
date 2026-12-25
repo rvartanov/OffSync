@@ -11,6 +11,8 @@
 - Rules between services go by themselves: no more approval step. What did not work is in the rule, with
   a way out for each song. A rule that was still waiting for approval starts too; only additions follow
   from that.
+- Searching on YouTube goes without your sign-in. Signed in, YouTube sometimes left out the very song and
+  gave only covers of it. The sign-in goes along only when nothing is found without it.
 - Songs are found far better between services. On two test sets of 187 well-known songs, 174 go by
   themselves instead of 139. OffSync asks YouTube in more ways, knows its Dutch "met" for "feat.",
   compares names in different scripts, and accepts another release of the same song. A song that is
