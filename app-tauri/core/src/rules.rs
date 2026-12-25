@@ -6,8 +6,9 @@ use crate::files::{file_name, same_name_key};
 use crate::i18n::Msg;
 use crate::known::{Known, Room};
 use crate::library::Index;
+use crate::rip::download_part;
 use crate::state::{Running, State, Task};
-use crate::sync::{connected, device_folder, At, Target};
+use crate::sync::{connected, device_folder, sync_part, At, Target};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::{local, mtp, usb};
@@ -179,8 +180,7 @@ impl Rules<'_> {
         downloads: bool,
     ) -> Result<Config, Msg> {
         let busy = || Msg::new("rule.busy");
-        let _sync = self.state.start(Task::Sync).ok_or_else(busy)?;
-        let _download = self.state.start(Task::Download).ok_or_else(busy)?;
+        const PATIENCE: Duration = Duration::from_secs(120);
         let mut cfg = self.store.load();
         let at = cfg.playlists.iter().position(|r| r.id == playlist && r.device == device);
         let Some(at) = at else {
@@ -193,7 +193,24 @@ impl Rules<'_> {
         if downloads && cfg.playlists.iter().any(|r| r.id == rule.id) {
             return Err(Msg::new("rule.shared"));
         }
-        if on_device && !rule.device.is_empty() {
+        // What OffSync does for other rules goes on. Only its work for this one ends first.
+        let on_device = on_device && !rule.device.is_empty();
+        let (_all, _part);
+        if on_device {
+            // Nothing else may use the device meanwhile. The sync goes on by itself afterwards.
+            self.state.interrupt(Task::Sync);
+            _all = self.end_sync(true, PATIENCE).map_err(|_| busy())?;
+        } else {
+            let part = sync_part(&rule);
+            _part = self.state.hold(Task::Sync, &part, PATIENCE).ok_or_else(busy)?;
+        }
+        let _download = if cfg.playlists.iter().any(|r| r.id == rule.id) {
+            None
+        } else {
+            let part = download_part(&cfg, &rule, &self.env.home);
+            Some(self.state.hold(Task::Download, &part, PATIENCE).ok_or_else(busy)?)
+        };
+        if on_device {
             self.clear_device(&cfg, &rule)?;
         }
         if downloads {
@@ -433,11 +450,46 @@ mod tests {
         };
         assert_eq!(refused(true, false), "rule.connect_first");
         assert_eq!(refused(false, true), "rule.shared");
-        let running = w.state.start(Task::Sync);
-        assert_eq!(refused(false, false), "rule.busy");
-        drop(running);
         assert_eq!(w.store.load().playlists.len(), 3);
         assert!(music.join("a.m4a").exists());
+    }
+
+    #[test]
+    fn a_rule_can_go_while_offsync_works_on_another_one() {
+        let mut cfg = config();
+        cfg.playlists.iter_mut().for_each(|r| r.device = String::new());
+        cfg.playlists[1].rip_dir = "Other".into();
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let download = w.state.start(Task::Download).unwrap();
+        let _sync = w.state.start(Task::Sync).unwrap();
+        let other = download_part(&cfg, &cfg.playlists[1], &w.env.home);
+        let _busy = download.part(&other).unwrap();
+        w.rules().remove("PL-a", "", false, true).unwrap();
+        assert!(!download.cancelled() && !music.join("a.m4a").exists());
+        assert_eq!(w.store.load().playlists.len(), 1);
+    }
+
+    #[test]
+    fn work_for_a_rule_ends_before_its_files_go() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        cfg.playlists[0].device = String::new();
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let download = w.state.start(Task::Download).unwrap();
+        let part = download.part(&download_part(&cfg, &cfg.playlists[0], &w.env.home)).unwrap();
+        std::thread::scope(|s| {
+            let gone = s.spawn(|| w.rules().remove("PL-a", "", false, true).map(|_| ()));
+            while !download.cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(part.ended() && music.join("a.m4a").exists());
+            drop(part);
+            gone.join().unwrap().unwrap();
+        });
+        // The download itself goes on, with the next playlist.
+        assert!(!download.cancelled() && !music.join("a.m4a").exists());
     }
 
     fn player(w: &World, check: fn(&Volume) -> bool) -> Target {

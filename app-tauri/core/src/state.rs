@@ -24,11 +24,18 @@ struct Job {
     /// Started by OffSync itself.
     automatic: bool,
     cancel: bool,
+    /// Stopped for a moment, to go on afterwards.
+    again: bool,
+    /// What it works on now, and whether only that has to end.
+    part: Option<String>,
+    skip: bool,
     progress: Option<Msg>,
 }
 
 #[derive(Default)]
 struct Shared {
+    /// Parts of a job that have to wait, for example because their rule is being removed.
+    held: Vec<(Task, String)>,
     download: Job,
     sync: Job,
     link: Job,
@@ -154,6 +161,37 @@ impl State {
         let mut s = self.lock();
         let job = s.job(task);
         job.cancel = job.running;
+    }
+
+    /// Stop a job to do something else first. The job itself sees to it that it goes on later.
+    pub fn interrupt(&self, task: Task) {
+        let mut s = self.lock();
+        let job = s.job(task);
+        // Not when the user stopped it.
+        job.again |= job.running && !job.cancel;
+        job.cancel = job.running;
+    }
+
+    /// Keep a job from one part of its work, as long as the caller keeps the answer. When it is busy
+    /// with that part, only that ends first. `None` when it takes too long.
+    pub fn hold(&self, task: Task, part: &str, patience: Duration) -> Option<Held<'_>> {
+        self.lock().held.push((task, part.into()));
+        let held = Held { state: self, task, part: part.into() };
+        let begin = Instant::now();
+        loop {
+            let mut s = self.lock();
+            let job = s.job(task);
+            if job.part.as_deref() != Some(part) {
+                return Some(held);
+            }
+            job.skip = true;
+            // Letting go of `held` needs the same lock.
+            drop(s);
+            if begin.elapsed() > patience {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn running(&self, task: Task) -> bool {
@@ -288,8 +326,24 @@ pub struct Running<'a> {
 }
 
 impl Running<'_> {
+    /// The job has to stop, or the part it is busy with.
     pub fn cancelled(&self) -> bool {
-        self.state.lock().job(self.task).cancel
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        job.cancel || job.skip
+    }
+    /// Stopped for something else, after which it goes on.
+    pub fn again(&self) -> bool {
+        self.state.lock().job(self.task).again
+    }
+    /// Begin a part of the work. `None` when it is held, so that it has to be left out now.
+    pub fn part(&self, name: &str) -> Option<Part<'_>> {
+        let mut s = self.state.lock();
+        if s.held.iter().any(|(task, part)| *task == self.task && part == name) {
+            return None;
+        }
+        s.job(self.task).part = Some(name.into());
+        Some(Part { state: self.state, task: self.task })
     }
     pub fn progress(&self, msg: Msg) {
         self.state.progress(self.task, msg);
@@ -302,10 +356,69 @@ impl Drop for Running<'_> {
     }
 }
 
+/// A job is busy with one part of its work.
+pub struct Part<'a> {
+    state: &'a State,
+    task: Task,
+}
+
+impl Part<'_> {
+    /// Only this part had to end.
+    pub fn ended(&self) -> bool {
+        self.state.lock().job(self.task).skip
+    }
+}
+
+impl Drop for Part<'_> {
+    fn drop(&mut self) {
+        let mut s = self.state.lock();
+        let job = s.job(self.task);
+        (job.part, job.skip) = (None, false);
+    }
+}
+
+/// A job leaves this part of its work alone.
+pub struct Held<'a> {
+    state: &'a State,
+    task: Task,
+    part: String,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut s = self.state.lock();
+        if let Some(at) = s.held.iter().position(|h| h.0 == self.task && h.1 == self.part) {
+            s.held.remove(at);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Rule;
+
+    #[test]
+    fn a_job_goes_on_after_something_else_unless_the_user_stopped_it() {
+        let s = State::new(tempfile::tempdir().unwrap().path().join("x.log"));
+        s.interrupt(Task::Sync);
+        let sync = s.start(Task::Sync).unwrap();
+        assert!(!sync.cancelled() && !sync.again());
+        s.interrupt(Task::Sync);
+        s.cancel(Task::Sync);
+        assert!(sync.cancelled() && sync.again());
+        drop(sync);
+        let sync = s.start(Task::Sync).unwrap();
+        s.cancel(Task::Sync);
+        s.interrupt(Task::Sync);
+        assert!(sync.cancelled() && !sync.again());
+        // Held back: the job leaves only this part out.
+        let held = s.hold(Task::Sync, "a", Duration::ZERO).unwrap();
+        assert!(sync.part("a").is_none() && sync.part("b").is_some());
+        drop(held);
+        let part = sync.part("a");
+        assert!(part.is_some() && s.hold(Task::Sync, "a", Duration::ZERO).is_none());
+    }
 
     #[test]
     fn the_status_line_drops_what_is_no_longer_true() {

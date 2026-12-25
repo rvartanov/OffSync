@@ -97,6 +97,11 @@ pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
     relative_folder(&rule.folder)
 }
 
+/// What a sync works on for this rule.
+pub fn sync_part(rule: &Rule) -> String {
+    format!("{}\n{}", rule.device, rule.id)
+}
+
 impl Target {
     /// The place of a disk, when it may be changed now.
     pub fn disk(&self, volume: &Volume) -> Result<PathBuf, Msg> {
@@ -198,7 +203,7 @@ impl Sync<'_> {
     }
 
     fn to(&self, cfg: &Config, targets: &[Target], web: &mut dyn Browse, running: &Running) {
-        for target in targets {
+        for (at, target) in targets.iter().enumerate() {
             let device = &target.device;
             let key = device.key();
             let mut folders = HashSet::new();
@@ -211,10 +216,23 @@ impl Sync<'_> {
                     all_ok = false;
                     break;
                 }
-                all_ok &= self.rule(cfg, target, rule, &mut folders, web, running);
+                // Changed or removed by the user since this sync began: then not as it was.
+                let Some(part) = running.part(&sync_part(rule)).filter(|_| self.wanted(rule))
+                else {
+                    continue;
+                };
+                all_ok &= self.rule(cfg, target, rule, &mut folders, web, running) || part.ended();
             }
-            if more && !running.cancelled() {
-                if self.state.sync_again(&key) {
+            // Something else needs the device for a moment. After that this goes on.
+            if running.again() {
+                targets[at..].iter().for_each(|t| _ = self.state.sync_again(&t.device.key()));
+                return;
+            }
+            // The same for a rule that the user made or changed meanwhile.
+            let now = self.store.load().playlists;
+            let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
+            if (more || now.iter().any(new)) && !running.cancelled() {
+                if self.state.sync_again(&key) && more {
                     self.state.note(Msg::new("sync.more").with("name", &device.name));
                 }
                 continue;
@@ -228,6 +246,10 @@ impl Sync<'_> {
                 });
             }
         }
+    }
+
+    fn wanted(&self, rule: &Rule) -> bool {
+        self.store.load().playlists.contains(rule)
     }
 
     /// One playlist to one device. Returns false when something could not be done.
@@ -424,6 +446,7 @@ mod tests {
             let disk = Volume { name: "disk".into(), uuid: "U-1".into(), path, free: 0, total: 0 };
             let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk), check };
             let running = self.state.start(Task::Sync).unwrap();
+            self.store.save(cfg).unwrap();
             self.sync().to(cfg, &[target], &mut Pages(answers), &running);
         }
         fn on_disk(&self, folder: &str) -> Vec<String> {

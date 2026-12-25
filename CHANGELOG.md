@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A rule can be removed or changed at any moment, also during a download or a sync. Only the work for that
+  rule stops; the rest goes on. Removing files from a device interrupts a sync, which then goes on by itself.
 - A player is ejected only when the download is done and all songs are on it. Before, connecting it during a
   download brought only the first songs. New songs of "Download" now go to a connected device too.
 - macOS: `make-signing-key.sh` makes a certificate of your own for the builds on this Mac. The keychain then

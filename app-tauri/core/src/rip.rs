@@ -38,7 +38,20 @@ fn remove_parts(dir: &Path, track: &Track) {
     }
 }
 
+/// What a download of this rule works on: its folder.
+pub fn download_part(cfg: &Config, rule: &Rule, home: &Path) -> String {
+    cfg.rule_dir(rule, home).unwrap_or_default().to_string_lossy().into_owned()
+}
+
 impl Rip<'_> {
+    /// Is the rule still there? The user can change or remove it at any moment.
+    fn wanted(&self, rule: &Rule) -> bool {
+        self.store.load().playlists.iter().any(|r| {
+            r.enabled
+                && (&r.id, &r.rip_dir, &r.source_dir) == (&rule.id, &rule.rip_dir, &rule.source_dir)
+        })
+    }
+
     fn download(
         &self,
         track: &Track,
@@ -159,7 +172,7 @@ impl Rip<'_> {
                 failed = missing.len();
                 break;
             };
-            if running.cancelled() || !self.session.signed_in() {
+            if running.cancelled() || !self.session.signed_in() || !self.wanted(rule) {
                 break;
             }
             running.progress(
@@ -241,6 +254,10 @@ impl Rip<'_> {
             if !done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
                 continue;
             }
+            let part = download_part(&cfg, rule, &self.env.home);
+            let Some(_part) = running.part(&part).filter(|_| self.wanted(rule)) else {
+                continue;
+            };
             let news = self.playlist(&cfg, rule, web, &running);
             changed |= news && rules.iter().any(|r| r.id == rule.id && !r.device.is_empty());
         }
