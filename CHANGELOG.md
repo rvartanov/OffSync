@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-beta.3 (25-12-2026)
+
 - "Eject" is also at the connected player at the bottom of the other pages.
 
 ## 0.1.0-beta.2 (25-12-2026)
