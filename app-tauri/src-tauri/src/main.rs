@@ -6,6 +6,7 @@ mod keychain;
 mod tray;
 mod window;
 
+use offsync_core::apple::AppleMusic;
 use offsync_core::config::Config;
 use offsync_core::config::Store;
 use offsync_core::device::{
@@ -13,6 +14,7 @@ use offsync_core::device::{
 };
 use offsync_core::i18n::Msg;
 use offsync_core::known::{Known, Room};
+use offsync_core::links::{Memory, Runner, Service, Start, YouTube};
 use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
 use offsync_core::rip::Rip;
@@ -46,6 +48,8 @@ pub struct App {
     pub session: Session,
     pub rates: Rates,
     pub known: Known,
+    /// What is known of the songs of rules between music services.
+    pub links: Memory,
     pub startup: Startup,
     devices: Mutex<Devices>,
     /// A playlist changed since the last automatic sync.
@@ -85,6 +89,7 @@ impl App {
             session: Session::new(Box::new(keychain::Keychain), &data),
             rates: Rates::default(),
             known: Known::load(data.join("known.json")),
+            links: Memory::load(data.join("links.json")),
             startup: Startup::new(&home, &dirs::config_dir().unwrap_or_default(), program()?),
             devices: Mutex::default(),
             news: AtomicBool::new(false),
@@ -145,7 +150,10 @@ impl App {
         let used = |device: &str, folder: &str, playlist: &str| {
             self.known.filled(device, folder).is_some_and(|f| f.playlist != playlist)
         };
-        let saved = self.store.replace(cfg, |c| c.name_folders(used))?;
+        let saved = self.store.replace(cfg, |c| {
+            c.name_folders(used);
+            c.number_links();
+        })?;
         if saved.as_ref().is_some_and(|c| c.paused) {
             self.state.pause();
         }
@@ -182,6 +190,44 @@ impl App {
         self.look_for_volumes();
     }
 
+    /// Ask a music service. `None` for a name that OffSync does not know.
+    pub fn with_service<T>(
+        &self,
+        service: &str,
+        work: impl FnOnce(&mut dyn Service) -> T,
+    ) -> Option<T> {
+        match service {
+            "apple" => Some(work(&mut AppleMusic::default())),
+            "youtube" => {
+                let mut web = Web::new(&self.session, &self.lang());
+                let pause = Duration::from_millis(400);
+                Some(work(&mut YouTube { web: &mut web, pause }))
+            }
+            _ => None,
+        }
+    }
+
+    /// Bring the target of a rule between music services up to date.
+    pub fn link(&self, id: &str, start: Start) {
+        let cfg = self.store.load();
+        let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return };
+        let runner = Runner { state: &self.state, store: &self.store, memory: &self.links };
+        self.with_service(&link.source.service, |source| {
+            self.with_service(&link.target.service, |target| runner.run(id, start, source, target))
+        });
+    }
+
+    /// Only while the Music app is open: OffSync does not start it by itself.
+    fn follow_links(&self, cfg: &Config) {
+        let due: Vec<_> = cfg.links.iter().filter(|l| l.enabled && l.approved).collect();
+        if due.is_empty() || !AppleMusic::default().is_running() {
+            return;
+        }
+        for link in due {
+            self.link(&link.id, Start::Automatic);
+        }
+    }
+
     /// Things left by an earlier version or before an update of the app.
     fn tidy_up(&self) {
         self.session.take_over_file(&self.env.data.join("cookies.txt"));
@@ -212,9 +258,11 @@ impl App {
         loop {
             let cfg = self.store.load();
             let due = looked.is_none_or(|at| at.elapsed() >= EVERY);
-            if due && cfg.live && !cfg.paused && !cfg.playlists.is_empty() {
+            let any = !cfg.playlists.is_empty() || !cfg.links.is_empty();
+            if due && cfg.live && !cfg.paused && any {
                 looked = Some(Instant::now());
-                if self.download(true) {
+                self.follow_links(&cfg);
+                if !cfg.playlists.is_empty() && self.download(true) {
                     self.news.store(true, Ordering::Relaxed);
                 }
             }
@@ -336,6 +384,11 @@ fn main() {
             commands::close_window,
             commands::quit,
             commands::space,
+            commands::service_playlists,
+            commands::link_matches,
+            commands::link_search,
+            commands::link_choose,
+            commands::link_run,
             commands::remove_rule,
             commands::repair_rule,
             commands::start,

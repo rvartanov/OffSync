@@ -1,7 +1,7 @@
 'use strict';
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['playlists', 'devices', 'settings', 'log'];
+const VIEWS = ['playlists', 'devices', 'services', 'settings', 'log'];
 const RATES = [128, 192, 256, 320]; // 320 is the download as it is
 
 const texts = {};
@@ -500,7 +500,9 @@ async function refresh() {
     const now = await ask('get_config');
     if (now && now.revision !== cfg.revision) { cfg = now; renderSettings(); }
   }
-  const { download, sync } = status;
+  const { download, sync, link } = status;
+  $('job-link').hidden = !link.running;
+  setText($('job-link'), t('job.link', { text: link.progress }));
   for (const [name, job] of [['download', download], ['sync', sync]]) {
     $(`job-${name}`).hidden = !job.running;
     setText($(`job-${name}`), t(`job.${name}`, { text: job.progress }));
@@ -519,6 +521,7 @@ async function refresh() {
   wasSignedIn = status.signed_in;
   renderDevices();
   renderRules();
+  renderLinks();
   measureAll();
 }
 
@@ -533,6 +536,7 @@ function renderAll() {
   renderRules();
   renderStorage();
   renderRemote();
+  renderLinks();
 }
 
 const toggle = (name) => async () => {
@@ -612,4 +616,4 @@ async function init() {
   setInterval(refresh, 2000);
   renderVersions();
 }
-init();
+window.addEventListener('DOMContentLoaded', init);

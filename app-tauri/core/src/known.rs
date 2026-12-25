@@ -45,7 +45,7 @@ fn key(device: &str, folder: &str) -> String {
     format!("{device}/{}", same_name_key(folder))
 }
 
-fn made_up_number() -> String {
+pub fn made_up_number() -> String {
     let mut bytes = [0u8; 8];
     // Without it the number is not saved as a good one, and nothing on a player counts as ours.
     let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));

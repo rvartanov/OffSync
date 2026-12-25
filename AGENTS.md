@@ -57,8 +57,8 @@ cd .. && gitleaks git
 NEUTRAL_NAMES=... python3 tools/check_names.py --base origin/main --source app-tauri/
 ```
 
-The tests use stand-ins for the downloader and the watch. A real download, the sign-in window, the
-Mac build, a USB player and a watch have to be tried on a computer that has them; say in the pull
+The tests use stand-ins for the downloader, the watch and the Music app. A real download, the sign-in window, the
+Mac build, the Music app, changing a playlist on YouTube, a USB player and a watch have to be tried on a computer that has them; say in the pull
 request which of these were not.
 
 ## Where things live
@@ -66,7 +66,8 @@ request which of these were not.
 - `app-tauri/core/`: everything OffSync does, without a window, so that it can be tested. `mirror.rs`
   decides what a sync changes; `usb.rs` and `mtp.rs` carry it out. `rules.rs` removes a rule and
   estimates its size; `older.rs` turns settings of earlier versions into rules; `startup.rs` starts the
-  app at sign-in.
+  app at sign-in. `links.rs` keeps playlists the same between music services, `songs.rs` compares two
+  songs, and `apple.rs` talks to the Music app.
 - `app-tauri/src-tauri/`: the window (`window.rs`), the icon (`tray.rs`), the commands the page can
   call, and the keychain.
 - `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the

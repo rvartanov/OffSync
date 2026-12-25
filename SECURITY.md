@@ -13,7 +13,9 @@ differs.
   the user's account on the computer can use the sign-in, as with a browser. "Sign out" removes it.
 - **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
   cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
-- **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. Nothing goes anywhere
+- **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. For a rule between Apple
+  Music and YouTube Music it searches YouTube for the titles and artists of that playlist, with your
+  sign-in, and changes the playlist that you chose there. Nothing goes anywhere
   else, and there are no statistics.
 - **The log** holds names of playlists and tracks, never cookies or the numbers of devices.
 - **The sign-in window** shows YouTube and cannot call the functions of the app. The app's own page
@@ -21,6 +23,9 @@ differs.
 - **Files.** Names from YouTube are cleaned before they become file names, and programs get them as
   separate arguments, never through a shell. OffSync writes only to the chosen folders and paired
   devices, and removes there only what it put there (README.md says how it knows).
+- **The Music app** (macOS) is asked through `osascript` with fixed scripts; names and numbers go along as
+  arguments, never as a part of a script. macOS asks the user for permission first. OffSync adds songs
+  to, and removes songs from, plain playlists only, never the library itself.
 - **Starting at sign-in** is one file of the user, without administrator rights, and only while the user
   has the switch on. It starts the app itself and nothing else.
 - **A second start** asks the first, through a socket in the app's own private folder, to show its

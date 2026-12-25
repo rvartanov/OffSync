@@ -15,6 +15,7 @@
   <nav class="ds-destinations" data-t-label="nav.label">
     <a href="#playlists" data-t="nav.playlists"></a>
     <a href="#devices" data-t="nav.devices"></a>
+    <a href="#services" data-t="nav.services"></a>
     <a href="#settings" data-t="nav.settings"></a>
     <a href="#log" data-t="nav.log"></a>
   </nav>
@@ -24,6 +25,7 @@
   <div class="jobs__text">
     <p id="job-download" hidden></p>
     <p id="job-sync" hidden></p>
+    <p id="job-link" hidden></p>
     <p id="latest" role="status"></p>
   </div>
   <button type="button" class="ds-btn" id="download"></button>
@@ -62,6 +64,17 @@
     <div id="disks" class="stack"></div>
     <h2 class="ds-section-title" data-t="dev.watches"></h2>
     <div id="watches" class="stack"></div>
+  </section>
+
+  <section id="services" hidden>
+    <p class="ds-hint" data-t="link.how"></p>
+    <p id="links-mac" class="ds-banner ds-banner--warn" data-t="link.only_mac" hidden></p>
+    <p class="ds-hint" id="links-none" data-t="link.none"></p>
+    <div id="links" class="stack"></div>
+    <div class="line gap">
+      <button type="button" class="ds-btn ds-btn--primary" id="link-new" data-t="link.new"></button>
+      <button type="button" class="ds-btn" id="link-stop" data-t="act.stop_link" hidden></button>
+    </div>
   </section>
 
   <section id="settings" hidden>
@@ -172,6 +185,74 @@
   </div>
 </dialog>
 
+<dialog id="link" class="ds-card" aria-labelledby="link-title">
+  <form id="link-form" novalidate>
+    <h2 id="link-title" data-t="link.new"></h2>
+    <div class="ds-form-row">
+      <label class="ds-field"><span class="ds-label" data-t="link.from"></span>
+        <select class="ds-select" id="link-service">
+          <option value="apple" data-t="service.apple"></option>
+          <option value="youtube" data-t="service.youtube"></option>
+        </select></label>
+      <label class="ds-field"><span class="ds-label" data-t="link.playlist"></span>
+        <select class="ds-select" id="link-source"></select></label>
+    </div>
+    <label class="ds-field"><span class="ds-label" id="link-to"></span>
+      <select class="ds-select" id="link-target" aria-labelledby="link-to"></select></label>
+    <p id="link-library" class="ds-hint" data-t="link.library"></p>
+    <label class="ds-check"><input type="checkbox" id="link-remove" aria-describedby="link-remove-hint"><span data-t="link.remove"></span></label>
+    <p id="link-remove-hint" class="ds-hint" data-t="link.remove_hint"></p>
+    <p id="link-note" class="ds-hint" role="status"></p>
+    <p id="link-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div class="line">
+      <button type="submit" class="ds-btn ds-btn--primary" data-t="link.save"></button>
+      <button type="button" class="ds-btn" id="link-cancel" data-t="act.cancel"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="songs" class="ds-card" aria-labelledby="songs-title">
+  <h2 id="songs-title"></h2>
+  <label class="ds-field"><span class="ds-label" data-t="songs.show"></span>
+    <select class="ds-select" id="songs-kind"></select></label>
+  <ul id="songs-list" class="plain"></ul>
+  <div class="line">
+    <button type="button" class="ds-btn ds-btn--primary" id="songs-apply"></button>
+    <button type="button" class="ds-btn" id="songs-close" data-t="act.close"></button>
+  </div>
+</dialog>
+
+<dialog id="pick" class="ds-card" aria-labelledby="pick-title">
+  <h2 id="pick-title" data-t="pick.title"></h2>
+  <p id="pick-song" class="name"></p>
+  <form id="pick-search" class="line">
+    <label class="ds-field grow"><span class="ds-label" data-t="pick.search"></span>
+      <input class="ds-input" id="pick-text" type="search" autocomplete="off"></label>
+    <button type="submit" class="ds-btn" id="pick-go" data-t="pick.go"></button>
+  </form>
+  <form id="pick-form">
+    <fieldset class="choices">
+      <legend class="ds-label" data-t="pick.offers"></legend>
+      <ul id="pick-offers" class="plain"></ul>
+    </fieldset>
+    <p class="ds-hint" data-t="pick.replaced"></p>
+    <p id="pick-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div class="line">
+      <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
+      <button type="button" class="ds-btn" id="pick-cancel" data-t="act.cancel"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="unlink" class="ds-card" aria-labelledby="unlink-title">
+  <h2 id="unlink-title"></h2>
+  <p data-t="link.delete_text"></p>
+  <div class="line">
+    <button type="button" class="ds-btn" id="unlink-go" data-t="remove.go"></button>
+    <button type="button" class="ds-btn" id="unlink-cancel" data-t="act.cancel"></button>
+  </div>
+</dialog>
+
 <dialog id="background" class="ds-card" aria-labelledby="background-title">
   <h2 id="background-title" data-t="background.title"></h2>
   <p data-t="background.text"></p>
@@ -181,5 +262,6 @@
   </div>
 </dialog>
 <script src="app.js"></script>
+<script src="services.js"></script>
 </body>
 </html>

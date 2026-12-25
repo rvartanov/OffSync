@@ -40,9 +40,18 @@ function core() {
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
     ],
     playlists: [rule('PL-1', '<b>Calm</b>', 'mass:U-1')],
+    links: [{ id: 'l1', enabled: true, approved: false, remove: false,
+      source: { service: 'apple', id: 'A1', name: '<i>Run</i>' }, target: { service: 'youtube', id: '', name: '<i>Run</i>' } }],
   };
+  const song = (id, title, artist, seconds) => ({ id, title, artist, album: '', seconds });
+  w.matches = [
+    { song: song('a1', 'One', 'Band', 100), at: 0, pick: song('y1', 'One', 'Band', 101), skip: false, offers: [] },
+    { song: song('a2', '<b>Two</b>', 'Band', 100), at: 1, pick: null, skip: false, offers: [{ song: song('y2', 'Two (Live)', 'Band', 180), sure: 'doubtful' }] },
+    { song: song('a3', 'Three', 'Band', 100), at: 2, pick: null, skip: false, offers: [] },
+  ];
   w.state = {
-    signed_in: true, download: { running: false, progress: '' }, sync: { running: false, progress: '' },
+    signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, open: 1, missing: 1, skipped: 0 } },
+    download: { running: false, progress: '' }, sync: { running: false, progress: '' },
     log: ['01-01-2030 10:00  <i>made up</i>'], watch_error: null, broken: [],
     paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: null }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
@@ -60,7 +69,7 @@ function core() {
     set_config: ({ cfg }) => {
       if (w.refuse) throw 'Opslaan is niet gelukt.';
       if (cfg.revision !== w.cfg.revision) throw 'save.stale';
-      w.cfg = { ...cfg, revision: cfg.revision + 1 };
+      w.cfg = { ...cfg, revision: cfg.revision + 1, links: (cfg.links || []).map((l, i) => ({ ...l, id: l.id || `new-${i}` })) };
       return w.cfg;
     },
     // Made up: a song takes a thousand times the bitrate in bytes, times ten.
@@ -76,6 +85,16 @@ function core() {
     },
     fetch_playlists: () => [{ id: 'PL-1', title: '<b>Calm</b>', count: 12 }, { id: 'PL-2', title: 'Run/Fast', count: 600 }],
     list_folders: ({ path: p }) => ({ path: p, parent: '/', folders: [{ name: 'Sub', path: `${p}/Sub`, tracks: 3 }] }),
+    service_playlists: ({ service }) => (service === 'apple'
+      ? [{ id: 'A1', title: '<i>Run</i>', writable: true }, { id: 'A2', title: 'Smart', writable: false }]
+      : [{ id: 'PL-1', title: 'Calm', writable: true }, { id: 'RD-1', title: 'Mix', writable: false }]),
+    link_matches: () => w.matches,
+    link_search: ({ text }) => [song('y9', `Found ${text}`, 'Band', 99)],
+    link_choose: ({ song: id, pick }) => {
+      const m = w.matches.find((x) => x.song.id === id);
+      Object.assign(m, { pick, skip: !pick });
+      return null;
+    },
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
     check_updates: () => ['made up'], pick_folder: () => null,
   };
@@ -208,7 +227,7 @@ test('another bitrate asks what to do with the music that is there', async () =>
 
 test('the room on the devices is always visible', async () => {
   const page = await open();
-  for (const view of ['playlists', 'devices', 'settings', 'log']) {
+  for (const view of ['playlists', 'devices', 'services', 'settings', 'log']) {
     await go(page, view);
     await page.locator('#storage').getByText('3 GB gebruikt, 1 GB vrij').waitFor();
   }
@@ -249,6 +268,61 @@ test('closing the window explains once that OffSync goes on', async () => {
   await page.evaluate(() => window.sayBackground());
   await page.getByRole('dialog', { name: 'OffSync blijft werken' }).getByRole('button', { name: 'Venster sluiten' }).click();
   assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'close_window')));
+  await page.close();
+});
+
+test('songs between services are checked before anything is added', async () => {
+  const page = await open();
+  await go(page, 'services');
+  const card = page.locator('#links .ds-card');
+  assert.match(await card.textContent(), /Apple Music: <i>Run<\/i> → YouTube Music/);
+  assert.match(await card.textContent(), /Nog niet akkoord/);
+  await card.getByRole('button', { name: /^Nummers bekijken/ }).click();
+  const songs = page.getByRole('dialog', { name: 'Nummers van <i>Run</i>' });
+  await songs.getByRole('button', { name: 'Kiezen: <b>Two</b> – Band' }).click();
+  const pick = page.getByRole('dialog', { name: 'Welk nummer is dit?' });
+  await pick.getByText('twijfel').waitFor();
+  await pick.getByRole('button', { name: 'Opslaan' }).click();
+  await pick.getByText('Kies een nummer.').waitFor();
+  await pick.getByLabel('Zelf zoeken').fill('two');
+  await pick.getByRole('button', { name: 'Zoeken' }).click();
+  await pick.getByLabel(/Found two/).check();
+  await pick.getByRole('button', { name: 'Opslaan' }).click();
+  await songs.getByLabel('Laat zien').selectOption('found');
+  await songs.getByText(/Found two/).waitFor();
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c[0] === 'link_run'))));
+  await songs.getByRole('button', { name: 'Akkoord en toevoegen' }).click();
+  assert.deepEqual(await page.evaluate(() => window.calls.find((c) => c[0] === 'link_run')[1]), { id: 'l1', apply: true });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a new rule between services only looks up the songs', async () => {
+  const page = await open();
+  await go(page, 'services');
+  await page.locator('#link-new').click();
+  const dialog = page.getByRole('dialog', { name: 'Regel maken' });
+  await dialog.getByLabel('Van').selectOption('youtube');
+  await dialog.getByRole('button', { name: 'Nummers opzoeken' }).click();
+  await dialog.getByRole('alert').waitFor();
+  await dialog.locator('#link-source').selectOption('PL-1');
+  // A list that fills itself cannot be a target.
+  assert.deepEqual(await dialog.locator('#link-target option').allTextContents(), ['Nieuwe playlist: Calm', '<i>Run</i>']);
+  await dialog.getByText(/alleen nummers toevoegen die al in je bibliotheek/).waitFor();
+  await dialog.getByRole('button', { name: 'Nummers opzoeken' }).click();
+  await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
+  assert.equal(await page.evaluate(() => window.calls.find((c) => c[0] === 'link_run')[1].apply), false);
+  const made = await page.evaluate(() => window.cfg.links[1]);
+  assert.deepEqual([made.remove, made.approved, made.target.service, made.target.id], [false, false, 'apple', '']);
+  await page.close();
+});
+
+test('without a Mac the page says that this part does not work', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.state.apple = false; });
+  await go(page, 'services');
+  await page.getByText(/werkt alleen op een Mac/).waitFor();
+  assert.equal(await page.locator('#link-new').isVisible(), false);
   await page.close();
 });
 
@@ -294,11 +368,11 @@ test('a running task can be stopped, in English too', async () => {
   await page.close();
 });
 
-const dialogs = ['folder', 'rule', 'remove', 'rate', 'background'];
+const dialogs = ['folder', 'rule', 'remove', 'rate', 'background', 'link', 'songs', 'pick', 'unlink'];
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
-    for (const view of ['playlists', 'devices', 'settings', 'log', 'folder', 'rule', 'remove', 'rate', 'background']) {
+    for (const view of ['playlists', 'devices', 'services', 'settings', 'log', ...dialogs]) {
       if (view === 'folder') {
         await go(page, 'settings');
         await page.getByRole('button', { name: 'Bladeren…', exact: true }).click();
@@ -306,6 +380,12 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
       } else if (view === 'rule' || view === 'remove') {
         await go(page, 'playlists');
         await page.getByRole('button', { name: view === 'rule' ? /^Wijzigen/ : /^Verwijderen/ }).click();
+        await page.locator(`#${view}`).waitFor();
+      } else if (['link', 'songs', 'pick', 'unlink'].includes(view)) {
+        await go(page, 'services');
+        const names = { link: 'Regel maken', songs: /^Nummers bekijken/, pick: /^Nummers bekijken/, unlink: /^Verwijderen/ };
+        await page.locator('#services').getByRole('button', { name: names[view] }).click();
+        if (view === 'pick') await page.getByRole('button', { name: /^Kiezen/ }).first().click();
         await page.locator(`#${view}`).waitFor();
       } else if (view === 'background') {
         await page.evaluate(() => window.sayBackground());
@@ -324,6 +404,8 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(wide <= 0, `${view} is ${wide} px too wide`);
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${width}-${view}.png`), fullPage: !dialogs.includes(view) });
+      // Escape in a search field empties that field first.
+      if (view === 'pick') await page.locator('#pick-cancel').click();
       if (dialogs.includes(view)) await page.keyboard.press('Escape');
     }
     assert.deepEqual(page.errors, []);

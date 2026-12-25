@@ -1,0 +1,366 @@
+//! Playlists of Apple Music, through the Music app of macOS. OffSync asks it with small scripts; every
+//! name and number goes along as an argument and never as a part of a script. The app knows only the
+//! user's own library, so only songs that are in it can be added to a playlist.
+
+use crate::i18n::Msg;
+use crate::links::{Added, Item, Listing, Playlist, Service};
+use crate::proc::run;
+use crate::songs::{judge, Song};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Between the lists, and between the values of a list. Neither is in a title.
+const LIST: char = '\u{1f}';
+const VALUE: char = '\u{1e}';
+/// The first time, macOS asks the user whether OffSync may use the Music app.
+const LIMIT: Duration = Duration::from_secs(600);
+
+/// `fields`, a list of lists, as one text. The first argument is a word of OffSync, so that a name that
+/// starts with "-" is never an option.
+macro_rules! script {
+    ($ask:literal) => {
+        concat!(
+            "on run argv\nset argv to rest of argv\n",
+            "set fields to {}\nwith timeout of 600 seconds\ntell application \"Music\"\n",
+            $ask,
+            "\nend tell\nend timeout\nset answer to \"\"\nrepeat with part in fields\n",
+            "set AppleScript's text item delimiters to character id 30\n",
+            "set joined to (contents of part) as text\n",
+            "set AppleScript's text item delimiters to \"\"\n",
+            "set answer to answer & joined & (character id 31)\nend repeat\nreturn answer\nend run\n"
+        )
+    };
+}
+
+const RUNNING: &str = "return application \"Music\" is running";
+const PLAYLISTS: &str = script!(
+    "set own to (every user playlist whose special kind is none)
+repeat with p in own
+set end of fields to {persistent ID of p, name of p, smart of p}
+end repeat
+try
+repeat with p in (every subscription playlist)
+set end of fields to {persistent ID of p, name of p, true}
+end repeat
+end try"
+);
+const SONGS: &str = script!(
+    "set theId to item 1 of argv
+if theId is \"library\" then
+set p to library playlist 1
+else
+set p to first playlist whose persistent ID is theId
+end if
+set howMany to count of tracks of p
+if howMany > 0 then
+set fields to {{howMany}, persistent ID of every track of p, name of every track of p, artist of every track of p, album of every track of p, duration of every track of p}
+else
+set fields to {{0}}
+end if"
+);
+const CREATE: &str = script!(
+    "set theName to item 1 of argv
+set p to make new user playlist with properties {name:theName}
+set fields to {{persistent ID of p}}"
+);
+/// Never the library itself or a list that fills itself. Says what was added, what is not in the library
+/// any more, and the error that ended it.
+const ADD: &str = script!(
+    "set theId to item 1 of argv
+set theTracks to rest of argv
+set p to first user playlist whose persistent ID is theId
+if smart of p or special kind of p is not none then error \"not a plain playlist\" number 1001
+set added to {}
+set absent to {}
+set problem to 0
+repeat with t in theTracks
+set trackId to contents of t
+try
+if (count of (every track of library playlist 1 whose persistent ID is trackId)) is 0 then
+set end of absent to trackId
+else
+duplicate (first track of library playlist 1 whose persistent ID is trackId) to p
+set end of added to trackId
+end if
+on error number n
+if n is -1728 then
+set end of absent to trackId
+else
+set problem to n
+exit repeat
+end if
+end try
+end repeat
+set fields to {added, absent, {problem}}"
+);
+const REMOVE: &str = script!(
+    "set theId to item 1 of argv
+set theTracks to rest of argv
+set p to first user playlist whose persistent ID is theId
+if smart of p or special kind of p is not none then error \"not a plain playlist\" number 1001
+repeat with t in theTracks
+set trackId to contents of t
+delete (first track of p whose persistent ID is trackId)
+end repeat"
+);
+
+pub struct AppleMusic {
+    exe: PathBuf,
+    library: Option<Vec<Song>>,
+}
+
+impl Default for AppleMusic {
+    fn default() -> Self {
+        Self::with("/usr/bin/osascript".into())
+    }
+}
+
+fn is_number(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn numbers<'a>(ids: impl Iterator<Item = &'a String>) -> Result<Vec<&'a str>, Msg> {
+    ids.map(|id| is_number(id).then_some(id.as_str())).collect::<Option<_>>().ok_or_else(odd)
+}
+
+fn odd() -> Msg {
+    Msg::new("apple.unexpected")
+}
+
+fn problem(number: &str) -> Msg {
+    match number {
+        "-1743" => Msg::new("apple.not_allowed"),
+        "-1728" | "-1719" => Msg::new("apple.gone"),
+        "1001" => Msg::new("link.not_plain"),
+        n => Msg::new("apple.failed").with("code", if n.len() < 8 { n } else { "?" }),
+    }
+}
+
+/// "215.3" or "215,3", as the language of the computer writes it.
+fn seconds(text: &str) -> Option<u32> {
+    let n: f64 = text.replace(',', ".").parse().ok()?;
+    (n > 0.0 && n < 1e6).then_some(n.round() as u32)
+}
+
+impl AppleMusic {
+    pub fn with(exe: PathBuf) -> Self {
+        AppleMusic { exe, library: None }
+    }
+
+    /// Does this computer have it?
+    pub fn is_there(&self) -> bool {
+        self.exe.exists()
+    }
+
+    /// Looking does not start the Music app; every other question does.
+    pub fn is_running(&self) -> bool {
+        let r = run(&self.exe, &["-e", RUNNING], Duration::from_secs(20));
+        r.ok && r.out.trim() == "true"
+    }
+
+    fn ask(&self, script: &str, args: &[&str]) -> Result<Vec<Vec<String>>, Msg> {
+        if !self.is_there() {
+            return Err(Msg::new("apple.only_mac"));
+        }
+        let r = run(Path::new(&self.exe), &[&["-e", script, "offsync"], args].concat(), LIMIT);
+        if !r.ok {
+            // The error can hold names, so only its number counts.
+            let number = r.err.trim_end().rsplit_once('(').map(|(_, n)| n.trim_end_matches(')'));
+            return Err(problem(number.unwrap_or("?")));
+        }
+        let text = r.out.strip_suffix('\n').unwrap_or(&r.out);
+        let mut lists: Vec<&str> = text.split(LIST).collect();
+        // Every list ends with the mark; without it the answer was cut off.
+        if lists.pop() != Some("") {
+            return Err(odd());
+        }
+        let value = |v: &str| if v == "missing value" { String::new() } else { v.to_string() };
+        Ok(lists.iter().map(|l| l.split(VALUE).map(value).collect()).collect())
+    }
+
+    fn read(&self, playlist: &str) -> Result<Vec<Song>, Msg> {
+        let lists = self.ask(SONGS, &[playlist])?;
+        let count: usize = lists.first().and_then(|l| l.first()?.parse().ok()).ok_or_else(odd)?;
+        if count == 0 {
+            return Ok(vec![]);
+        }
+        let [_, ids, titles, artists, albums, lengths] = &lists[..] else {
+            return Err(odd());
+        };
+        // The playlist changed while it was read, or a part is missing.
+        if [ids, titles, artists, albums, lengths].iter().any(|l| l.len() != count) {
+            return Err(Msg::new("apple.incomplete"));
+        }
+        numbers(ids.iter())?;
+        Ok((0..count)
+            .map(|i| Song {
+                id: ids[i].clone(),
+                title: titles[i].clone(),
+                artist: artists[i].clone(),
+                album: albums[i].clone(),
+                seconds: seconds(&lengths[i]),
+            })
+            .collect())
+    }
+
+    /// Read once: it can be large.
+    fn library(&mut self) -> Result<&[Song], Msg> {
+        if self.library.is_none() {
+            self.library = Some(self.read("library")?);
+        }
+        Ok(self.library.as_deref().unwrap_or_default())
+    }
+}
+
+impl Service for AppleMusic {
+    fn playlists(&mut self) -> Result<Vec<Playlist>, Msg> {
+        let mut list = Vec::new();
+        for p in self.ask(PLAYLISTS, &[])? {
+            let [id, title, fixed] = &p[..] else { return Err(odd()) };
+            numbers(std::iter::once(id))?;
+            list.push(Playlist {
+                id: id.clone(),
+                title: title.clone(),
+                writable: fixed == "false",
+            });
+        }
+        list.sort_by_key(|p| (p.title.to_lowercase(), p.id.clone()));
+        Ok(list)
+    }
+
+    fn songs(&mut self, playlist: &str) -> Result<Listing, Msg> {
+        numbers(std::iter::once(&playlist.to_string()))?;
+        let songs = self.read(playlist)?;
+        let items = songs.into_iter().map(|s| Item { handle: s.id.clone(), song: s }).collect();
+        Ok(Listing { items, unplayable: vec![] })
+    }
+
+    fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
+        Ok(self.library()?.iter().filter(|s| judge(song, s).is_some()).cloned().collect())
+    }
+
+    fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg> {
+        let words = crate::files::normalize(text);
+        let has = |s: &&Song| {
+            let all = crate::files::normalize(&format!("{} {} {}", s.title, s.artist, s.album));
+            words.split(' ').all(|w| all.contains(w))
+        };
+        Ok(self.library()?.iter().filter(has).take(20).cloned().collect())
+    }
+
+    fn create(&mut self, name: &str) -> Result<String, Msg> {
+        let id = self.ask(CREATE, &[name])?.concat().pop().ok_or_else(odd)?;
+        numbers(std::iter::once(&id))?;
+        Ok(id)
+    }
+
+    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg> {
+        let list = playlist.to_string();
+        let lists = self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?)?;
+        let [done, gone, code] = &lists[..] else { return Err(odd()) };
+        let asked = |l: &Vec<String>| l.iter().filter(|i| songs.contains(i)).cloned().collect();
+        let code = code.concat();
+        Ok(Added {
+            done: asked(done),
+            gone: asked(gone),
+            error: (code != "0").then(|| problem(&code)),
+        })
+    }
+
+    fn remove(&mut self, playlist: &str, items: &[Item]) -> Result<(), Msg> {
+        let list = playlist.to_string();
+        let handles = items.iter().map(|i| &i.handle);
+        self.ask(REMOVE, &numbers(std::iter::once(&list).chain(handles))?).map(|_| ())
+    }
+
+    /// Looking again costs nothing, and the library grows.
+    fn look_again_after(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A made-up Music app: answers with a file, and keeps what it was asked.
+    fn music(dir: &Path, answer: &str, code: i32) -> AppleMusic {
+        let exe = dir.join("osascript");
+        fs::write(dir.join("answer"), answer).unwrap();
+        let script = format!(
+            "#!/bin/sh\nshift 3\nprintf '%s\\n' \"$@\" >> '{0}/asked'\n\
+             if [ {code} != 0 ]; then cat '{0}/answer' >&2; exit 1; fi\ncat '{0}/answer'\n",
+            dir.display()
+        );
+        fs::write(&exe, script).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        AppleMusic::with(exe)
+    }
+    const A: &str = "00000000000000AA";
+    const B: &str = "00000000000000BB";
+
+    #[test]
+    fn a_playlist_is_read_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = format!(
+            "2\u{1f}{A}\u{1e}{B}\u{1f}One\u{1e}Two, or \"$(x)\"\u{1f}Band\u{1e}missing value\u{1f}\u{1e}Album\u{1f}215,3\u{1e}1.0E+2\u{1f}\n"
+        );
+        let songs = music(dir.path(), &good, 0).songs(A).unwrap().items;
+        assert_eq!(songs[0].song.seconds, Some(215));
+        assert_eq!(
+            (songs[1].song.title.as_str(), songs[1].song.artist.as_str()),
+            ("Two, or \"$(x)\"", "")
+        );
+        assert_eq!(songs[1].song.seconds, Some(100));
+        for (bad, key) in [
+            (good.replacen('2', "3", 1), "apple.incomplete"),
+            (good.trim_end_matches(['\n', '\u{1f}']).to_string(), "apple.unexpected"),
+            (good.replace(A, "x"), "apple.unexpected"),
+            (String::new(), "apple.unexpected"),
+        ] {
+            assert_eq!(music(dir.path(), &bad, 0).songs(A).unwrap_err().key, key);
+        }
+        assert!(music(dir.path(), "0\u{1f}\n", 0).songs(A).unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn errors_say_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        for (err, key) in [
+            (
+                "1:2: execution error: Not authorized to send Apple events to Music. (-1743)\n",
+                "apple.not_allowed",
+            ),
+            ("execution error: Can’t get playlist \"Secret (1)\". (-1728)", "apple.gone"),
+            ("something else", "apple.failed"),
+        ] {
+            let got = music(dir.path(), err, 1).songs(A).unwrap_err();
+            assert_eq!(got.key, key);
+            assert!(!got.text("en").contains("Secret"));
+        }
+        let none = AppleMusic::with(dir.path().join("none")).playlists();
+        assert_eq!(none.unwrap_err().key, "apple.only_mac");
+    }
+
+    #[test]
+    fn names_are_arguments_and_only_numbers_name_a_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = music(dir.path(), &format!("{A}\u{1f}\n"), 0);
+        assert_eq!(app.create("Run \" & quit").unwrap(), A);
+        assert!(app.add(A, &["x\" & quit".into()]).is_err());
+        let asked = fs::read_to_string(dir.path().join("asked")).unwrap();
+        assert_eq!(asked, format!("Run \" & quit\n"));
+        let mut app = music(dir.path(), &format!("{A}\u{1f}{B}\u{1f}-1743\u{1f}\n"), 0);
+        let got = app.add(A, &[A.into(), B.into()]).unwrap();
+        assert_eq!((&got.done[..], &got.gone[..]), (&[A.to_string()][..], &[B.to_string()][..]));
+        assert_eq!(got.error.unwrap().key, "apple.not_allowed");
+        let mut app = music(dir.path(), "\u{1f}\u{1f}0\u{1f}\n", 0);
+        let got = app.add(A, &[B.into()]).unwrap();
+        assert!(got.done.is_empty() && got.gone.is_empty() && got.error.is_none());
+        let lists = format!("{A}\u{1e}Mine\u{1e}false\u{1f}{B}\u{1e}Best of\u{1e}true\u{1f}\n");
+        let lists = music(dir.path(), &lists, 0).playlists().unwrap();
+        assert_eq!(lists.iter().map(|p| p.writable).collect::<Vec<_>>(), [false, true]);
+    }
+}

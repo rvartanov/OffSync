@@ -1,6 +1,7 @@
 //! Settings, one JSON file for this user.
 
 use crate::files::{relative_folder, same_name_key, sanitize, write_private};
+use crate::known::made_up_number;
 use crate::older;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -86,6 +87,45 @@ impl Device {
     }
 }
 
+/// A playlist at a music service.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct End {
+    /// `apple` or `youtube`.
+    pub service: String,
+    /// Empty for a target that OffSync still has to make.
+    pub id: String,
+    pub name: String,
+}
+
+/// Keep a playlist of one music service the same on another.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Link {
+    /// OffSync gives it. What is known of the songs is kept under it.
+    pub id: String,
+    pub source: End,
+    pub target: End,
+    pub enabled: bool,
+    /// The user saw the songs and agreed. Before that nothing is written.
+    pub approved: bool,
+    /// Take songs that left the source out of the target, when OffSync put them there.
+    pub remove: bool,
+}
+
+impl Default for Link {
+    fn default() -> Self {
+        Link {
+            id: String::new(),
+            source: End::default(),
+            target: End::default(),
+            enabled: true,
+            approved: false,
+            remove: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -103,6 +143,8 @@ pub struct Config {
     pub told_background: bool,
     pub devices: Vec<Device>,
     pub playlists: Vec<Rule>,
+    /// Between music services.
+    pub links: Vec<Link>,
 }
 
 impl Default for Config {
@@ -118,6 +160,7 @@ impl Default for Config {
             told_background: false,
             devices: vec![],
             playlists: vec![],
+            links: vec![],
         }
     }
 }
@@ -147,6 +190,13 @@ impl Config {
             d.bitrate = d.bitrate.clamp(64, ORIGINAL);
         }
         self
+    }
+
+    /// Give each new rule between services its number.
+    pub fn number_links(&mut self) {
+        for link in self.links.iter_mut().filter(|l| l.id.is_empty()) {
+            link.id = made_up_number();
+        }
     }
 
     /// Give each new rule its folders. `used(device, folder, playlist)`: music of another playlist

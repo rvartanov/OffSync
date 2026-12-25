@@ -41,6 +41,30 @@ After that:
   Start OffSync once more to open the window; "Quit OffSync" is in Settings too.
 - Close Garmin Express before you sync a watch: only one program can use it at a time.
 
+## Between Apple Music and YouTube Music
+
+On a Mac, Services keeps a playlist of one service the same on the other. OffSync uses the Music app of
+the Mac for this, so it needs no extra account. On Linux this part does not work, and says so.
+
+1. **Make a rule:** choose the playlist that leads and the playlist that follows, or let OffSync make a
+   new one (on YouTube only you can see it). macOS asks once whether OffSync may use the Music app.
+2. **Check the songs.** OffSync looks up every song by title, artist and length. A certain match is
+   filled in; when in doubt it shows what it can be and you choose, search yourself or skip the song. You can
+   change any match later. Songs that were not found stay visible.
+3. **Agree and add.** Only now OffSync changes the other playlist. After that it follows by itself, every
+   15 minutes, as long as the Music app is open: OffSync does not start the Music app by itself. "Pause
+   automatic sync" stops this too.
+
+- Each rule goes one way. Songs that leave the first playlist stay in the second, unless you switch
+  removal on for that rule. Then OffSync takes out only songs that it added itself.
+- If most of those songs leave the first playlist at once, OffSync asks you first.
+- If you replace a match, OffSync takes the song that it added before out of the playlist again.
+- Songs that you take out of the second playlist yourself are not put back.
+- When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and
+  the rule says why.
+- To Apple Music, OffSync can only add songs that are already in your library: the Music app offers no
+  way to add others. Add a song to your library and OffSync finds it the next time.
+
 ## What it removes, and what it leaves alone
 
 - On a device, OffSync removes or replaces only music that it put there itself. Other music stays,
@@ -65,6 +89,7 @@ After that:
 |---|---|---|
 | Music | `~/Music/OffSync` (Settings) | the same |
 | Settings (`config.json`) | `~/Library/Application Support/OffSync` | `~/.local/share/offsync` |
+| Songs of rules between services | `links.json` in the same folder | the same |
 | Log | `~/Library/Logs/offsync.log` | `~/.local/share/offsync/offsync.log` |
 | Start at sign-in | `~/Library/LaunchAgents/nl.megavibe.offsync.start.plist` | `~/.config/autostart/offsync.desktop` |
 | Sign-in | Keychain, `nl.megavibe.offsync` | the keyring of the desktop |
