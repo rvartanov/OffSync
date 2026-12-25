@@ -104,6 +104,7 @@ function showView() {
   $('title').textContent = t(`nav.${now}`);
   if (now === 'settings') renderStartup();
   if (now === 'devices' && !looked) { looked = true; findDevices(); }
+  renderStorage();
 }
 
 // ---------- Room ----------
@@ -164,27 +165,49 @@ async function measureAll() {
   try { space = await measure(cfg); } catch { return; }
   renderStorage();
   renderRules();
+  if (status) renderDevices();
 }
+const isOn = (dev) => {
+  const i = cfg.devices.findIndex((d) => keyOf(d) === keyOf(dev));
+  return Boolean(status && status.paired[i] && status.paired[i].connected);
+};
+/** The room on a device, as it is now or as it was when it was last connected. */
+function roomBar(dev, on) {
+  const key = keyOf(dev);
+  const room = roomOf(key);
+  const parts = [];
+  if (room) {
+    const text = t(on ? 'room.used' : 'room.last', { used: size(room.total - room.free), free: size(room.free) });
+    parts.push(el('meter', { min: 0, max: room.total, value: room.total - room.free, 'aria-label': `${dev.name}: ${text}` }),
+      el('p', { className: 'ds-hint', textContent: text }));
+  }
+  const s = space.find((x) => x.device === key);
+  // Halfway a sync a part of the music is there already.
+  if (s && s.rules.length && !status.sync.running) {
+    const note = el('p');
+    sayRoom(note, key, space);
+    parts.push(note);
+  }
+  return parts;
+}
+/** In its place, so that a change of the room leaves the rest of the card alone. */
+function renderRooms() {
+  document.querySelectorAll('#paired .room').forEach((node) => {
+    const dev = deviceOf(node.dataset.device);
+    const now = dev ? roomBar(dev, isOn(dev)) : [];
+    if (node.innerHTML !== now.map((n) => n.outerHTML).join('')) node.replaceChildren(...now);
+  });
+  status.volumes.forEach((v, i) => {
+    const node = $('disks').querySelectorAll('.ds-hint')[i];
+    if (node) setText(node, free(v.free));
+  });
+}
+/** At the bottom of the other tabs: only what is connected. */
 function renderStorage() {
-  $('storage-list').replaceChildren(...(cfg.devices.length ? cfg.devices.map((dev, i) => {
-    const key = keyOf(dev);
-    const room = roomOf(key);
-    const on = Boolean(status && status.paired[i] && status.paired[i].connected);
-    const card = el('div', { className: 'ds-card' },
-      el('div', { className: 'name', textContent: dev.name }), connectedMark(on));
-    if (room) {
-      const text = t('room.used', { used: size(room.total - room.free), free: size(room.free) });
-      card.append(el('meter', { min: 0, max: room.total, value: room.total - room.free, 'aria-label': `${dev.name}: ${text}` }),
-        el('p', { className: 'ds-hint', textContent: text }));
-    }
-    const s = space.find((x) => x.device === key);
-    if (s && s.rules.length) {
-      const note = el('p');
-      sayRoom(note, key, space);
-      card.append(note);
-    }
-    return card;
-  }) : [el('p', { className: 'ds-hint', textContent: t('dev.none') })]));
+  const here = cfg.devices.filter(isOn);
+  $('storage').hidden = here.length === 0 || view() === 'devices';
+  $('storage-list').replaceChildren(...here.map((dev) => el('div', { className: 'ds-card' },
+    el('div', { className: 'name', textContent: dev.name }), connectedMark(true), ...roomBar(dev, true))));
 }
 const connectedMark = (on) => el('span', {},
   el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
@@ -428,6 +451,16 @@ function deviceCard(dev, on) {
   rate.onchange = () => openRate(key, rate);
   const switches = [check('enabled', 'dev.use'), check('auto_sync', 'dev.auto_sync')];
   if (dev.kind !== 'mtp') switches.push(check('auto_eject', 'dev.auto_eject'));
+  const end = [];
+  if (on && dev.kind === 'mtp') end.push(el('p', { className: 'ds-hint', textContent: t('eject.watch') }));
+  if (on && dev.kind !== 'mtp') {
+    end.push(el('div', { className: 'line gap' }, button(t('eject.do'), (e) => busy(e.target, 'eject.busy', () => eject(key, false)),
+      { 'aria-label': `${t('eject.do')}: ${dev.name}` })));
+  }
+  const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${dev.name}` });
+  bar.dataset.device = key;
+  const roomHere = el('div', { className: 'room' });
+  roomHere.dataset.device = key;
   return el('div', { className: 'ds-card' },
     el('div', { className: 'line' },
       el('div', { className: 'grow' }, el('h3', { className: 'name', textContent: dev.name }),
@@ -439,18 +472,43 @@ function deviceCard(dev, on) {
         $('find').focus();
       }, { 'aria-label': `${t('dev.unpair')}: ${dev.name}` })),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
-    ...switches);
+    ...switches, roomHere, bar, ...end);
+}
+let ejecting = null;
+async function eject(key, stop) {
+  try {
+    await invoke('eject_device', { device: key, stop });
+    problem('');
+  } catch (e) {
+    if (String(e) !== 'dev.sync_busy') { problem(t(String(e))); } else {
+      ejecting = key;
+      $('eject-title').textContent = t('eject.title', { name: deviceOf(key).name });
+      $('eject').showModal();
+    }
+  }
+  await refresh();
+}
+/** How far the copying is, at the top and at the device itself. */
+function renderBars() {
+  const { device, done, of, running } = status.sync;
+  for (const bar of [$('job-bar'), ...document.querySelectorAll('#paired progress')]) {
+    bar.hidden = !(running && of > 0 && (bar.id === 'job-bar' || bar.dataset.device === device));
+    if (!bar.hidden) { bar.max = of; bar.value = done; }
+  }
 }
 let drawn = '';
 function renderDevices() {
   // Drawn again only after a change, so that a button keeps the focus.
-  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes, status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
-  if (now === drawn) return;
+  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes.map((v) => [v.name, v.uuid]),
+    status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
+  if (now === drawn) { renderRooms(); renderBars(); return; }
   drawn = now;
+  const focus = $('paired').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
   const hint = (key) => el('p', { className: 'ds-hint', textContent: t(key) });
   $('paired').replaceChildren(...(cfg.devices.length
     ? cfg.devices.map((dev, i) => deviceCard(dev, Boolean(status.paired[i] && status.paired[i].connected)))
     : [hint('dev.none')]));
+  if (focus) [...$('paired').querySelectorAll('[aria-label]')].filter((n) => n.getAttribute('aria-label') === focus).slice(0, 1).forEach((n) => n.focus());
   $('disks').replaceChildren(...(status.volumes.length ? status.volumes.map((v) => row(v.name, free(v.free),
     pairButton({ kind: 'mass', name: v.name, uuid: v.uuid, serial: '' }, 'dev.pair_player'))) : [hint('dev.no_disk')]));
   const w = status.watch;
@@ -458,6 +516,8 @@ function renderDevices() {
     ? row(w.label, w.free === null ? '' : free(w.free),
       pairButton({ kind: 'mtp', name: w.label, uuid: '', serial: w.serial }, 'dev.pair_watch'))
     : hint(status.watch_error || 'dev.no_watch'));
+  renderRooms();
+  renderBars();
 }
 function findDevices() {
   return busy($('find'), 'dev.finding', async () => { await ask('find_devices'); await refresh(); });
@@ -585,6 +645,16 @@ $('rule-device').onchange = ruleChanged;
 $('rule-cancel').onclick = () => $('rule').close();
 $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();
+$('eject-cancel').onclick = () => $('eject').close();
+$('eject-stop').onclick = () => busy($('eject-stop'), 'eject.stopping', async () => {
+  $('eject-cancel').disabled = true;
+  try { await eject(ejecting, true); } finally {
+    $('eject-cancel').disabled = false;
+    $('eject').close();
+  }
+});
+// Once it is stopping there is no way back.
+$('eject').oncancel = (e) => { if ($('eject-cancel').disabled) e.preventDefault(); };
 $('rate-all').onclick = () => setRate(false);
 $('rate-new').onclick = () => setRate(true);
 $('rate-cancel').onclick = () => $('rate').close();

@@ -59,6 +59,10 @@ pub struct State {
 pub struct JobView {
     pub running: bool,
     pub progress: String,
+    /// While files go to a device: which one, how many are done and how many there are.
+    pub device: String,
+    pub done: usize,
+    pub of: usize,
 }
 
 #[derive(Serialize)]
@@ -156,9 +160,23 @@ impl State {
 
     pub fn view(&self, lang: &str) -> View {
         let s = self.lock();
-        let job = |j: &Job| JobView {
-            running: j.running,
-            progress: j.progress.as_ref().map(|m| m.text(lang)).unwrap_or_default(),
+        let job = |j: &Job| {
+            let value = |name: &str| {
+                let args = j.progress.as_ref().map(|m| &m.args[..]).unwrap_or_default();
+                args.iter().find(|(key, _)| *key == name).map(|(_, v)| v.clone())
+            };
+            let device = value("device").unwrap_or_default();
+            let number = |name: &str| match device.is_empty() {
+                true => 0,
+                false => value(name).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0),
+            };
+            JobView {
+                running: j.running,
+                progress: j.progress.as_ref().map(|m| m.text(lang)).unwrap_or_default(),
+                done: number("at").saturating_sub(1),
+                of: number("of"),
+                device,
+            }
         };
         View {
             broken: s
@@ -340,5 +358,18 @@ mod tests {
         });
         assert!(crashed.is_err());
         assert!(!state.start(Task::Sync).unwrap().cancelled());
+    }
+
+    #[test]
+    fn copying_to_a_device_can_be_followed() {
+        let s = State::new(tempfile::tempdir().unwrap().path().join("x.log"));
+        let running = s.start(Task::Sync).unwrap();
+        running.progress(Msg::new("sync.reading").with("name", "Calm"));
+        let sync = s.view("en").sync;
+        assert_eq!((sync.device.as_str(), sync.done, sync.of), ("", 0, 0));
+        let copying = Msg::new("sync.copying").with("at", 3).with("of", 12);
+        running.progress(copying.with("file", "x").with("device", "mass:U-1"));
+        let sync = s.view("en").sync;
+        assert_eq!((sync.device.as_str(), sync.done, sync.of), ("mass:U-1", 2, 12));
     }
 }

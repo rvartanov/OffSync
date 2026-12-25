@@ -51,9 +51,9 @@ function core() {
   ];
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, open: 1, missing: 1, skipped: 0 } },
-    download: { running: false, progress: '' }, sync: { running: false, progress: '' },
+    download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
     log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [],
-    paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: null }],
+    paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
   };
@@ -95,6 +95,12 @@ function core() {
     link_choose: ({ song: id, pick }) => {
       const m = w.matches.find((x) => x.song.id === id);
       Object.assign(m, { pick, skip: !pick });
+      return null;
+    },
+    eject_device: ({ stop }) => {
+      if (w.state.sync.running && !stop) throw 'dev.sync_busy';
+      if (stop) w.state.sync = { running: false, progress: '', device: '', done: 0, of: 0 };
+      w.state.paired[0].connected = false;
       return null;
     },
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
@@ -235,7 +241,7 @@ test('a changed rule gets a new folder only for another device', async () => {
   await change.click();
   await page.locator('#rule-device').selectOption('Garmin Example');
   await page.getByText('blijft staan. Wil je dat weg hebben?').waitFor();
-  await page.getByText('Sluit Garmin Example aan').waitFor();
+  await page.locator('#rule-room').getByText('vrij op Garmin Example').waitFor();
   await save.click();
   await page.waitForFunction(() => window.cfg.playlists[0].device === 'mtp:1');
   const rule = await page.evaluate(() => window.cfg.playlists[0]);
@@ -292,12 +298,77 @@ test('another bitrate asks what to do with the music that is there', async () =>
   await page.close();
 });
 
-test('the room on the devices is always visible', async () => {
+test('the bottom of the page shows only what is connected, the devices tab the rest too', async () => {
   const page = await open();
-  for (const view of ['playlists', 'devices', 'services', 'settings', 'log']) {
+  for (const view of ['playlists', 'services', 'settings', 'log']) {
     await go(page, view);
     await page.locator('#storage').getByText('3 GB gebruikt, 1 GB vrij').waitFor();
+    assert.equal(await page.locator('#storage').getByText('Garmin Example').count(), 0);
   }
+  // The user takes something off the player.
+  await page.evaluate(() => { window.state.paired[0].room.free = 2e9; });
+  await page.locator('#storage').getByText('2 GB gebruikt, 2 GB vrij').waitFor();
+  await go(page, 'devices');
+  await page.locator('#paired').getByText('2 GB gebruikt, 2 GB vrij').waitFor();
+  await page.locator('#paired').getByText('Laatst gezien: 6 GB gebruikt, 2 GB vrij').waitFor();
+  assert.equal(await page.locator('#storage').isVisible(), false);
+  await page.evaluate(() => { window.state.paired[0].connected = false; });
+  await go(page, 'playlists');
+  await page.waitForFunction(() => document.getElementById('storage').hidden);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a player can be ejected, and during a sync only after a question', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  await page.evaluate(() => { window.state.sync = { running: true, progress: '4 van 10 kopiëren', device: 'mass:U-1', done: 3, of: 10 }; });
+  const bar = page.getByRole('progressbar', { name: 'Voortgang van het kopiëren: PLAYER' });
+  await bar.waitFor();
+  assert.deepEqual(await bar.evaluate((n) => [n.value, n.max]), [3, 10]);
+  assert.equal(await page.locator('#job-bar').isVisible(), true);
+  assert.equal(await page.locator('#paired progress:visible').count(), 1);
+  const eject = page.getByRole('button', { name: 'Uitwerpen: PLAYER' });
+  assert.equal(await page.getByRole('button', { name: /^Uitwerpen/ }).count(), 1);
+  await eject.click();
+  const dialog = page.getByRole('dialog', { name: 'PLAYER uitwerpen?' });
+  await dialog.getByRole('button', { name: 'Doorgaan met syncen' }).click();
+  assert.equal(await page.evaluate(() => window.state.sync.running && window.state.paired[0].connected), true);
+  await eject.click();
+  await dialog.getByRole('button', { name: 'Stoppen en uitwerpen' }).click();
+  await page.waitForFunction(() => !document.getElementById('eject').open);
+  await eject.waitFor({ state: 'detached' });
+  const asked = await page.evaluate(() => window.calls.filter((c) => c[0] === 'eject_device').map((c) => c[1]));
+  assert.deepEqual(asked, [{ device: 'mass:U-1', stop: false }, { device: 'mass:U-1', stop: false }, { device: 'mass:U-1', stop: true }]);
+  assert.equal(await page.locator('#job-bar').isVisible(), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a change of the room leaves the choice that the user is making alone', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  const rate = page.locator('#paired select').first();
+  await rate.focus();
+  await rate.evaluate((n) => { n.dataset.same = 'yes'; });
+  await page.evaluate(() => { window.state.paired[0].room.free = 2e9; window.state.volumes[0].free = 2e9; });
+  await page.locator('#paired').getByText('2 GB gebruikt, 2 GB vrij').waitFor();
+  await page.locator('#disks').getByText('2 GB vrij').waitFor();
+  assert.deepEqual(await rate.evaluate((n) => [n.dataset.same, n === document.activeElement]), ['yes', true]);
+  // Halfway a sync a part is there already, so nothing says whether the rest fits.
+  await page.locator('#paired').getByText('Geschat').first().waitFor();
+  await page.evaluate(() => { window.state.sync = { running: true, progress: 'x', device: 'mass:U-1', done: 1, of: 10 }; });
+  await page.waitForFunction(() => !document.getElementById('paired').textContent.includes('Geschat'));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the devices tab can be refreshed', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  await page.waitForFunction(() => window.calls.filter((c) => c[0] === 'find_devices').length === 1);
+  await page.locator('#devices').getByRole('button', { name: 'Vernieuwen' }).click();
+  await page.waitForFunction(() => window.calls.filter((c) => c[0] === 'find_devices').length === 2);
   await page.close();
 });
 
@@ -465,7 +536,7 @@ test('a running task can be stopped, in English too', async () => {
   const page = await open();
   await go(page, 'settings');
   await page.getByLabel('Taal').selectOption('en');
-  await page.evaluate(() => { window.state.sync = { running: true, progress: '1 of 2' }; });
+  await page.evaluate(() => { window.state.sync = { running: true, progress: '1 of 2', device: '', done: 0, of: 0 }; });
   await page.getByRole('button', { name: 'Stop sync' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'stop').pop());
   assert.deepEqual(last[1], { task: 'sync' });
@@ -473,7 +544,7 @@ test('a running task can be stopped, in English too', async () => {
   await page.close();
 });
 
-const dialogs = ['folder', 'rule', 'remove', 'rate', 'background', 'link', 'songs', 'pick', 'unlink'];
+const dialogs = ['folder', 'rule', 'remove', 'rate', 'eject', 'background', 'link', 'songs', 'pick', 'unlink'];
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
@@ -494,6 +565,11 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
         await page.locator(`#${view}`).waitFor();
       } else if (view === 'background') {
         await page.evaluate(() => window.sayBackground());
+      } else if (view === 'eject') {
+        await go(page, 'devices');
+        await page.evaluate(() => { window.state.sync = { running: true, progress: 'x', device: 'mass:U-1', done: 3, of: 10 }; });
+        await page.getByRole('button', { name: /^Uitwerpen/ }).click();
+        await page.locator('#eject').waitFor();
       } else if (view === 'rate') {
         await go(page, 'devices');
         await page.getByLabel('Bitrate').first().selectOption('320');

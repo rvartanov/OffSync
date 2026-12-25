@@ -116,6 +116,15 @@ impl Known {
         });
     }
 
+    /// Only another size: what is there of OffSync now, after the user took something off.
+    pub fn resize(&self, device: &str, folder: &str, bytes: u64) {
+        self.change(|d| {
+            if let Some(filled) = d.folders.get_mut(&key(device, folder)) {
+                filled.bytes = bytes;
+            }
+        });
+    }
+
     pub fn forget(&self, device: &str, folder: &str) {
         self.change(|d| {
             d.folders.remove(&key(device, folder));

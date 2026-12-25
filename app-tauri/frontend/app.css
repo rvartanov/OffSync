@@ -23,7 +23,8 @@ dialog::backdrop { background: var(--ink); opacity: .45; }
 input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(--action); }
 .storage { width: 100%; max-width: calc(var(--content) + 32px); margin: 0 auto; padding: 0 16px; }
 .storage__list { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
-.storage meter { width: 100%; }
+meter, progress { width: 100%; }
+progress { accent-color: var(--action); }
 .gap { margin-top: var(--space-3); }
 @media (max-width: 600px) { .ds-destinations a { flex: auto; font-size: var(--type-small); } }
 details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }

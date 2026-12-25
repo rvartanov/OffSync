@@ -10,7 +10,7 @@ use offsync_core::apple::AppleMusic;
 use offsync_core::config::Config;
 use offsync_core::config::Store;
 use offsync_core::device::{
-    find_volume, is_paired_watch, mount_points, volumes, watch_on_usb, Volume,
+    find_volume, is_paired_watch, mount_points, room, volumes, watch_on_usb, Volume,
 };
 use offsync_core::i18n::Msg;
 use offsync_core::known::{Known, Room};
@@ -107,17 +107,48 @@ impl App {
 
     pub fn look_for_volumes(&self) {
         let found = volumes();
-        for d in &self.store.load().devices {
-            if let Some(v) = find_volume(d, &found).filter(|_| d.kind == "mass") {
-                self.known.saw(&d.key(), Room { free: v.free, total: v.total });
-            }
-        }
+        self.saw(&found);
         self.devices().volumes = found;
     }
 
-    /// Look at the watch itself, which other programs then cannot use for a moment.
+    fn saw(&self, volumes: &[Volume]) {
+        let cfg = self.store.load();
+        for d in cfg.devices.iter().filter(|d| d.kind == "mass") {
+            if let Some(v) = find_volume(d, volumes) {
+                self.rules().saw(&cfg, d, v);
+            }
+        }
+    }
+
+    /// The user can put something on a disk or take it off at any moment.
+    fn look_at_room(&self) {
+        let mut volumes = self.devices().volumes.clone();
+        let mut changed = false;
+        for v in &mut volumes {
+            if let Some(now) = room(&v.path).filter(|r| (r.free, r.total) != (v.free, v.total)) {
+                (v.free, v.total, changed) = (now.free, now.total, true);
+            }
+        }
+        if changed {
+            self.saw(&volumes);
+            // Another look can have found other disks meanwhile.
+            for v in &mut self.devices().volumes {
+                if let Some(now) = volumes.iter().find(|n| (&n.uuid, &n.path) == (&v.uuid, &v.path))
+                {
+                    (v.free, v.total) = (now.free, now.total);
+                }
+            }
+        }
+    }
+
+    /// Look at the watch itself, which other programs then cannot use for a moment. Not during a
+    /// sync: that would break off a transfer.
     pub fn look_for_watch(&self) {
-        let (watch, error) = match offsync_core::mtp::detect(&self.env) {
+        let busy = || self.state.running(Task::Sync);
+        let Some(found) = offsync_core::mtp::detect_unless(&self.env, &busy) else {
+            return;
+        };
+        let (watch, error) = match found {
             Ok(w) => (w, None),
             Err(e) => (None, Some(e)),
         };
@@ -188,6 +219,9 @@ impl App {
         };
         sync.run(&mut Web::new(&self.session, &self.lang()), how);
         self.look_for_volumes();
+        if self.devices().watch.is_some() {
+            self.look_for_watch();
+        }
     }
 
     /// Ask a music service. `None` for a name that OffSync does not know.
@@ -272,7 +306,7 @@ impl App {
 
     /// Sync a paired device when it is connected, and again when its playlists changed, unless
     /// automatic sync is paused.
-    fn follow_devices(&self) {
+    fn follow_devices(self: &Shared) {
         let mut mounted: HashSet<PathBuf> = mount_points().into_iter().collect();
         self.look_for_volumes();
         let cfg = self.store.load();
@@ -280,6 +314,9 @@ impl App {
             |cfg: &Config| cfg.devices.iter().any(|d| d.kind == "mtp" && d.enabled && d.auto_sync);
         // What was connected before OffSync started waits for "Sync now" or for a new song.
         let mut before = self.ready(&cfg, watches(&cfg) && watch_on_usb());
+        let mut garmin = false;
+        let mut round = 0u32;
+        let mut tries = 0;
         let mut waiting = BTreeSet::new();
         loop {
             std::thread::sleep(Duration::from_secs(4));
@@ -287,9 +324,26 @@ impl App {
             if now != mounted {
                 self.look_for_volumes();
                 mounted = now;
+            } else {
+                self.look_at_room();
             }
             let cfg = self.store.load();
-            let ready = self.ready(&cfg, watches(&cfg) && watch_on_usb());
+            // Asked less often when no sync waits for it.
+            let often = watches(&cfg);
+            let on_usb = if often || round.is_multiple_of(4) { watch_on_usb() } else { garmin };
+            round = round.wrapping_add(1);
+            // Shown without a question, once each time it is connected. A sync has the watch for itself.
+            // It can be busy at first, or in its other way of talking and switched over a bit later.
+            let again = on_usb
+                && tries < 8
+                && round.is_multiple_of(4)
+                && self.devices().watch_error.is_some();
+            if (on_usb != garmin || again) && !self.state.running(Task::Sync) {
+                tries = if on_usb == garmin { tries + 1 } else { 0 };
+                garmin = on_usb;
+                self.look_for_watch();
+            }
+            let ready = self.ready(&cfg, often && on_usb);
             let fresh: Vec<String> = ready.difference(&before).cloned().collect();
             if !fresh.is_empty() && cfg.paused {
                 self.state.note(Msg::new("sync.paused"));
@@ -306,7 +360,8 @@ impl App {
             // A sync or a removal that is still busy goes first.
             if !waiting.is_empty() && !self.state.running(Task::Sync) {
                 let devices: Vec<String> = std::mem::take(&mut waiting).into_iter().collect();
-                self.sync(How::Automatic(&devices));
+                let app = self.clone();
+                std::thread::spawn(move || app.sync(How::Automatic(&devices)));
             }
         }
     }
@@ -389,6 +444,7 @@ fn main() {
             commands::link_search,
             commands::link_choose,
             commands::link_run,
+            commands::eject_device,
             commands::open_apple_search,
             commands::remove_rule,
             commands::repair_rule,

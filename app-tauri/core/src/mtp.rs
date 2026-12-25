@@ -1,6 +1,7 @@
 //! Mirror a playlist to a watch. A Garmin watch is no disk but an MTP device; the tools of libmtp
 //! talk to it. They take a folder by its number, not by its path.
 
+use crate::device::watch_on_usb;
 use crate::files::{is_audio_name, private_dir};
 use crate::i18n::Msg;
 use crate::mirror::{claim, plan, shortage, unclaim, Made, Ours};
@@ -12,6 +13,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// What the watch plays.
@@ -107,6 +109,18 @@ fn parse_files(text: &str) -> Vec<File> {
 
 /// The watch that is connected. `Err` when something is there but does not answer.
 pub fn detect(env: &Env) -> Result<Option<Watch>, Msg> {
+    detect_unless(env, &|| false).unwrap_or(Ok(None))
+}
+
+/// The same, or nothing when `busy` says so. Only one look at a time: two of them would each find
+/// the watch in use. A sync says that it runs before it looks, so a look never comes between.
+pub fn detect_unless(env: &Env, busy: &dyn Fn() -> bool) -> Option<Result<Option<Watch>, Msg>> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    (!busy()).then(|| look(env, &watch_on_usb))
+}
+
+fn look(env: &Env, on_usb: &dyn Fn() -> bool) -> Result<Option<Watch>, Msg> {
     let tool = env.tool("mtp-detect").ok_or_else(|| Msg::new("watch.no_tools"))?;
     let r = run(&tool, &[], LOOK);
     if let Some(watch) = parse_watch(&r.out) {
@@ -114,6 +128,10 @@ pub fn detect(env: &Env) -> Result<Option<Watch>, Msg> {
     }
     let nothing = r.out.contains("No raw devices found") || r.err.contains("No raw devices found");
     if r.ok && nothing {
+        // A Garmin has two ways to talk over USB. In the other one it shows no files.
+        if on_usb() {
+            return Err(Msg::new("watch.not_mtp"));
+        }
         Ok(None)
     } else {
         Err(Msg::new("watch.busy"))
@@ -326,7 +344,8 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
             Msg::new("sync.sending")
                 .with("at", i + 1)
                 .with("of", plan.copy.len())
-                .with("file", &w.name),
+                .with("file", &w.name)
+                .with("device", job.rule.1),
         );
         let stop = || job.running.cancelled();
         let sent = make(job.env, w, &stop).and_then(|ready| {
@@ -452,6 +471,19 @@ mod tests {
             }
         );
         assert_eq!(parse_watch("No raw devices found.\n"), None);
+    }
+
+    #[test]
+    fn a_garmin_that_shows_no_files_says_what_to_do() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("mtp-detect");
+        fs::write(&tool, "#!/bin/sh\necho '   No raw devices found.'\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let env =
+            Env { home: dir.path().into(), data: dir.path().into(), bins: vec![dir.path().into()] };
+        assert_eq!(look(&env, &|| false), Ok(None));
+        assert_eq!(look(&env, &|| true).unwrap_err().key, "watch.not_mtp");
     }
 
     /// A watch made of shell scripts. Its content is a folder with one file per object:

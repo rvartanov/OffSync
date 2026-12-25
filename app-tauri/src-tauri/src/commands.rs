@@ -116,10 +116,6 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
 pub async fn find_devices(app: State<'_, Shared>) -> Result<(), String> {
     background(&app, |app| {
         app.look_for_volumes();
-        // Looking at the watch would break off a transfer.
-        if app.state.running(Task::Sync) {
-            return;
-        }
         app.look_for_watch();
     })
     .await
@@ -373,6 +369,25 @@ pub fn start(app: State<Shared>, task: String) {
         "sync" => app.sync(How::All),
         _ => {}
     });
+}
+
+/// Eject a player. `stop`: end a sync that is busy first.
+#[tauri::command]
+pub async fn eject_device(
+    app: State<'_, Shared>,
+    device: String,
+    stop: bool,
+) -> Result<(), String> {
+    background(&app, move |app| {
+        let done = app.rules().eject(&device, stop);
+        app.look_for_volumes();
+        // The page asks what to do then, so it gets the key.
+        done.map_err(|m| match m.key {
+            "dev.sync_busy" => m.key.to_string(),
+            _ => m.text(&app.lang()),
+        })
+    })
+    .await?
 }
 
 #[tauri::command]

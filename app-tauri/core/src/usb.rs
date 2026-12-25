@@ -7,7 +7,7 @@ use crate::state::{Running, State};
 use crate::tools::Env;
 use crate::transcode::make;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ pub struct Owner {
 }
 
 impl Owner {
-    fn list(&self, dest: &Path) -> PathBuf {
+    pub fn list(&self, dest: &Path) -> PathBuf {
         dest.join(format!(".offsync-{}.json", self.install))
     }
     /// The list to read: the own one, or once that of the version before.
@@ -155,10 +155,15 @@ fn present(dest: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Size of what OffSync put in a folder; `None` when it has no list there.
+/// Size of what OffSync put in a folder and is still there; `None` when it has no list there.
 pub fn filled_bytes(owner: &Owner, volume: &Path, folder: &Path) -> Option<u64> {
-    load_list(&owner.list_to_read(&volume.join(folder)))
-        .map(|ours| ours.values().map(|m| m.size).sum())
+    let dest = volume.join(folder);
+    let ours = load_list(&owner.list_to_read(&dest))?;
+    let sizes: HashMap<String, u64> =
+        ours.iter().map(|(name, made)| (same_name_key(name), made.size)).collect();
+    let there = present(&dest);
+    let mine = there.iter().filter(|(name, size)| sizes.get(&same_name_key(name)) == Some(size));
+    Some(mine.map(|(_, size)| size).sum())
 }
 
 /// Remove what OffSync put in this folder, and nothing else. Returns how many files went, or `None`
@@ -260,7 +265,8 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
             Msg::new("sync.copying")
                 .with("at", i + 1)
                 .with("of", plan.copy.len())
-                .with("file", &w.name),
+                .with("file", &w.name)
+                .with("device", job.rule.1),
         );
         let done = make(job.env, w, &|| job.running.cancelled())
             .ok_or_else(|| io::Error::other("not converted"))
@@ -446,7 +452,7 @@ mod tests {
         assert!(w.sync(&[a.clone(), b], true, "Calm"));
         w.put("disk/Calm/b.m4a", "replaced by hand");
         let disk = w.dir.path().join("disk");
-        assert_eq!(filled_bytes(&w.owner, &disk, Path::new("Calm")), Some(4));
+        assert_eq!(filled_bytes(&w.owner, &disk, Path::new("Calm")), Some(2));
         assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(1));
         assert!(!w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
         // A second time there is no list, so nothing is ours.

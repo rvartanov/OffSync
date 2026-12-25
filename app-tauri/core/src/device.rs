@@ -1,6 +1,7 @@
 //! Which disks are connected.
 
 use crate::config::Device;
+use crate::known::Room;
 use crate::mtp::Watch;
 use crate::proc::run;
 use serde::{Deserialize, Serialize};
@@ -127,6 +128,17 @@ fn volume_id(path: &Path) -> Option<String> {
         let r = run(Path::new("/usr/bin/findmnt"), &["-no", "UUID", "-M", &p], SHORT);
         r.ok.then(|| r.out.trim().to_string())
     }
+}
+
+/// Free and total room of the disk that is mounted here now. Cheap: it asks the disk nothing.
+pub fn room(path: &Path) -> Option<Room> {
+    let disk = |p: &Path| fs::metadata(p).ok().map(|m| m.dev());
+    // A folder that a disk left behind would give the room of the start disk.
+    if disk(path)? == disk(path.parent()?)? {
+        return None;
+    }
+    let s = rustix::fs::statvfs(path).ok()?;
+    Some(Room { free: s.f_bavail * s.f_frsize, total: s.f_blocks * s.f_frsize })
 }
 
 pub fn volumes() -> Vec<Volume> {
