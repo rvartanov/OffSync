@@ -590,29 +590,64 @@ fn newest(releases: &serde_json::Value) -> Option<semver::Version> {
     tags.filter_map(|tag| semver::Version::parse(tag.trim_start_matches('v')).ok()).max()
 }
 
-#[tauri::command]
-pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String> {
-    background(&app, |app| {
-        let latest = || -> Option<semver::Version> {
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_secs(20))
-                .https_only(true)
-                .user_agent("OffSync")
-                .build()
-                .ok()?;
-            let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=30";
-            let answer: serde_json::Value =
-                client.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
-            newest(&answer)
-        };
-        let own = env!("CARGO_PKG_VERSION");
-        let mut notes = vec![match latest() {
-            Some(v) if semver::Version::parse(own).is_ok_and(|own| v > own) => {
-                Msg::new("update.new").with("version", v)
+fn github(limit: u64) -> Option<reqwest::blocking::Client> {
+    let client = reqwest::blocking::Client::builder().https_only(true).user_agent("OffSync");
+    client.timeout(Duration::from_secs(limit)).build().ok()
+}
+
+fn latest() -> Option<semver::Version> {
+    let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=30";
+    newest(&github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?)
+}
+
+/// Get and check the new version. When nothing runs any more it takes the place of this one.
+fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
+    let fetch = |name: &str, to: &Path| {
+        let url =
+            format!("https://github.com/rvartanov/OffSync/releases/download/v{version}/{name}");
+        let client = github(1800).ok_or_else(|| std::io::Error::other("no client"))?;
+        let answer = client.get(url).send().and_then(|a| a.error_for_status());
+        let mut file = std::fs::File::create(to)?;
+        answer.and_then(|mut a| a.copy_to(&mut file)).map(|_| ()).map_err(std::io::Error::other)
+    };
+    let Some(update) = app.update() else {
+        return Msg::new(if cfg!(target_os = "macos") { "update.moved" } else { "update.new" })
+            .with("version", version);
+    };
+    if app.updating.swap(true, Ordering::SeqCst) {
+        return Msg::new("update.ready").with("version", version);
+    }
+    if let Err(why) = update.prepare(&version.to_string(), &fetch) {
+        app.updating.store(false, Ordering::SeqCst);
+        return why;
+    }
+    let (app, handle, version) = (app.clone(), handle.clone(), version.clone());
+    let ready = Msg::new("update.ready").with("version", &version);
+    std::thread::spawn(move || {
+        // Never in the middle of a copy, and with time for a sync that follows a download to begin.
+        let mut quiet = 0;
+        while quiet < 10 {
+            std::thread::sleep(Duration::from_secs(1));
+            quiet = if app.state.idle() { quiet + 1 } else { 0 };
+        }
+        match update.replace().and_then(|()| update.start_after(std::process::id())) {
+            Ok(()) => handle.exit(0),
+            Err(why) => {
+                app.state.write(&format!("update failed: {why}"));
+                app.state.note(Msg::new("update.failed").with("version", &version));
+                app.updating.store(false, Ordering::SeqCst);
             }
-            Some(_) => Msg::new("update.current").with("version", own),
-            None => Msg::new("update.unknown"),
-        }];
+        }
+    });
+    ready
+}
+
+/// One button for everything: the downloader by itself, because YouTube changes often, and OffSync
+/// with the other programs that it brings along.
+#[tauri::command]
+pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<String>, String> {
+    let shared = app.inner().clone();
+    background(&app, move |app| {
         // The downloader checks the checksum of its own release before it replaces itself.
         let updated = app.env.updatable_downloader().and_then(|t| {
             let limit = Duration::from_secs(180);
@@ -620,12 +655,20 @@ pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String
             let version = run(&t, &["--version"], limit).out.trim().to_string();
             (ok && !version.is_empty()).then_some(version)
         });
-        notes.push(match updated {
+        let own = env!("CARGO_PKG_VERSION");
+        let offsync = match latest() {
+            Some(v) if semver::Version::parse(own).is_ok_and(|own| v > own) => {
+                renew(&shared, &handle, &v)
+            }
+            Some(_) => Msg::new("update.current").with("version", own),
+            None => Msg::new("update.unknown"),
+        };
+        let downloader = match updated {
             Some(v) => Msg::new("update.downloader").with("version", v),
             None => Msg::new("update.downloader_failed"),
-        });
+        };
         let lang = app.lang();
-        notes.iter().map(|m| m.text(&lang)).collect()
+        [offsync, downloader].iter().map(|m| m.text(&lang)).collect()
     })
     .await
 }

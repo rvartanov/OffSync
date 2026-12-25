@@ -25,6 +25,7 @@ use offsync_core::state::{State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
+use offsync_core::update::Update;
 use offsync_core::ytm::Web;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -54,6 +55,8 @@ pub struct App {
     devices: Mutex<Devices>,
     /// A playlist changed since the last automatic sync.
     news: AtomicBool,
+    /// A new version is being fetched, or is ready and waits until nothing runs.
+    updating: AtomicBool,
 }
 
 pub type Shared = Arc<App>;
@@ -93,6 +96,7 @@ impl App {
             startup: Startup::new(&home, &dirs::config_dir().unwrap_or_default(), program()?),
             devices: Mutex::default(),
             news: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
             env: Env { home, data, bins },
         };
         if app.store.is_older() {
@@ -282,6 +286,12 @@ impl App {
         }
     }
 
+    /// What can renew this app; nothing on Linux, and nothing when it runs from a disk image.
+    fn update(&self) -> Option<Update> {
+        let exe = std::env::current_exe().ok().filter(|_| cfg!(target_os = "macos"))?;
+        Update::new(&exe, &self.env.data)
+    }
+
     /// The paired devices that are connected.
     fn there(&self, cfg: &Config, watch: bool) -> BTreeSet<String> {
         self.present(cfg, watch, |d| d.enabled)
@@ -459,6 +469,10 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
+            // Before the page can ask for another update.
+            if let Some(update) = app.update() {
+                update.clean();
+            }
             let handle = tauri_app.handle();
             window::listen(handle, &app.env.data);
             app.startup.renew();
@@ -508,7 +522,7 @@ fn main() {
             commands::import_chrome,
             commands::logout,
             commands::versions,
-            commands::check_updates,
+            commands::update,
         ])
         .build(tauri::generate_context!())
         .expect("OffSync could not start")

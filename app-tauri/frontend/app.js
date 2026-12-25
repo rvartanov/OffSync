@@ -833,7 +833,7 @@ $('rate').onclose = () => {
 };
 $('chrome').onclick = () => busy($('chrome'), '', async () => { await ask('import_chrome'); await refresh(); });
 $('update').onclick = () => busy($('update'), 'set.updating', async () => {
-  const notes = await ask('check_updates') || [];
+  const notes = await ask('update') || [];
   $('update-note').replaceChildren(...notes.map((n) => el('p', { textContent: n })));
   await renderVersions();
 });

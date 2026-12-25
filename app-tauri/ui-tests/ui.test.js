@@ -105,7 +105,7 @@ function core() {
     },
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
-    check_updates: () => ['made up'], pick_folder: () => null,
+    update: () => ['made up'], pick_folder: () => null,
   };
   w.__TAURI__ = { core: { invoke: async (name, args) => {
     w.calls.push([name, args]);

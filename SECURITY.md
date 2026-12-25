@@ -37,6 +37,10 @@ differs.
   window. Nothing is read from that socket, and it is no network port.
 - **Bundled programs** are checked against the checksum in `app-tauri/deps.json` at build time. The
   downloader can update itself from its official release, when the user asks for it.
+- **Updating OffSync** (macOS) happens only when the user asks for it. The new app comes from the release
+  on GitHub. It is used only when its checksum is right, when macOS says that it has the same certificate as the app
+  that runs, and when it is the version that the release says. So who can change the release but does not have the
+  signing key cannot get an app onto a computer in this way. Without such a certificate OffSync does not update itself.
 
 ## Reporting a vulnerability
 
