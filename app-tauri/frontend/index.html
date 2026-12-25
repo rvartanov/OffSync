@@ -25,6 +25,7 @@
   <div class="jobs__text">
     <p id="job-download" hidden></p>
     <p id="job-sync" hidden></p>
+    <progress id="job-bar" data-t-label="dev.copying" hidden></progress>
     <p id="job-link" hidden></p>
     <p id="latest" role="status"></p>
   </div>
@@ -111,7 +112,7 @@
   </section>
 </main>
 
-<section id="storage" class="storage" data-t-label="room.title">
+<section id="storage" class="storage" data-t-label="room.title" hidden>
   <h2 class="ds-section-title" data-t="room.title"></h2>
   <div id="storage-list" class="storage__list"></div>
 </section>
@@ -168,6 +169,15 @@
       <button type="button" class="ds-btn" id="remove-cancel" data-t="act.cancel"></button>
     </div>
   </form>
+</dialog>
+
+<dialog id="eject" class="ds-card" aria-labelledby="eject-title">
+  <h2 id="eject-title"></h2>
+  <p data-t="eject.text"></p>
+  <div class="line">
+    <button type="button" class="ds-btn ds-btn--primary" id="eject-cancel" data-t="eject.go_on"></button>
+    <button type="button" class="ds-btn" id="eject-stop" data-t="eject.stop"></button>
+  </div>
 </dialog>
 
 <dialog id="rate" class="ds-card" aria-labelledby="rate-title">

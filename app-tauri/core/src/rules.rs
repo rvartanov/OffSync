@@ -1,12 +1,13 @@
 //! What the user does with a rule besides syncing it: see how much room it takes, and remove it.
 
 use crate::config::{Config, Device, Rule, Store, ORIGINAL};
+use crate::device::{eject, Volume};
 use crate::files::{file_name, same_name_key};
 use crate::i18n::Msg;
-use crate::known::Known;
+use crate::known::{Known, Room};
 use crate::library::Index;
-use crate::state::{State, Task};
-use crate::sync::{connected, device_folder, At};
+use crate::state::{Running, State, Task};
+use crate::sync::{connected, device_folder, At, Target};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::{mtp, usb};
@@ -14,6 +15,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Bytes of an average song of four minutes, for songs that were not downloaded yet.
 fn guess(bitrate: u32) -> u64 {
@@ -104,6 +106,56 @@ impl Rules<'_> {
             Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules }
         });
         std::iter::once(self.space_here(cfg, counts)).chain(on_devices).collect()
+    }
+
+    /// Keep what is known of a connected disk true, also when the user changes something on it.
+    pub fn saw(&self, cfg: &Config, device: &Device, volume: &Volume) {
+        let key = device.key();
+        self.known.saw(&key, Room { free: volume.free, total: volume.total });
+        // A sync says itself what it put there.
+        if self.state.running(Task::Sync) {
+            return;
+        }
+        let owner = self.known.owner();
+        for rule in cfg.playlists.iter().filter(|r| r.device == key) {
+            let Some(folder) = device_folder(device, rule) else { continue };
+            let bytes = usb::filled_bytes(&owner, &volume.path, &folder).unwrap_or(0);
+            self.known.resize(&key, &folder.to_string_lossy(), bytes);
+        }
+    }
+
+    /// Eject a player. While a sync is busy this happens only with `stop`, which ends that sync first.
+    pub fn eject(&self, device: &str, stop: bool) -> Result<(), Msg> {
+        let _sync = self.end_sync(stop, Duration::from_secs(180))?;
+        let cfg = self.store.load();
+        let found = connected(self.env, self.state, &cfg, &|d| d.key() == device);
+        let target = found.first().ok_or_else(|| Msg::new("dev.not_there"))?;
+        self.eject_target(target, &eject)
+    }
+
+    /// Nothing is written to a device as long as the caller keeps the answer.
+    fn end_sync(&self, stop: bool, patience: Duration) -> Result<Running<'_>, Msg> {
+        let begin = Instant::now();
+        loop {
+            if let Some(running) = self.state.start(Task::Sync) {
+                return Ok(running);
+            }
+            if !stop || begin.elapsed() > patience {
+                return Err(Msg::new(if stop { "dev.not_stopped" } else { "dev.sync_busy" }));
+            }
+            self.state.cancel(Task::Sync);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn eject_target(&self, target: &Target, eject: &dyn Fn(&Path) -> bool) -> Result<(), Msg> {
+        let name = &target.device.name;
+        let At::Disk(volume) = &target.at else { return Err(Msg::new("dev.not_there")) };
+        if !eject(&target.disk(volume)?) {
+            return Err(Msg::new("sync.not_ejected").with("name", name));
+        }
+        self.state.note(Msg::new("sync.ejected").with("name", name));
+        Ok(())
     }
 
     /// Remove a rule. Files go only when the user asked for that, and only those of OffSync. When
@@ -223,7 +275,7 @@ fn clear_folder(dir: &Path, playlist: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::known::Room;
+    use crate::mirror::{Made, Ours};
 
     struct World {
         dir: tempfile::TempDir,
@@ -373,5 +425,84 @@ mod tests {
         drop(running);
         assert_eq!(w.store.load().playlists.len(), 3);
         assert!(music.join("a.m4a").exists());
+    }
+
+    fn player(w: &World, check: fn(&Volume) -> bool) -> Target {
+        let volume = Volume {
+            name: "PLAYER".into(),
+            uuid: "U-1".into(),
+            path: w.dir.path().join("disk"),
+            free: 5,
+            total: 9,
+        };
+        Target { device: w.store.load().devices[0].clone(), at: At::Disk(volume), check }
+    }
+
+    #[test]
+    fn what_the_user_takes_off_a_player_shows_at_once() {
+        let cfg = config();
+        let w = World::new(&cfg);
+        let folder = w.dir.path().join("disk/Calm");
+        fs::create_dir_all(&folder).unwrap();
+        for (name, text) in [("a.m4a", "aa"), ("b.m4a", "bbb"), ("mine.mp3", "own music")] {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        let made = |size| Made { source: 1, bitrate: 1, size };
+        let ours = Ours::from([("a.m4a".to_string(), made(2)), ("b.m4a".to_string(), made(3))]);
+        usb::save_list(&w.known.owner().list(&folder), &ours).unwrap();
+        w.known.fill("mass:U-1", "Calm", "PL-a", 5);
+        let target = player(&w, |_| true);
+        let At::Disk(volume) = &target.at else { unreachable!() };
+        let look = || {
+            w.rules().saw(&cfg, &target.device, volume);
+            let filled = w.known.filled("mass:U-1", "Calm").unwrap();
+            assert_eq!(filled.playlist, "PL-a");
+            filled.bytes
+        };
+        assert_eq!(look(), 5);
+        assert_eq!(w.known.room("mass:U-1"), Some(Room { free: 5, total: 9 }));
+        fs::remove_file(folder.join("b.m4a")).unwrap();
+        assert_eq!(look(), 2);
+        // The folder went too: the rule still knows that it filled it once.
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(look(), 0);
+    }
+
+    #[test]
+    fn a_player_is_ejected_during_a_sync_only_after_that_sync_stopped() {
+        let w = World::new(&config());
+        let rules = w.rules();
+        let soon = Duration::from_millis(300);
+        let key = |r: Result<Running, Msg>| r.err().map(|m| m.key);
+        let busy = w.state.start(Task::Sync).unwrap();
+        assert_eq!(key(rules.end_sync(false, soon)), Some("dev.sync_busy"));
+        assert!(!busy.cancelled());
+        // It is asked to stop, but goes on: then the player stays.
+        assert_eq!(key(rules.end_sync(true, soon)), Some("dev.not_stopped"));
+        assert!(busy.cancelled());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !busy.cancelled() {}
+                drop(busy);
+            });
+            assert!(rules.end_sync(true, Duration::from_secs(20)).is_ok());
+        });
+        assert!(!w.state.running(Task::Sync));
+    }
+
+    #[test]
+    fn only_a_disk_that_offsync_may_use_is_ejected() {
+        let w = World::new(&config());
+        let asked = std::cell::Cell::new(0);
+        let yes = |_: &Path| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let r = w.rules().eject_target(&player(&w, |_| false), &yes);
+        assert_eq!((r.unwrap_err().key, asked.get()), ("sync.not_connected", 0));
+        assert!(w.rules().eject_target(&player(&w, |_| true), &yes).is_ok());
+        assert_eq!((asked.get(), w.state.keys()), (1, vec!["sync.ejected"]));
+        let r = w.rules().eject_target(&player(&w, |_| true), &|_| false);
+        assert_eq!(r.unwrap_err().key, "sync.not_ejected");
     }
 }
