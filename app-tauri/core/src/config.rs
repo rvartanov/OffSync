@@ -149,6 +149,8 @@ pub struct Config {
     pub language: String,
     /// Look for changes in the playlists and download what is new.
     pub live: bool,
+    /// Look every day whether there is a new version.
+    pub check_updates: bool,
     /// The user was told that closing the window does not stop OffSync.
     pub told_background: bool,
     pub devices: Vec<Device>,
@@ -168,6 +170,7 @@ impl Default for Config {
             downloads: 5,
             language: "nl".into(),
             live: true,
+            check_updates: true,
             told_background: false,
             devices: vec![],
             playlists: vec![],

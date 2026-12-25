@@ -37,6 +37,7 @@
 <main class="ds-main" id="main" tabindex="-1">
   <h1 id="title"></h1>
   <div id="problem" role="alert" hidden></div>
+  <div id="fresh" role="status" hidden></div>
 
   <section id="playlists" hidden>
     <div class="ds-card line">
@@ -113,8 +114,12 @@
     <button type="button" class="ds-btn" id="chrome" aria-describedby="chrome-hint" data-t="set.chrome"></button>
     <h2 class="ds-section-title" data-t="set.versions"></h2>
     <ul id="versions" class="plain"></ul>
-    <button type="button" class="ds-btn" id="update"></button>
-    <div id="update-note" role="status"></div>
+    <div class="line">
+      <button type="button" class="ds-btn" id="check"></button>
+      <button type="button" class="ds-btn ds-btn--primary" id="update" hidden></button>
+    </div>
+    <div id="update-note" class="gap" role="status"></div>
+    <label class="ds-check"><input type="checkbox" id="check_updates"><span data-t="set.check_updates"></span></label>
   </section>
 
   <section id="log" hidden>

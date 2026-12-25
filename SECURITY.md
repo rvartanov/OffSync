@@ -17,7 +17,7 @@ differs.
   makes one that stays on this Mac, in a folder that only you can read. Who has that folder can make an app
   that macOS takes for OffSync, so do not share it or put it in a backup that others can read. The
   keychain asks once for each new version, because it also remembers the exact build.
-- **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. For a rule between Apple
+- **Traffic.** OffSync talks to YouTube, and to GitHub to look for new versions, once a day unless that is switched off. For a rule between Apple
   Music and YouTube Music it searches YouTube for the titles and artists of that playlist, without
   your sign-in unless that finds nothing, and changes the playlist that you chose there. "Search in
   Apple Music" opens the page of Apple with the title and artist of that song, only when you press it.

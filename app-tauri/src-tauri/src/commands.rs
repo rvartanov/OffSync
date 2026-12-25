@@ -58,6 +58,7 @@ pub struct Status {
     signed_in: bool,
     /// Of the settings, so that the page notices a change from elsewhere.
     revision: u64,
+    fresh: Fresh,
     #[serde(flatten)]
     view: View,
     /// The last message that still holds.
@@ -100,6 +101,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             apple: AppleMusic::default().is_there(),
             links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
             revision: cfg.revision,
+            fresh: app.fresh().clone(),
             view: app.state.view(&cfg.language),
             paired: cfg
                 .devices
@@ -600,6 +602,64 @@ fn latest() -> Option<semver::Version> {
     newest(&github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?)
 }
 
+/// The version of the downloader that its own update would take.
+fn latest_downloader() -> Option<String> {
+    let url = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
+    let answer: serde_json::Value =
+        github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
+    Some(answer.get("tag_name")?.as_str()?.to_string())
+}
+
+/// "2026.12.08" as numbers; `None` for anything else.
+fn dated(version: &str) -> Option<Vec<u32>> {
+    version.trim().split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// New versions that are there to take.
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct Fresh {
+    offsync: Option<String>,
+    downloader: Option<String>,
+    /// GitHub gave an answer about both.
+    pub known: bool,
+}
+
+/// Look for new versions, and keep the answer for the page.
+pub fn look(app: &crate::App) -> Fresh {
+    // Not while an update changes what is there.
+    let _one = app.versions.lock().unwrap_or_else(|e| e.into_inner());
+    let own = semver::Version::parse(env!("CARGO_PKG_VERSION")).ok();
+    // For each: `None` without an answer, then what was found before still counts.
+    let offsync = latest().map(|v| own.is_some_and(|own| v > own).then(|| v.to_string()));
+    let have = app.env.tool("yt-dlp").and_then(|t| {
+        // A look changes nothing, so it does not make the copy that can be updated.
+        dated(&run(&t, &["--version"], Duration::from_secs(60)).out)
+    });
+    let downloader = have.and_then(|have| {
+        let new = latest_downloader()?;
+        Some(dated(&new).is_some_and(|n| n > have).then_some(new))
+    });
+    let known = offsync.is_some() && downloader.is_some();
+    let mut kept = app.fresh();
+    if let Some(found) = offsync.filter(|_| !app.updating.load(Ordering::SeqCst)) {
+        if let Some(v) = found.as_ref().filter(|_| kept.offsync != found) {
+            app.state.note(Msg::new("update.there").with("version", v));
+        }
+        kept.offsync = found;
+    }
+    if let Some(found) = downloader {
+        kept.downloader = found;
+    }
+    kept.known = known;
+    kept.clone()
+}
+
+/// Is there something new? The user decides about installing it.
+#[tauri::command]
+pub async fn check_update(app: State<'_, Shared>) -> Result<Fresh, String> {
+    background(&app, look).await
+}
+
 /// Get and check the new version. When nothing runs any more it takes the place of this one.
 fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
     let fetch = |name: &str, to: &Path| {
@@ -636,6 +696,8 @@ fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
                 app.state.write(&format!("update failed: {why}"));
                 app.state.note(Msg::new("update.failed").with("version", &version));
                 app.updating.store(false, Ordering::SeqCst);
+                // It is still there to take.
+                app.fresh().offsync = Some(version.to_string());
             }
         }
     });
@@ -648,6 +710,7 @@ fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
 pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<String>, String> {
     let shared = app.inner().clone();
     background(&app, move |app| {
+        let _one = app.versions.lock().unwrap_or_else(|e| e.into_inner());
         // The downloader checks the checksum of its own release before it replaces itself.
         let updated = app.env.updatable_downloader().and_then(|t| {
             let limit = Duration::from_secs(180);
@@ -663,6 +726,15 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
             Some(_) => Msg::new("update.current").with("version", own),
             None => Msg::new("update.unknown"),
         };
+        {
+            let mut fresh = app.fresh();
+            if updated.is_some() {
+                fresh.downloader = None;
+            }
+            if app.updating.load(Ordering::SeqCst) {
+                fresh.offsync = None;
+            }
+        }
         let downloader = match updated {
             Some(v) => Msg::new("update.downloader").with("version", v),
             None => Msg::new("update.downloader_failed"),
@@ -675,8 +747,16 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
 
 #[cfg(test)]
 mod tests {
-    use super::newest;
+    use super::{dated, newest};
     use serde_json::json;
+
+    #[test]
+    fn a_later_date_is_a_newer_downloader() {
+        assert!(dated("2026.12.08") > dated("2026.11.30\n"));
+        assert!(dated("2026.12.08.1") > dated("2026.12.08"));
+        assert_eq!(dated("2026.12.08"), dated("2026.12.8"));
+        assert_eq!(dated("nightly"), None);
+    }
 
     #[test]
     fn the_highest_release_is_the_newest_whatever_the_order() {

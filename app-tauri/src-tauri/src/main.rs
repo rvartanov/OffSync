@@ -6,6 +6,7 @@ mod keychain;
 mod tray;
 mod window;
 
+use commands::Fresh;
 use offsync_core::apple::AppleMusic;
 use offsync_core::config::{Config, Device, Store};
 use offsync_core::device::{
@@ -31,7 +32,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::Manager;
 
 #[derive(Default)]
@@ -57,6 +58,10 @@ pub struct App {
     news: AtomicBool,
     /// A new version is being fetched, or is ready and waits until nothing runs.
     updating: AtomicBool,
+    /// What the last look for new versions found.
+    fresh: Mutex<Fresh>,
+    /// One look or update at a time.
+    versions: Mutex<()>,
 }
 
 pub type Shared = Arc<App>;
@@ -97,6 +102,8 @@ impl App {
             devices: Mutex::default(),
             news: AtomicBool::new(false),
             updating: AtomicBool::new(false),
+            fresh: Mutex::default(),
+            versions: Mutex::default(),
             env: Env { home, data, bins },
         };
         if app.store.is_older() {
@@ -323,6 +330,30 @@ impl App {
         changed
     }
 
+    /// Once a day, is there a new version? It is only said, never installed by itself.
+    fn follow_versions(&self) {
+        const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+        const AGAIN: Duration = Duration::from_secs(60 * 60);
+        // By the clock of the wall: the other one stands still while the computer sleeps.
+        let mut looked: Option<(SystemTime, Duration)> = None;
+        loop {
+            std::thread::sleep(Duration::from_secs(10));
+            let cfg = self.store.load();
+            // Also when the clock was put back.
+            let due = looked.is_none_or(|(at, wait)| {
+                at.elapsed().is_ok_and(|gone| gone >= wait) || at > SystemTime::now()
+            });
+            if cfg.check_updates && !cfg.paused && due {
+                let known = commands::look(self).known;
+                looked = Some((SystemTime::now(), if known { EVERY } else { AGAIN }));
+            }
+        }
+    }
+
+    fn fresh(&self) -> MutexGuard<'_, Fresh> {
+        self.fresh.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Follow the playlists and download what is new, unless automatic sync is paused.
     fn follow_playlists(&self) {
         const EVERY: Duration = Duration::from_secs(15 * 60);
@@ -485,6 +516,8 @@ fn main() {
             tray::follow(handle.clone(), app.clone());
             let devices = app.clone();
             std::thread::spawn(move || devices.follow_devices());
+            let versions = app.clone();
+            std::thread::spawn(move || versions.follow_versions());
             std::thread::spawn(move || {
                 app.tidy_up();
                 app.follow_playlists();
@@ -522,6 +555,7 @@ fn main() {
             commands::import_chrome,
             commands::logout,
             commands::versions,
+            commands::check_update,
             commands::update,
         ])
         .build(tauri::generate_context!())

@@ -734,7 +734,7 @@ async function chooseFolder(start, callback) {
 
 // ---------- Settings and status ----------
 
-const SWITCHES = ['live', 'paused', 'prune_rip'];
+const SWITCHES = ['live', 'paused', 'prune_rip', 'check_updates'];
 function renderSettings() {
   if (document.activeElement !== $('base')) $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
@@ -754,6 +754,18 @@ function sayBackground() {
 async function renderVersions() {
   const list = await ask('versions') || [];
   $('versions').replaceChildren(...list.map((v) => el('li', { textContent: `${v.name} ${v.version}` })));
+}
+
+const freshText = ({ offsync, downloader }) => [offsync && t('update.there', { version: offsync }),
+  downloader && t('update.there_downloader', { version: downloader })].filter(Boolean).join(' ');
+/** On every page: there is a new version, and the button to take it. */
+function renderFresh() {
+  const text = !updating && status ? freshText(status.fresh) : '';
+  $('update').hidden = !text;
+  if ($('fresh').dataset.text === text + cfg.language) return;
+  $('fresh').dataset.text = text + cfg.language;
+  tell($('fresh'), 'info', text);
+  if (text) $('fresh').lastChild.append(button(t('set.update'), runUpdate));
 }
 
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
@@ -784,6 +796,7 @@ async function refresh() {
   }
   setText($('latest'), status.latest || t('app.ready'));
   markViews();
+  renderFresh();
   setText($('log-text'), status.log.join('\n') || t('log.empty'));
   $('login-light').className = `ds-light ds-light--${status.signed_in ? 'ok' : 'warn'}`;
   setText($('login-text'), t(status.signed_in ? 'login.in' : 'login.no'));
@@ -806,6 +819,7 @@ function renderAll() {
   document.querySelectorAll('[data-t-label]').forEach((n) => { n.setAttribute('aria-label', t(n.dataset.tLabel)); });
   $('find').textContent = t('dev.find');
   $('update').textContent = t('set.update');
+  $('check').textContent = t('set.check');
   showView();
   renderSettings();
   renderRules();
@@ -870,11 +884,26 @@ $('rate').onclose = () => {
   if (dev) rating.select.value = inRates(dev.bitrate);
 };
 $('chrome').onclick = () => busy($('chrome'), '', async () => { await ask('import_chrome'); await refresh(); });
-$('update').onclick = () => busy($('update'), 'set.updating', async () => {
-  const notes = await ask('update') || [];
-  $('update-note').replaceChildren(...notes.map((n) => el('p', { textContent: n })));
-  await renderVersions();
+const sayUpdate = (notes) => $('update-note').replaceChildren(...notes.map((n) => el('p', { textContent: n })));
+$('check').onclick = () => busy($('check'), 'set.checking', async () => {
+  const found = await ask('check_update');
+  if (!found) return;
+  await refresh();
+  sayUpdate([freshText(found) || t(found.known ? 'update.none' : 'update.unknown')]);
 });
+let updating = false;
+async function runUpdate() {
+  if (updating) return;
+  updating = true;
+  location.hash = 'settings';
+  renderFresh();
+  sayUpdate([t('set.updating')]);
+  $('check').disabled = true;
+  try { sayUpdate(await ask('update') || []); } finally { updating = false; $('check').disabled = false; }
+  await renderVersions();
+  await refresh();
+}
+$('update').onclick = runUpdate;
 $('base-form').onsubmit = async (e) => {
   e.preventDefault();
   const path = $('base').value.trim();

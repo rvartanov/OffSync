@@ -34,7 +34,7 @@ function core() {
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
-    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, check_updates: true, language: 'nl', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -52,7 +52,7 @@ function core() {
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
     download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
-    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [],
+    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [], fresh: { offsync: null, downloader: null, known: false },
     paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
@@ -105,7 +105,8 @@ function core() {
     },
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
-    update: () => ['made up'], pick_folder: () => null,
+    check_update: () => { w.state.fresh = w.found || { offsync: null, downloader: null, known: true }; return w.state.fresh; },
+    update: () => { w.state.fresh = { offsync: null, downloader: null, known: true }; return ['made up']; }, pick_folder: () => null,
   };
   w.__TAURI__ = { core: { invoke: async (name, args) => {
     w.calls.push([name, args]);
@@ -604,6 +605,33 @@ test('two quick changes and one of the core are all kept', async () => {
   await page.waitForFunction(() => window.cfg.revision === 9);
   const cfg = await page.evaluate(() => window.cfg);
   assert.deepEqual([cfg.paused, cfg.prune_rip, cfg.language], [true, true, 'en']);
+  await page.close();
+});
+
+test('a look for updates comes first, and the user decides about the update', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  const check = page.getByRole('button', { name: 'Controleren op updates' });
+  const update = page.locator('#update');
+  assert.equal(await update.isVisible(), false);
+  await check.click();
+  await page.getByText('Je hebt de nieuwste versies.').waitFor();
+  await page.evaluate(() => { window.found = { offsync: '9.9.9', downloader: '2030.01.01', known: true }; });
+  await check.click();
+  await update.waitFor();
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'update')), false);
+  // Found by itself, it shows on the first page as well.
+  await go(page, 'playlists');
+  const news = page.locator('#fresh');
+  await news.getByText('Er is een nieuwe versie van OffSync: 9.9.9.').waitFor();
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#fresh', { runOnly: ['wcag2a', 'wcag2aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  await news.getByRole('button', { name: 'Bijwerken' }).click();
+  await page.locator('#update-note').getByText('made up').waitFor();
+  await news.waitFor({ state: 'hidden' });
+  assert.equal(await update.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c[0] === 'update').length), 1);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
