@@ -32,7 +32,8 @@ Daarna:
 
 - Zolang OffSync open is, kijkt het elk kwartier naar de playlists, downloadt het nieuwe nummers en
   werkt het aangesloten apparaten bij. Dat kan uit in Instellingen.
-- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Bij een horloge
+- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
+  gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.

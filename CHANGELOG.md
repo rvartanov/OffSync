@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A player is ejected only when the download is done and all songs are on it. Before, connecting it during a
+  download brought only the first songs. New songs of "Download" now go to a connected device too.
 - macOS: `make-signing-key.sh` makes a certificate of your own for the builds on this Mac. The keychain then
   no longer asks for permission after each new version.
 - All your YouTube playlists show, not only the first 25 or so.

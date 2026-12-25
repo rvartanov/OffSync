@@ -7,8 +7,7 @@ mod tray;
 mod window;
 
 use offsync_core::apple::AppleMusic;
-use offsync_core::config::Config;
-use offsync_core::config::Store;
+use offsync_core::config::{Config, Device, Store};
 use offsync_core::device::{
     find_volume, is_paired_watch, mount_points, room, volumes, watch_on_usb, Volume,
 };
@@ -275,12 +274,21 @@ impl App {
         }
     }
 
-    /// The paired devices that are connected and sync by themselves.
+    /// The paired devices that are connected.
+    fn there(&self, cfg: &Config, watch: bool) -> BTreeSet<String> {
+        self.present(cfg, watch, |d| d.enabled)
+    }
+
+    /// The ones that sync by themselves.
     fn ready(&self, cfg: &Config, watch: bool) -> BTreeSet<String> {
+        self.present(cfg, watch, |d| d.enabled && d.auto_sync)
+    }
+
+    fn present(&self, cfg: &Config, watch: bool, which: fn(&Device) -> bool) -> BTreeSet<String> {
         let volumes = &self.devices().volumes;
         cfg.devices
             .iter()
-            .filter(|d| d.enabled && d.auto_sync)
+            .filter(|d| which(d))
             .filter(|d| if d.kind == "mtp" { watch } else { find_volume(d, volumes).is_some() })
             .map(|d| d.key())
             .collect()
@@ -367,6 +375,13 @@ impl App {
                 waiting.extend(ready.iter().cloned());
             }
             waiting.retain(|d| ready.contains(d));
+            // A sync that began before all songs were there goes on, also one that the user asked for.
+            let busy = self.state.running(Task::Sync);
+            let rest = if busy { BTreeSet::new() } else { self.state.take_unfinished() };
+            if !rest.is_empty() {
+                let there = self.there(&cfg, watch_on_usb());
+                waiting.extend(rest.into_iter().filter(|d| there.contains(d)));
+            }
             before = ready;
             if cfg.paused {
                 waiting.clear();

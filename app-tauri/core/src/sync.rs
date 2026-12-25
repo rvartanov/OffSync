@@ -203,12 +203,21 @@ impl Sync<'_> {
             let key = device.key();
             let mut folders = HashSet::new();
             let mut all_ok = true;
+            // Songs that come in during the sync can miss it. Then the rest goes in a next one.
+            let mut more = false;
             for rule in cfg.playlists.iter().filter(|r| r.enabled && r.device == key) {
+                more |= !rule.is_folder() && self.state.running(Task::Download);
                 if running.cancelled() {
                     all_ok = false;
                     break;
                 }
                 all_ok &= self.rule(cfg, target, rule, &mut folders, web, running);
+            }
+            if more && !running.cancelled() {
+                if self.state.sync_again(&key) {
+                    self.state.note(Msg::new("sync.more").with("name", &device.name));
+                }
+                continue;
             }
             // After a problem the disk stays connected, so that it can be looked at.
             if let (At::Disk(volume), true, true) = (&target.at, device.auto_eject, all_ok) {
@@ -439,6 +448,28 @@ mod tests {
     }
     fn songs(titles: &[&str]) -> Result<serde_json::Value, Msg> {
         Ok(first(titles.iter().map(|t| item(&format!("video-{t}"), t, "Band")).collect()))
+    }
+
+    #[test]
+    fn a_player_stays_connected_until_the_download_is_done() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One"]);
+        let mut cfg = config(vec![rule("Calm", "Calm")]);
+        cfg.devices[0].auto_eject = true;
+        let download = w.state.start(Task::Download).unwrap();
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("Calm").len(), 1);
+        let tried = |w: &World| w.state.keys().contains(&"sync.not_ejected");
+        assert!(!tried(&w) && w.state.keys().contains(&"sync.more"));
+        assert!(w.state.take_unfinished().is_empty());
+        w.downloads("Calm", &["One", "Two"]);
+        drop(download);
+        // Now the rest, and only then it goes. Here that fails: it is a made-up disk.
+        assert_eq!(w.state.take_unfinished().into_iter().collect::<Vec<_>>(), [PLAYER]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("Calm").len(), 2);
+        assert!(tried(&w) && w.state.take_unfinished().is_empty());
     }
 
     #[test]
