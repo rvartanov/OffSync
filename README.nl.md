@@ -77,7 +77,7 @@ Daarna:
   houdt muziek die je in de Finder weggooit zijn ruimte bezet tot je de prullenmand leegt. Een apparaat
   dat niet is aangesloten staat alleen bij Apparaten, met wat er het laatst is gezien. "Vernieuwen"
   kijkt daar opnieuw.
-- "Uitwerpen" (Apparaten) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
+- "Uitwerpen" (Apparaten, en onderaan de andere pagina's) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
   doorgaan of eerst wilt stoppen.
 - Een Garmin-horloge laat zijn muziek alleen zien als de USB-modus op MTP staat: op het horloge bij
   Instellingen, Systeem, soms onder Geavanceerd. OffSync zegt het als het een Garmin in een andere

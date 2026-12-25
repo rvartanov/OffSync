@@ -72,7 +72,7 @@ After that:
 - The room on a connected device is kept up to date, also when you change something on it yourself. On a
   Mac, music that you delete in Finder keeps its room until you empty the Trash. A device that is not
   connected shows in Devices only, with what was seen last. "Refresh" there looks again.
-- "Eject" (Devices) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
+- "Eject" (Devices, and at the bottom of the other pages) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
 - A Garmin watch shows its music only when its USB mode is MTP: on the watch, in Settings, System,
   sometimes under Advanced. OffSync says so when it sees a Garmin in another mode.
 - Close Garmin Express, OpenMTP and the like before you sync a watch: only one program can use it at a time.
