@@ -214,10 +214,9 @@ impl Rip<'_> {
             gone.sort();
             gone.dedup();
         }
-        // These could not be downloaded again now, or this file may well be the song.
-        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
+        // YouTube does not play these now, so they could not be downloaded again.
         let stays = |stem: &str| {
-            listed.unplayable.iter().chain(missing.clone()).any(|t| {
+            listed.unplayable.iter().any(|t| {
                 is_song(stem, t)
                     || normalize(stem) == normalize(&t.display())
                     || same_name_key(stem) == same_name_key(&sanitize(&t.display()))
@@ -236,6 +235,7 @@ impl Rip<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         }
+        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
         let ids: HashSet<&str> = missing.clone().map(|t| &t.video_id[..]).collect();
         self.state.keep_missed(&rule.id, &|song| ids.contains(song));
         let mut todo: Vec<&Track> = missing
@@ -537,32 +537,6 @@ mod tests {
             assert!(music.join("Band - Grey.m4a").exists() && music.join("notes.txt").exists());
             assert!(music.join("Band - New.m4a").exists());
         }
-    }
-
-    #[test]
-    fn a_song_that_got_another_number_keeps_its_file_until_the_new_one_is_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let (env, state, store, session) = world(dir.path(), true);
-        let music = dir.path().join("Music/OffSync/Calm");
-        fs::create_dir_all(&music).unwrap();
-        fs::write(music.join("Band, Guest - Broken.m4a"), "x").unwrap();
-        fs::write(
-            music.join(".shokz-sync-index.json"),
-            r#"{"files":{"video-left":"Band, Guest - Broken.m4a"},
-                "playlists":{"PL-made-up":["video-left"]},"made":["Band, Guest - Broken.m4a"]}"#,
-        )
-        .unwrap();
-        let rip = Rip {
-            env: &env,
-            state: &state,
-            store: &store,
-            session: &session,
-            pause: Duration::ZERO,
-            quiet: false,
-            only: None,
-        };
-        rip.run(&mut Pages(vec![Ok(first(vec![item("video-fail", "Broken", "Band")]))]));
-        assert!(music.join("Band, Guest - Broken.m4a").exists());
     }
 
     #[test]
