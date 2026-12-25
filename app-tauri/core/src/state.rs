@@ -1,6 +1,6 @@
 //! What is going on now. Messages keep their key, so the window can show them in its language.
 
-use crate::config::Config;
+use crate::config::{Config, Device};
 use crate::i18n::Msg;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -177,6 +177,24 @@ impl State {
         }
     }
 
+    /// The last message that still holds. The log keeps the others: what they say was true then.
+    pub fn latest(
+        &self,
+        cfg: &Config,
+        connected: &dyn Fn(&Device) -> bool,
+    ) -> Option<(String, Msg)> {
+        let holds = |msg: &Msg| match msg.key {
+            "sync.no_device" | "sync.all_off" | "sync.no_rule" => cfg.no_target() == Some(msg.key),
+            "sync.paused" => cfg.paused,
+            "sync.not_connected" => cfg
+                .devices
+                .iter()
+                .any(|d| msg.args.iter().any(|(_, name)| *name == d.name) && !connected(d)),
+            _ => true,
+        };
+        self.lock().log.iter().rev().find(|(_, m)| holds(m)).cloned()
+    }
+
     /// Returns true when this is news.
     pub fn set_broken(&self, playlist: &str, device: &str, why: Option<Msg>) -> bool {
         let mut s = self.lock();
@@ -254,10 +272,32 @@ impl Drop for Running<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Rule;
+
+    #[test]
+    fn the_status_line_drops_what_is_no_longer_true() {
+        let s = State::new(tempfile::tempdir().unwrap().path().join("x.log"));
+        let player = Device { kind: "mass".into(), name: "PLAYER".into(), ..Device::default() };
+        let mut cfg = Config::default();
+        let latest = |cfg: &Config, on: bool| s.latest(cfg, &|_| on).map(|(_, m)| m.key);
+        assert_eq!(latest(&cfg, false), None);
+        s.note(Msg::new("sync.no_device"));
+        assert_eq!(latest(&cfg, false), Some("sync.no_device"));
+        cfg.devices.push(player.clone());
+        assert_eq!(latest(&cfg, true), None);
+        s.note(Msg::new("login.done"));
+        s.note(Msg::new("sync.not_connected").with("name", "PLAYER"));
+        assert_eq!(latest(&cfg, false), Some("sync.not_connected"));
+        assert_eq!(latest(&cfg, true), Some("login.done"));
+        s.note(Msg::new("sync.no_rule"));
+        assert_eq!(latest(&cfg, true), Some("sync.no_rule"));
+        cfg.playlists.push(Rule { device: player.key(), ..Rule::default() });
+        assert_eq!(latest(&cfg, true), Some("login.done"));
+        assert_eq!(s.keys().len(), 4);
+    }
 
     #[test]
     fn the_icon_says_what_the_user_has_to_look_at() {
-        use crate::config::Rule;
         let dir = tempfile::tempdir().unwrap();
         let state = State::new(dir.path().join("x.log"));
         let mut cfg = Config::default();
