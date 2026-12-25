@@ -69,6 +69,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>nl.megavibe.offsync</string>
 <key>CFBundleVersion</key><string>${version%%-*}</string>
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
+<key>OffSyncVersion</key><string>${version}</string>
 <key>CFBundleExecutable</key><string>OffSync</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>

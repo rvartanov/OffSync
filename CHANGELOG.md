@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- One button, "Update", renews everything: on a Mac also OffSync itself with the programs that it brings along. It waits
+  until nothing runs, and starts again by itself. The new app has to have the same signature as this one.
 - A song that does not come in gets three tries. Then the rule names it and says why: not available on YouTube, or
   downloading does not work now. "Try songs again" does so at once, and OffSync keeps trying now and then by itself.
 - Every sync rule opens to show all its songs, with those that did not come in at the top, and a

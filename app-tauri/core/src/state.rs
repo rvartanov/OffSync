@@ -222,6 +222,13 @@ impl State {
         }
     }
 
+    /// Nothing runs, and no rule is being removed.
+    pub fn idle(&self) -> bool {
+        let mut s = self.lock();
+        let tasks = [Task::Download, Task::Sync, Task::Link];
+        s.held.is_empty() && !tasks.into_iter().any(|t| s.job(t).running)
+    }
+
     pub fn running(&self, task: Task) -> bool {
         self.lock().job(task).running
     }
@@ -520,6 +527,7 @@ mod tests {
         assert_eq!(s.take_unfinished(true).into_keys().collect::<Vec<_>>(), ["asked"]);
         // Held back: the job leaves only this part out.
         let held = s.hold(Task::Sync, &["a".into()], Duration::ZERO).unwrap();
+        assert!(!s.idle());
         assert!(sync.part("a").is_none() && sync.part("b").is_some());
         drop(held);
         let part = sync.part("a");

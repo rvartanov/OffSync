@@ -22,5 +22,6 @@ pub mod state;
 pub mod sync;
 pub mod tools;
 pub mod transcode;
+pub mod update;
 pub mod usb;
 pub mod ytm;
