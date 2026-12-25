@@ -9,6 +9,7 @@ The first public version.
 - The licence is MIT. [THIRD-PARTY.md](THIRD-PARTY.md) names the programs of others and their licences, and the
   app for macOS has the texts.
 - "Check for updates" finds a newer beta too.
+- The app no longer names the folders of the computer that built it.
 - A new icon: headphones with an arrow down, clear at a small size too.
 - Every sync rule shows how many songs are downloaded and how many are on each device, with a bar while
   OffSync works on it. A device says what is being copied to it.
