@@ -73,7 +73,8 @@ async function choose(id, m, pick) {
 function failure(link, m) {
   const label = (key) => ({ 'aria-label': `${t(key)}: ${songText(m.song)}` });
   const [offer] = m.offers;
-  const apple = link.target.service === 'apple';
+  // Signed in there, OffSync itself looks further than the library.
+  const apple = link.target.service === 'apple' && !(status && status.apple_in);
   const values = { offer: offer ? [songText(offer.song), songDetail(offer.song)].filter(Boolean).join(' · ') : '', service: serviceName(link.target.service) };
   if (isOther(m)) {
     const pick = [songText(m.pick), songDetail(m.pick)].filter(Boolean).join(' · ');
@@ -135,9 +136,16 @@ function renderLinks() {
   const apple = !status || status.apple;
   tell($('links-mac'), 'info', apple ? '' : t('link.only_mac'));
   $('link-new').hidden = !apple;
+  const inApple = Boolean(status && status.apple_in);
+  $('apple-card').hidden = !status || !status.apple;
+  $('apple-light').className = `ds-light ds-light--${inApple ? 'ok' : 'warn'}`;
+  setText($('apple-text'), t(inApple ? 'apple.login_in' : 'apple.login_no'));
+  $('apple-login').hidden = inApple;
+  $('apple-hint').hidden = inApple;
+  $('apple-logout').hidden = !inApple;
   $('link-stop').hidden = !(status && status.link.running);
   // Drawn again only after a change, so that a button keeps the focus.
-  const now = JSON.stringify([cfg.links, cfg.language, cfg.paused, cfg.live, status && [status.links, status.broken]]);
+  const now = JSON.stringify([cfg.links, cfg.language, cfg.paused, cfg.live, status && [status.links, status.broken, status.apple_in]]);
   if (now === drawnLinks) return;
   drawnLinks = now;
   $('links-none').hidden = cfg.links.length > 0;
@@ -170,7 +178,7 @@ function renderLinkForm() {
   const own = (lists[to] || []).filter((p) => p.writable);
   $('link-target').replaceChildren(el('option', { value: '', textContent: t('link.to_new', { name: chosen ? chosen.title : '…' }) }), ...own.map(option));
   $('link-target').value = own.some((p) => p.id === target) ? target : '';
-  $('link-library').hidden = to !== 'apple';
+  $('link-library').hidden = to !== 'apple' || Boolean(status && status.apple_in);
   return chosen;
 }
 async function openLink() {
@@ -309,6 +317,8 @@ async function savePick(e) {
 }
 
 $('link-new').onclick = openLink;
+$('apple-login').onclick = () => ask('open_apple_login');
+$('apple-logout').onclick = async () => { await ask('apple_logout'); await refresh(); };
 $('link-stop').onclick = async () => { await ask('stop', { task: 'link' }); await refresh(); };
 $('link-service').onchange = renderLinkForm;
 $('link-source').onchange = renderLinkForm;

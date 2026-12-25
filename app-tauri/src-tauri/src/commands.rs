@@ -70,6 +70,8 @@ pub struct Status {
     paired: Vec<Paired>,
     /// Can this computer use Apple Music?
     apple: bool,
+    /// Signed in at Apple Music, for songs that are not in the library.
+    apple_in: bool,
     links: HashMap<String, Count>,
 }
 
@@ -99,6 +101,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             latest: latest.map(|(at, m)| format!("{at}  {}", m.text(&cfg.language))),
             signed_in,
             apple: AppleMusic::default().is_there(),
+            apple_in: app.session.apple().is_some(),
             links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
             revision: cfg.revision,
             fresh: app.fresh().clone(),
@@ -450,23 +453,28 @@ fn keep_sign_in(app: &crate::App, cookies: Vec<Cookie>, done: Msg) -> bool {
     true
 }
 
-#[tauri::command]
-pub async fn open_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
-    if let Some(w) = handle.get_webview_window("login") {
+/// A window to sign in at a service. `keep` gets its cookies until it says that it has the sign-in.
+fn sign_in_window(
+    handle: &AppHandle,
+    app: &Shared,
+    (label, address, title): (&str, &str, &'static str),
+    keep: impl Fn(&crate::App, &dyn Fn() -> Option<Vec<Cookie>>) -> Option<bool> + Send + 'static,
+) -> Result<(), String> {
+    if let Some(w) = handle.get_webview_window(label) {
         let _ = w.set_focus();
         return Ok(());
     }
-    let url = "https://music.youtube.com/".parse().map_err(|_| "error.generic")?;
+    let url = address.parse().map_err(|_| "error.generic")?;
     // `incognito`: nothing of this window is left on the disk when it closes.
-    let window = WebviewWindowBuilder::new(&handle, "login", WebviewUrl::External(url))
-        .title(Msg::new("login.title").text(&app.lang()))
+    let window = WebviewWindowBuilder::new(handle, label, WebviewUrl::External(url))
+        .title(Msg::new(title).text(&app.lang()))
         .inner_size(900.0, 680.0)
         .incognito(true)
         .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank")
         .user_agent(offsync_core::ytm::USER_AGENT)
         .build()
         .map_err(|e| e.to_string())?;
-    let app = app.inner().clone();
+    let app = app.clone();
     std::thread::spawn(move || {
         let read = || -> Option<Vec<Cookie>> {
             let cookies = window.cookies().ok()?;
@@ -486,20 +494,62 @@ pub async fn open_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(),
         // Until the window closes, or half an hour.
         for _ in 0..900 {
             std::thread::sleep(Duration::from_secs(2));
-            let Some(cookies) = read() else { return };
-            if !offsync_core::session::holds_sign_in(&cookies) {
-                continue;
-            }
-            // The last cookies arrive with the page that follows the sign-in.
-            std::thread::sleep(Duration::from_secs(3));
-            let cookies = read().unwrap_or(cookies);
-            if keep_sign_in(&app, cookies, Msg::new("login.done")) {
-                let _ = window.close();
-                return;
+            match keep(&app, &read) {
+                None => return,
+                Some(true) => {
+                    let _ = window.close();
+                    return;
+                }
+                Some(false) => {}
             }
         }
     });
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
+    let window = ("login", "https://music.youtube.com/", "login.title");
+    sign_in_window(&handle, app.inner(), window, |app, read| {
+        let cookies = read()?;
+        if !offsync_core::session::holds_sign_in(&cookies) {
+            return Some(false);
+        }
+        // The last cookies arrive with the page that follows the sign-in.
+        std::thread::sleep(Duration::from_secs(3));
+        Some(keep_sign_in(app, read().unwrap_or(cookies), Msg::new("login.done")))
+    })
+}
+
+/// Say how it went to keep or forget the sign-in at Apple Music.
+fn keep_apple(app: &crate::App, cookie: Option<Cookie>, done: &'static str, not: &'static str) {
+    match app.session.set_apple(cookie) {
+        Ok(()) => app.state.note(Msg::new(done)),
+        Err(e) => {
+            app.state.write(&format!("keychain: {e}"));
+            app.state.note(Msg::new(not));
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn open_apple_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
+    let window = ("apple-login", "https://music.apple.com/", "apple.login_title");
+    sign_in_window(&handle, app.inner(), window, |app, read| {
+        let Some(cookie) = offsync_core::session::apple_sign_in(&read()?) else {
+            return Some(false);
+        };
+        keep_apple(app, Some(cookie), "apple.login_done", "login.no_keychain");
+        Some(true)
+    })
+}
+
+#[tauri::command]
+pub async fn apple_logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
+    if let Some(w) = handle.get_webview_window("apple-login") {
+        let _ = w.close();
+    }
+    background(&app, |app| keep_apple(app, None, "apple.login_out", "login.not_out")).await
 }
 
 #[tauri::command]

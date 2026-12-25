@@ -66,7 +66,8 @@ request which of these were not.
   decides what a sync changes; `usb.rs` and `mtp.rs` carry it out. `rules.rs` removes a rule and
   estimates its size; `older.rs` turns settings of earlier versions into rules; `startup.rs` starts the
   app at sign-in. `links.rs` keeps playlists the same between music services, `songs.rs` compares two
-  songs, and `apple.rs` talks to the Music app.
+  songs, `apple.rs` talks to the Music app, and
+  `shop.rs` to the web player of Apple Music.
 - `app-tauri/src-tauri/`: the window (`window.rs`), the icon (`tray.rs`), the commands the page can
   call, and the keychain.
 - `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the

@@ -21,6 +21,7 @@ use offsync_core::proc::run;
 use offsync_core::rip::Rip;
 use offsync_core::rules::Rules;
 use offsync_core::session::Session;
+use offsync_core::shop::Shop;
 use offsync_core::startup::{Startup, BACKGROUND};
 use offsync_core::state::{State, Task};
 use offsync_core::sync::{How, Sync};
@@ -250,7 +251,10 @@ impl App {
         work: impl FnOnce(&mut dyn Service) -> T,
     ) -> Option<T> {
         match service {
-            "apple" => Some(work(&mut AppleMusic::default())),
+            "apple" => {
+                let shop = self.session.apple().map(Shop::new);
+                Some(work(&mut AppleMusic::default().and_shop(shop)))
+            }
             "youtube" => {
                 let mut web = Web::new(&self.session, &self.lang());
                 let pause = Duration::from_millis(400);
@@ -552,6 +556,8 @@ fn main() {
             commands::start,
             commands::stop,
             commands::open_login,
+            commands::open_apple_login,
+            commands::apple_logout,
             commands::import_chrome,
             commands::logout,
             commands::versions,

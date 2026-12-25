@@ -94,7 +94,7 @@ Daarna:
 ## Tussen Apple Music en YouTube Music
 
 Op een Mac houdt OffSync bij Diensten een playlist van de ene muziekdienst gelijk op de andere. Dat gaat
-via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel niet; dat staat er dan ook.
+via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log je daar in bij Apple Music. Op Linux werkt dit deel niet; dat staat er dan ook.
 
 1. **Regel maken:** kies de playlist die leidend is en de playlist die volgt, of laat OffSync een nieuwe
    maken (op YouTube alleen voor jou zichtbaar). macOS vraagt één keer of OffSync de Muziek-app mag gebruiken.
@@ -117,9 +117,13 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 - Nummers die je zelf uit de tweede playlist haalt, zet OffSync niet terug.
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en
   zegt de regel waarom.
-- Naar Apple Music kan OffSync alleen nummers toevoegen die al in je bibliotheek staan: de Muziek-app
-  biedt geen manier voor andere. Met "Zoeken in Apple Music" in de regel open je het
-  nummer daar. Voeg het toe aan je bibliotheek en OffSync neemt het de volgende keer mee.
+- De Muziek-app kan alleen nummers toevoegen die al in je bibliotheek staan. Log je in bij Apple Music (bij
+  Diensten, in een venster van Apple), dan zoekt OffSync ook in alles wat Apple in jouw land heeft en voegt het toe via
+  de website. Je hebt een abonnement nodig, en in de Muziek-app moet "Synchroniseer bibliotheek" aanstaan. Het nummer
+  staat iets later op je Mac. Dit is geen officiële koppeling: Apple biedt die niet gratis aan en de voorwaarden staan dit
+  misschien niet toe, dus je kiest er zelf voor. Werkt het niet meer, dan gaan nummers uit je bibliotheek nog gewoon door.
+- Deze route zoekt de playlist op naam. Hebben twee playlists dezelfde naam, dan voegt OffSync daar niets toe en zegt dat. Dat geldt
+  ook als er op internet andere nummers in staan dan in de Muziek-app, bijvoorbeeld bij een ander Apple-account.
 
 ## Wat OffSync weghaalt en wat niet
 

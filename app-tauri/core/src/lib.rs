@@ -16,6 +16,7 @@ pub mod proc;
 pub mod rip;
 pub mod rules;
 pub mod session;
+pub mod shop;
 pub mod songs;
 pub mod startup;
 pub mod state;
