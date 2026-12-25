@@ -435,7 +435,9 @@ fn main() {
             if let Ok(resources) = tauri_app.path().resource_dir() {
                 bins.push(resources.join("bin").join(arch));
             }
-            if cfg!(debug_assertions) {
+            // Left out of a real build, that would otherwise name this folder.
+            #[cfg(debug_assertions)]
+            {
                 let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
                 bins.push(here.join("../bin").join(arch));
             }

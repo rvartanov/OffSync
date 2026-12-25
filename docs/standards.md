@@ -29,7 +29,6 @@ it, and update the row (`sha256sum`) and the date in the same pull request.
 
 | Rule | What differs | Why |
 |---|---|---|
-| CI on every pull request | CI is there but starts only once the repository is public | Private repositories share a small allowance of minutes; the same checks run locally before a merge |
 | Icons for a web app in `brand/icons/` (`check_brand.py`) | OffSync has its own set of icon sizes and does not run that check | It is a desktop app: there is no favicon, manifest or home screen icon |
 | Notifications: push, mail and wake | Messages are in the app and its log only | OffSync has no server and no account |
 | Python tooling of the template | Rust with `cargo fmt`, `clippy`, `cargo test`, `cargo audit`; Node for the page | The app is written in Rust |

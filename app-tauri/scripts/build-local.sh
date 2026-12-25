@@ -8,6 +8,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+# `tauri/custom-protocol`, below, is what makes it a real build for Tauri, not one for development.
+# Without this the program names the folders, and so the user, of the computer that built it.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
 native= install=
 for option in "$@"; do
   case "$option" in
@@ -22,7 +25,7 @@ trap 'rm -rf "$work"' EXIT
 
 if [ "$(uname -s)" != Darwin ]; then
   python3 scripts/fetch-deps.py
-  cargo build --release --locked -p offsync
+  cargo build --release --locked --features tauri/custom-protocol -p offsync
   rm -rf dist/offsync
   mkdir -p dist/offsync
   cp target/release/offsync dist/offsync/
@@ -38,7 +41,7 @@ for arch in $archs; do
   case "$arch" in arm64) target=aarch64-apple-darwin ;; *) target=x86_64-apple-darwin ;; esac
   python3 scripts/fetch-deps.py "$arch"
   rustup target add "$target"
-  cargo build --release --locked -p offsync --target "$target"
+  cargo build --release --locked --features tauri/custom-protocol -p offsync --target "$target"
   programs+=("target/$target/release/offsync")
 done
 
