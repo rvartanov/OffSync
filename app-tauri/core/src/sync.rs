@@ -1,7 +1,7 @@
 //! Bring the players up to date with the playlists.
 
 use crate::config::{Config, Device, Rule, Store};
-use crate::device::{eject, find_volume, is_paired_watch, volumes};
+use crate::device::{eject, find_volume, is_paired_watch, may_write, volumes, Volume};
 use crate::files::{audio_files, relative_folder, same_name_key, sanitize};
 use crate::i18n::Msg;
 use crate::known::Known;
@@ -50,10 +50,12 @@ pub enum How<'a> {
 pub struct Target {
     pub device: Device,
     pub at: At,
+    /// `device::may_write`, asked right before a disk is changed.
+    pub check: fn(&Volume) -> bool,
 }
 
 pub enum At {
-    Disk(PathBuf),
+    Disk(Volume),
     Watch(Watch),
 }
 
@@ -78,10 +80,10 @@ pub fn connected(
             seen.clone().filter(|w| is_paired_watch(d, w)).map(At::Watch)
         } else {
             let disks = disks.get_or_insert_with(volumes);
-            find_volume(d, disks).map(|v| At::Disk(v.path.clone()))
+            find_volume(d, disks).map(|v| At::Disk(v.clone()))
         };
         match at {
-            Some(at) => found.push(Target { device: d.clone(), at }),
+            Some(at) => found.push(Target { device: d.clone(), at, check: may_write }),
             None => state.note(Msg::new("sync.not_connected").with("name", &d.name)),
         }
     }
@@ -97,10 +99,16 @@ pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
 }
 
 impl Target {
+    /// The place of a disk, when it may be changed now.
+    pub fn disk(&self, volume: &Volume) -> Result<PathBuf, Msg> {
+        let absent = || Msg::new("sync.not_connected").with("name", &self.device.name);
+        (self.check)(volume).then(|| volume.path.clone()).ok_or_else(absent)
+    }
+
     /// Size of what OffSync put in a folder, or nothing when it never did.
     fn filled_bytes(&self, env: &Env, owner: &Owner, folder: &Path) -> Option<u64> {
         match &self.at {
-            At::Disk(path) => usb::filled_bytes(owner, path, folder),
+            At::Disk(v) => usb::filled_bytes(owner, &v.path, folder),
             At::Watch(w) => mtp::filled_bytes(env, &w.serial, &folder.to_string_lossy()),
         }
     }
@@ -198,10 +206,10 @@ impl Sync<'_> {
                 all_ok &= self.rule(cfg, target, rule, &mut folders, web, preview, running);
             }
             // After a problem the disk stays connected, so that it can be looked at.
-            if let (At::Disk(path), true, false, true) =
+            if let (At::Disk(volume), true, false, true) =
                 (&target.at, device.auto_eject, preview, all_ok)
             {
-                self.state.note(if eject(path) {
+                self.state.note(if target.disk(volume).is_ok_and(|path| eject(&path)) {
                     Msg::new("sync.ejected").with("name", &device.name)
                 } else {
                     Msg::new("sync.not_ejected").with("name", &device.name)
@@ -279,7 +287,13 @@ impl Sync<'_> {
             preview,
         };
         let ok = match &target.at {
-            At::Disk(path) => usb::mirror(&job, path, &folder),
+            At::Disk(volume) => match target.disk(volume) {
+                Ok(path) => usb::mirror(&job, &path, &folder),
+                Err(why) => {
+                    self.state.note(why);
+                    return false;
+                }
+            },
             At::Watch(watch) => mtp::mirror(&job, watch, &shown),
         };
         if !preview {
@@ -367,8 +381,17 @@ mod tests {
             music
         }
         fn to(&self, cfg: &Config, answers: Vec<Result<serde_json::Value, Msg>>) {
-            let disk = self.dir.path().join("disk");
-            let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk) };
+            self.to_disk(cfg, answers, |_| true);
+        }
+        fn to_disk(
+            &self,
+            cfg: &Config,
+            answers: Vec<Result<serde_json::Value, Msg>>,
+            check: fn(&Volume) -> bool,
+        ) {
+            let path = self.dir.path().join("disk");
+            let disk = Volume { name: "disk".into(), uuid: "U-1".into(), path, free: 0, total: 0 };
+            let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk), check };
             let running = self.state.start(Task::Sync).unwrap();
             self.sync().to(cfg, &[target], &mut Pages(answers), false, &running);
         }
@@ -394,6 +417,24 @@ mod tests {
     }
     fn songs(titles: &[&str]) -> Result<serde_json::Value, Msg> {
         Ok(first(titles.iter().map(|t| item(&format!("video-{t}"), t, "Band")).collect()))
+    }
+
+    #[test]
+    fn a_disk_that_is_not_for_music_is_never_changed() {
+        let w = World::new();
+        w.sign_in();
+        w.downloads("Calm", &["One", "Two"]);
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.to_disk(&cfg, vec![songs(&["One", "Two"])], |_| false);
+        assert_eq!(fs::read_dir(w.dir.path().join("disk")).unwrap().count(), 0);
+        assert!(w.state.keys().contains(&"sync.not_connected"));
+        // Also what OffSync put there itself stays.
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        w.to_disk(&cfg, vec![songs(&["One"])], |_| false);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a", "Band - Two.m4a"]);
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a"]);
     }
 
     #[test]

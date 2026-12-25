@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On a Mac only external and removable disks count as a player. Recovery, Preboot and other volumes of
+  macOS, the start disk, disk images and read-only volumes are no longer offered, and OffSync never
+  writes or removes anything there, also when an earlier setting names one.
 - Services (macOS): keep a playlist the same between Apple Music and YouTube Music, in one direction for
   each rule. You check the songs before anything is added and choose when a match is not certain.
   Removal is off until you switch it on, and touches only songs that OffSync added.
