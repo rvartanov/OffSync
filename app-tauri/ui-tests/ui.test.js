@@ -703,6 +703,9 @@ test('what did not work is in the rule, with a way out', async () => {
   assert.match(await card.textContent(), /Apple Music: <i>Run<\/i> → YouTube Music/);
   assert.match(await card.textContent(), /1 gelukt · 2 niet gelukt/);
   await card.getByText('Niet gelukt (2)').click();
+  assert.equal(await card.locator('.failed .ds-i').count(), 2);
+  assert.notEqual(await card.locator('.failed').first().evaluate((n) => getComputedStyle(n).backgroundColor), await card.evaluate((n) => getComputedStyle(n).backgroundColor));
+  if (process.env.SHOT2) await card.screenshot({ path: process.env.SHOT2 });
   await card.getByText('Alleen iets anders gevonden: Two (Karaoke) – Band · 3:00').waitFor();
   await card.getByText('Niet gevonden bij YouTube Music.').waitFor();
   // One press takes the other version, and the rule goes on by itself.

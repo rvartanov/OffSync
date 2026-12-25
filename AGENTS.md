@@ -14,7 +14,7 @@ everybody can read every file, commit, issue and pull request.
 - A change in behaviour, settings or install steps updates the docs that describe it and adds a
   line under `## Unreleased` in `CHANGELOG.md`, in the same pull request.
 - Tests first for new behaviour, with made-up data only.
-- Versions start at `v0.0.1-alpha.1`. Existing tags are never rewritten.
+- Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on. Existing tags are never rewritten.
 
 ## Privacy, names and secrets
 

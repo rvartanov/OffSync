@@ -286,7 +286,7 @@ function songList(rule, missed) {
   const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${t('list.title')}: ${rule.name}` });
   const none = el('p', { className: 'ds-hint', role: 'status' });
   const show = (songs) => {
-    const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning' },
+    const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning failed' },
       icon('triangle-alert'), el('span', {}, el('strong', { textContent: s.name }), `: ${s.why}`))),
       ...songs.filter((s) => s.here || !wrong.has(s.name))
         .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
