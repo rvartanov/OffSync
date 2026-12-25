@@ -1,6 +1,8 @@
 //! The downloads of a playlist: which file belongs to which song.
 
+use crate::config::Config;
 use crate::files::{audio_files, file_name, is_audio_name, normalize, write_private};
+use crate::local;
 use crate::ytm::Track;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -14,13 +16,42 @@ const INDEX: &str = ".shokz-sync-index.json";
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Index {
-    /// Song id to file name.
+    /// Listed id to file name.
     pub files: BTreeMap<String, String>,
     /// Playlist id to its songs, in order, as last seen.
     pub playlists: BTreeMap<String, Vec<String>>,
     /// Files that count as made by OffSync: what it downloaded, and in its own folder also songs of
     /// a playlist that were there already. Only these are ever removed.
     pub made: BTreeSet<String>,
+    /// Listed id to "artist - title", to show also what is not there yet.
+    pub names: BTreeMap<String, String>,
+}
+
+/// A song of a rule, for the page.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Listed {
+    pub name: String,
+    /// Is it on this computer?
+    pub here: bool,
+}
+
+/// The songs of a rule in their order, as last seen.
+pub fn songs_of(cfg: &Config, id: &str, home: &Path) -> Vec<Listed> {
+    let Some(rule) = cfg.playlists.iter().find(|r| r.id == id) else {
+        return vec![];
+    };
+    let Some(dir) = cfg.rule_dir(rule, home) else {
+        return vec![];
+    };
+    if !rule.is_folder() {
+        return Index::load(&dir).songs(id, &dir);
+    }
+    let files = local::songs(&dir).unwrap_or_default();
+    files.iter().map(|p| Listed { name: stem_of(&file_name(p)), here: true }).collect()
+}
+
+fn stem_of(name: &str) -> String {
+    Path::new(name).file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 impl Index {
@@ -46,11 +77,25 @@ impl Index {
     pub fn update(&mut self, playlist: &str, tracks: &[Track]) -> Vec<String> {
         let now: Vec<String> = tracks.iter().map(|t| t.video_id.clone()).collect();
         let before = self.playlists.insert(playlist.into(), now).unwrap_or_default();
+        self.names.extend(tracks.iter().map(|t| (t.video_id.clone(), t.display())));
         let used: HashSet<&String> = self.playlists.values().flatten().collect();
+        self.names.retain(|id, _| used.contains(id));
         let gone: Vec<String> = before.into_iter().filter(|id| !used.contains(id)).collect();
         let names: Vec<String> = gone.iter().filter_map(|id| self.files.remove(id)).collect();
         let still: HashSet<&String> = self.files.values().collect();
         names.into_iter().filter(|n| !still.contains(n) && self.made.contains(n)).collect()
+    }
+
+    /// A song without a name and without a file is left out: a list of an earlier version has no
+    /// names, and the next look at the playlist gives them.
+    fn songs(&self, playlist: &str, dir: &Path) -> Vec<Listed> {
+        let ids = self.playlists.get(playlist).into_iter().flatten();
+        ids.filter_map(|id| {
+            let file = self.files.get(id).filter(|n| dir.join(n).is_file());
+            let name = self.names.get(id).cloned().or_else(|| Some(stem_of(file?)))?;
+            Some(Listed { name, here: file.is_some() })
+        })
+        .collect()
     }
 
     /// The files of a playlist as last seen, for when YouTube cannot be asked.
@@ -137,6 +182,7 @@ pub fn in_order(tracks: &[Track], found: &HashMap<String, PathBuf>) -> Vec<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Rule;
 
     fn track(id: &str, artist: &str, title: &str) -> Track {
         Track { video_id: id.into(), artist: artist.into(), title: title.into() }
@@ -147,6 +193,43 @@ mod tests {
             fs::write(dir.path().join(n), "x").unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn the_page_gets_every_song_of_a_rule_in_order() {
+        let home = folder(&[]);
+        let dir = home.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(dir.join("Album")).unwrap();
+        for name in ["old.m4a", "Album/deep.mp3"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        let rule = |id: &str, source: &str| Rule {
+            id: id.into(),
+            rip_dir: "Calm".into(),
+            source_dir: source.into(),
+            ..Rule::default()
+        };
+        let cfg = Config {
+            playlists: vec![rule("PL-a", ""), rule("folder:b", "~/Music/OffSync/Calm")],
+            ..Config::default()
+        };
+        let song = |name: &str, here| Listed { name: name.into(), here };
+        // From before OffSync kept names.
+        let old = r#"{"files":{"b":"old.m4a"},"playlists":{"PL-a":["c","b"]}}"#;
+        fs::write(dir.join(INDEX), old).unwrap();
+        assert_eq!(songs_of(&cfg, "PL-a", home.path()), [song("old", true)]);
+        let mut index = Index::load(&dir);
+        index.update("PL-a", &[track("c", "Band", "Away"), track("b", "Band", "There")]);
+        index.save(&dir).unwrap();
+        let now = [song("Band - Away", false), song("Band - There", true)];
+        assert_eq!(songs_of(&cfg, "PL-a", home.path()), now);
+        index.update("PL-a", &[track("b", "Band", "There")]);
+        assert_eq!(index.names.len(), 1);
+        assert_eq!(
+            songs_of(&cfg, "folder:b", home.path()),
+            [song("deep", true), song("old", true)]
+        );
+        assert_eq!(songs_of(&cfg, "PL-unknown", home.path()), []);
     }
 
     #[test]

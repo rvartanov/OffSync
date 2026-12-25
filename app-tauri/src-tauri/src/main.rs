@@ -501,6 +501,7 @@ fn main() {
             commands::remove_rule,
             commands::repair_rule,
             commands::retry_songs,
+            commands::rule_songs,
             commands::start,
             commands::stop,
             commands::open_login,

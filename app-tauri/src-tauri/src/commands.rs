@@ -7,6 +7,7 @@ use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
 use offsync_core::i18n::Msg;
 use offsync_core::known::Room;
+use offsync_core::library::{songs_of, Listed};
 use offsync_core::links::{Count, Match, Playlist, Service, Start};
 use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
@@ -360,6 +361,12 @@ pub fn repair_rule(app: State<Shared>, id: String, devices: Vec<String>) {
             app.sync(How::Only(&devices));
         }
     });
+}
+
+/// Every song of a rule, for the list on the page.
+#[tauri::command]
+pub async fn rule_songs(app: State<'_, Shared>, id: String) -> Result<Vec<Listed>, String> {
+    background(&app, move |app| songs_of(&app.store.load(), &id, &app.env.home)).await
 }
 
 /// Another try for the songs of a playlist that did not come in. After a download that is busy.

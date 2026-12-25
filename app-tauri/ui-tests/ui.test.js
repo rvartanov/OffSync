@@ -103,6 +103,7 @@ function core() {
       w.state.paired[0].connected = false;
       return null;
     },
+    rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
     check_updates: () => ['made up'], pick_folder: () => null,
   };
@@ -355,10 +356,35 @@ test('a broken rule stays, says why and can be tried again', async () => {
   await page.close();
 });
 
+test('a rule opens to show all its songs', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.list = []; });
+  const title = page.locator('.songs summary');
+  await title.click();
+  await page.getByText('Nog geen nummers bekend.').waitFor();
+  await title.click();
+  await page.evaluate(() => { window.list = [{ name: '<i>Band</i> - One', here: true }, { name: 'Band - Two', here: false }]; });
+  await title.click();
+  const rows = page.locator('.songs li');
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await rows.allTextContents(), ['<i>Band</i> - One', 'Band - Two (nog niet gedownload)']);
+  // It stays open and gets the new state when the card is drawn again.
+  await page.evaluate(() => { window.list[1].here = true; window.state.broken = [{ id: 'PL-1', device: '', why: 'Made up.' }]; });
+  await page.getByText('Band - Two', { exact: true }).waitFor();
+  // What did not come in is at the top, once, with why.
+  await page.evaluate(() => { window.list[1].here = false; window.state.missed = [{ id: 'PL-1', asked: false, songs: [{ name: 'Band - Two', why: 'made up' }] }]; });
+  await page.getByText('Band - Two: made up').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.songs li').length === 2);
+  assert.deepEqual(await rows.allTextContents(), ['Band - Two: made up', '<i>Band</i> - One']);
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('.songs', { runOnly: ['wcag2a', 'wcag2aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  await page.close();
+});
+
 test('songs that did not come in are named and can be tried again', async () => {
   const page = await open();
   await page.evaluate(() => { window.state.missed = [{ id: 'PL-1', asked: false, songs: [{ name: '<i>Band</i> - One', why: 'niet beschikbaar op YouTube' }] }]; });
-  await page.getByText('Niet gelukt na 3 keer proberen: 1').click();
+  await page.getByText('niet gelukt na 3 keer proberen: 1').click();
   await page.getByText('<i>Band</i> - One: niet beschikbaar op YouTube').waitFor();
   await page.getByRole('button', { name: 'Nummers opnieuw proberen: <b>Calm</b>' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'retry_songs').pop());
@@ -370,7 +396,7 @@ test('songs that did not come in are named and can be tried again', async () => 
   // The list stays open while the card changes.
   assert.equal(await page.getByText('<i>Band</i> - One').isVisible(), true);
   await page.evaluate(() => { window.state.missed = []; });
-  await page.locator('.missed').waitFor({ state: 'detached' });
+  await busy.waitFor({ state: 'detached' });
   await page.close();
 });
 

@@ -63,6 +63,7 @@ Daarna:
 - Een regel die nu niet kan werken blijft staan en zegt waarom: de playlist is leeg, weg of niet
   helemaal te lezen, je bent uitgelogd, het apparaat is vol, of de map is van het apparaat verdwenen. Dan wordt er niets
   verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
+- Klap bij een regel "Nummers" open om de hele playlist te zien, met erbij wat nog niet gedownload is. Wat niet lukte staat bovenaan.
 - Lukt het downloaden van een nummer niet, dan probeert OffSync het drie keer. Daarna staat het nummer bij de
   regel, met de reden en de knop "Nummers opnieuw proberen". OffSync blijft het ook zelf proberen: elk uur, of een keer
   per dag als YouTube zegt dat het nummer niet beschikbaar is.
