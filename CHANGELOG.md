@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Rules between services go by themselves: no more approval step. What did not work is in the rule, with
+  a way out for each song. A rule that was still waiting for approval starts too; only additions follow
+  from that.
+- Songs are found far better between services. On two test sets of 187 well-known songs, 175 go by
+  themselves instead of 139. OffSync asks YouTube in more ways, knows its Dutch "met" for "feat.",
+  compares names in different scripts, and accepts another release of the same song. A song that is
+  already in the playlist in another release is not added again.
+- Removed: "only the first tracks" of a rule, which then gets the whole playlist, and the preview of a sync.
 - A sync rule no longer needs a device: the playlist is then downloaded and kept up to date on the
   computer only. Choose a device later, or take it off again, without downloading again; nothing is
   removed. The estimate shows the size on the computer too.
@@ -12,7 +20,7 @@
   macOS, the start disk, disk images and read-only volumes are no longer offered, and OffSync never
   writes or removes anything there, also when an earlier setting names one.
 - Services (macOS): keep a playlist the same between Apple Music and YouTube Music, in one direction for
-  each rule. You check the songs before anything is added and choose when a match is not certain.
+  each rule.
   Removal is off until you switch it on, and touches only songs that OffSync added.
 - "Start OffSync when I sign in": OffSync starts without a window and stays available through an icon in
   the menu bar or system tray, also after closing the window. The icon says when a rule does not work
@@ -33,7 +41,7 @@
   has the name of a download or came from an earlier install. The first sync of a rule to a folder that was filled before removes nothing.
 - Settings of an earlier version become rules; the old file is kept as `config.before-rules.json`.
 - OffSync, a desktop app for macOS and Linux: sign in to YouTube, choose playlists, download them,
-  and mirror them to a paired USB player or Garmin watch, with a preview, a bitrate per device and
+  and mirror them to a paired USB player or Garmin watch, with a bitrate per device and
   per playlist, automatic sync and eject. Interface in Dutch and English.
 - Security: the sign-in is in the keychain of the system instead of a plain file, and only the
   cookies of YouTube are kept. A sign-in file of an earlier version is moved there and removed.

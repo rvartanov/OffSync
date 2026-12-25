@@ -32,7 +32,7 @@ test.after(async () => { if (browser) await browser.close(); server.close(); });
 function core() {
   const w = window;
   w.calls = [];
-  const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true, limit: 0 });
+  const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
     version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, language: 'nl', live: true,
     devices: [
@@ -40,7 +40,7 @@ function core() {
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
     ],
     playlists: [rule('PL-1', '<b>Calm</b>', 'mass:U-1')],
-    links: [{ id: 'l1', enabled: true, approved: false, remove: false,
+    links: [{ id: 'l1', enabled: true, remove: false,
       source: { service: 'apple', id: 'A1', name: '<i>Run</i>' }, target: { service: 'youtube', id: '', name: '<i>Run</i>' } }],
   };
   const song = (id, title, artist, seconds) => ({ id, title, artist, album: '', seconds });
@@ -77,7 +77,7 @@ function core() {
     space: ({ cfg, counts }) => [{ kind: '', bitrate: 256 }, ...cfg.devices].map((d) => {
       const place = d.kind ? key(d) : '';
       const rules = cfg.playlists.filter((r) => !place || r.device === place)
-        .map((r) => [r.id, (r.limit || counts[r.id] || 1) * d.bitrate * 1e4]);
+        .map((r) => [r.id, (counts[r.id] || 1) * d.bitrate * 1e4]);
       return { device: place, filled: 0, needs: rules.reduce((sum, r) => sum + r[1], 0), rules };
     }),
     remove_rule: ({ id, device, onDevice }) => {
@@ -162,12 +162,10 @@ test('a rule is made from a playlist and a device, with its size first', async (
   await dialog.getByLabel('Run/Fast · 600 nummers').check();
   await dialog.getByLabel('Apparaat').selectOption('PLAYER');
   await dialog.getByText('Dat past niet').waitFor();
-  await dialog.getByLabel('Alleen de eerste').fill('10');
-  await dialog.getByText('Geschat: 19 MB. Daarna is er nog').waitFor();
   await dialog.getByRole('button', { name: 'Opslaan' }).click();
   await page.waitForFunction(() => window.cfg.playlists.length === 2);
   const made = await page.evaluate(() => window.cfg.playlists[1]);
-  assert.deepEqual([made.id, made.device, made.limit, made.folder], ['PL-2', 'mass:U-1', 10, '']);
+  assert.deepEqual([made.id, made.device, made.folder], ['PL-2', 'mass:U-1', '']);
   await page.close();
 });
 
@@ -209,9 +207,8 @@ test('a device that is not paired any more is not dropped without asking', async
   await page.evaluate(() => { window.cfg.devices.shift(); window.cfg.revision += 1; });
   await page.getByText('niet meer gekoppeld').waitFor();
   await page.getByRole('button', { name: 'Wijzigen: <b>Calm</b>' }).click();
-  await page.getByLabel('Alleen de eerste').fill('5');
   await page.locator('#rule').getByRole('button', { name: 'Opslaan' }).click();
-  await page.waitForFunction(() => window.cfg.playlists[0].limit === 5);
+  await page.waitForFunction(() => !document.getElementById('rule').open);
   assert.equal(await page.evaluate(() => window.cfg.playlists[0].device), 'mass:U-1');
   await page.close();
 });
@@ -232,9 +229,8 @@ test('a changed rule gets a new folder only for another device', async () => {
   const change = page.getByRole('button', { name: 'Wijzigen: <b>Calm</b>' });
   const save = page.locator('#rule').getByRole('button', { name: 'Opslaan' });
   await change.click();
-  await page.getByLabel('Alleen de eerste').fill('5');
   await save.click();
-  await page.waitForFunction(() => window.cfg.playlists[0].limit === 5);
+  await page.waitForFunction(() => !document.getElementById('rule').open);
   assert.equal(await page.evaluate(() => window.cfg.playlists[0].folder), '<b>Calm</b>');
   await change.click();
   await page.locator('#rule-device').selectOption('Garmin Example');
@@ -342,50 +338,88 @@ test('closing the window explains once that OffSync goes on', async () => {
   await page.close();
 });
 
-test('songs between services are checked before anything is added', async () => {
+test('what did not work is in the rule, with a way out', async () => {
   const page = await open();
   await go(page, 'services');
-  const card = page.locator('#links .ds-card');
+  const card = page.locator('#links > .ds-card');
   assert.match(await card.textContent(), /Apple Music: <i>Run<\/i> → YouTube Music/);
-  assert.match(await card.textContent(), /Nog niet akkoord/);
-  await card.getByRole('button', { name: /^Nummers bekijken/ }).click();
-  const songs = page.getByRole('dialog', { name: 'Nummers van <i>Run</i>' });
-  await songs.getByRole('button', { name: 'Kiezen: <b>Two</b> – Band' }).click();
+  assert.match(await card.textContent(), /1 gelukt · 2 niet gelukt/);
+  await card.getByText('Niet gelukt (2)').click();
+  await card.getByText('Alleen een andere versie gevonden: Two (Live) – Band · 3:00').waitFor();
+  await card.getByText('Niet gevonden bij YouTube Music.').waitFor();
+  // One press takes the other version, and the rule goes on by itself.
+  await page.evaluate(() => { window.state.links.l1 = { found: 2, open: 0, missing: 1, skipped: 0 }; });
+  await card.getByRole('button', { name: 'Deze versie nemen: <b>Two</b> – Band' }).click();
+  await card.getByText('Niet gelukt (1)').waitFor();
+  assert.equal(await card.locator('details').getAttribute('open'), '');
+  await card.getByRole('button', { name: 'Zelf kiezen: Three – Band' }).click();
   const pick = page.getByRole('dialog', { name: 'Welk nummer is dit?' });
-  await pick.getByText('twijfel').waitFor();
   await pick.getByRole('button', { name: 'Opslaan' }).click();
   await pick.getByText('Kies een nummer.').waitFor();
-  await pick.getByLabel('Zelf zoeken').fill('two');
+  await pick.getByLabel('Zelf zoeken').fill('three');
   await pick.getByRole('button', { name: 'Zoeken' }).click();
-  await pick.getByLabel(/Found two/).check();
+  await pick.getByLabel(/Found three/).check();
+  await page.evaluate(() => { window.state.links.l1 = { found: 3, open: 0, missing: 0, skipped: 0 }; });
   await pick.getByRole('button', { name: 'Opslaan' }).click();
-  await songs.getByLabel('Laat zien').selectOption('found');
-  await songs.getByText(/Found two/).waitFor();
-  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c[0] === 'link_run'))));
-  await songs.getByRole('button', { name: 'Akkoord en toevoegen' }).click();
-  assert.deepEqual(await page.evaluate(() => window.calls.find((c) => c[0] === 'link_run')[1]), { id: 'l1', apply: true });
+  await card.getByText('3 gelukt · 0 niet gelukt').waitFor();
+  assert.equal(await card.locator('details').count(), 0);
+  await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
+  assert.deepEqual(await page.evaluate(() => window.calls.filter((c) => c[0] === 'link_run').map((c) => c[1])), [{ id: 'l1' }]);
+  assert.deepEqual(await page.evaluate(() => window.matches.map((m) => m.pick.id)), ['y1', 'y2', 'y9']);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
-test('a new rule between services only looks up the songs', async () => {
+test('a song that is not in the library of Apple Music can be looked up there', async () => {
+  const page = await open();
+  await page.evaluate(() => { Object.assign(window.cfg.links[0], { source: window.cfg.links[0].target, target: window.cfg.links[0].source }); window.cfg.revision += 1; });
+  await go(page, 'services');
+  const card = page.locator('#links > .ds-card');
+  await page.getByRole('heading', { name: 'YouTube Music: <i>Run</i> → Apple Music' }).waitFor();
+  await card.getByText('Niet gelukt (2)').click();
+  await card.getByText('Staat niet in je bibliotheek').waitFor();
+  await card.getByRole('button', { name: 'Zoeken in Apple Music: Three – Band' }).click();
+  assert.deepEqual(await page.evaluate(() => window.calls.find((c) => c[0] === 'open_apple_search')[1]), { text: 'Band Three' });
+  await page.close();
+});
+
+test('all songs of a rule can be seen and changed', async () => {
   const page = await open();
   await go(page, 'services');
-  await page.locator('#link-new').click();
-  const dialog = page.getByRole('dialog', { name: 'Regel maken' });
-  await dialog.getByLabel('Van').selectOption('youtube');
-  await dialog.getByRole('button', { name: 'Nummers opzoeken' }).click();
-  await dialog.getByRole('alert').waitFor();
-  await dialog.locator('#link-source').selectOption('PL-1');
-  // A list that fills itself cannot be a target.
-  assert.deepEqual(await dialog.locator('#link-target option').allTextContents(), ['Nieuwe playlist: Calm', '<i>Run</i>']);
-  await dialog.getByText(/alleen nummers toevoegen die al in je bibliotheek/).waitFor();
-  await dialog.getByRole('button', { name: 'Nummers opzoeken' }).click();
-  await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
-  assert.equal(await page.evaluate(() => window.calls.find((c) => c[0] === 'link_run')[1].apply), false);
-  const made = await page.evaluate(() => window.cfg.links[1]);
-  assert.deepEqual([made.remove, made.approved, made.target.service, made.target.id], [false, false, 'apple', '']);
+  await page.getByRole('button', { name: /^Alle nummers/ }).click();
+  const songs = page.getByRole('dialog', { name: 'Nummers van <i>Run</i>' });
+  await songs.getByRole('button', { name: 'Wijzigen: One – Band' }).click();
+  const pick = page.getByRole('dialog', { name: 'Welk nummer is dit?' });
+  await pick.getByLabel('Dit nummer niet overnemen').check();
+  await pick.getByRole('button', { name: 'Opslaan' }).click();
+  await songs.getByLabel('Laat zien').selectOption('skipped');
+  await songs.getByText('One – Band').waitFor();
+  assert.deepEqual(page.errors, []);
   await page.close();
+});
+
+test('a new rule between services starts by itself, unless sync is paused', async () => {
+  for (const paused of [false, true]) {
+    const page = await open();
+    await page.evaluate((p) => { window.cfg = { ...window.cfg, paused: p, revision: 3 }; }, paused);
+    await go(page, 'services');
+    await page.locator('#link-new').click();
+    const dialog = page.getByRole('dialog', { name: 'Regel maken' });
+    await dialog.getByLabel('Van').selectOption('youtube');
+    await dialog.getByRole('button', { name: 'Opslaan' }).click();
+    await dialog.getByRole('alert').waitFor();
+    await dialog.locator('#link-source').selectOption('PL-1');
+    // A list that fills itself cannot be a target.
+    assert.deepEqual(await dialog.locator('#link-target option').allTextContents(), ['Nieuwe playlist: Calm', '<i>Run</i>']);
+    await dialog.getByRole('button', { name: 'Opslaan' }).click();
+    await page.getByRole('heading', { name: 'YouTube Music: Calm' }).waitFor();
+    const made = await page.evaluate(() => window.cfg.links[1]);
+    assert.deepEqual([made.enabled, made.remove, made.target.service, made.target.id], [true, false, 'apple', '']);
+    if (paused) await page.getByText('Automatisch syncen staat uit of op pauze.').first().waitFor();
+    else await page.waitForFunction(() => window.calls.some((c) => c[0] === 'link_run'));
+    assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'link_run')), !paused);
+    await page.close();
+  }
 });
 
 test('without a Mac the page says that this part does not work', async () => {
@@ -454,9 +488,9 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
         await page.locator(`#${view}`).waitFor();
       } else if (['link', 'songs', 'pick', 'unlink'].includes(view)) {
         await go(page, 'services');
-        const names = { link: 'Regel maken', songs: /^Nummers bekijken/, pick: /^Nummers bekijken/, unlink: /^Verwijderen/ };
+        const names = { link: 'Regel maken', songs: /^Alle nummers/, pick: /^Alle nummers/, unlink: /^Verwijderen/ };
         await page.locator('#services').getByRole('button', { name: names[view] }).click();
-        if (view === 'pick') await page.getByRole('button', { name: /^Kiezen/ }).first().click();
+        if (view === 'pick') await page.locator('#songs').getByRole('button', { name: /^Wijzigen/ }).first().click();
         await page.locator(`#${view}`).waitFor();
       } else if (view === 'background') {
         await page.evaluate(() => window.sayBackground());
@@ -467,6 +501,7 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
       } else {
         await go(page, view);
         await page.locator(`#${view}`).waitFor();
+        if (view === 'services') await page.locator('#links details').evaluate((n) => { n.open = true; });
       }
       // Through the test tool, so that the policy of the page does not stop it.
       await page.evaluate(AXE);

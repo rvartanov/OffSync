@@ -203,8 +203,7 @@ function ruleCard(rule) {
     const own = sizeOf(space, key, rule.id);
     return own === undefined ? '' : t('room.on', { size: size(own), place });
   };
-  const facts = [rule.limit ? t('rule.first', { count: rule.limit }) : t('rule.all'),
-    on('', t('room.place')), device ? on(rule.device, device.name) : '',
+  const facts = [on('', t('room.place')), device ? on(rule.device, device.name) : '',
     device ? t('rate.kbps', { rate: device.bitrate }) : ''].filter(Boolean).join(' · ');
   const name = `${rule.name} → ${device ? device.name : t(rule.device ? 'rule.nowhere' : 'rule.here')}`;
   const why = whyBroken(rule);
@@ -240,10 +239,9 @@ let picked = null; // the playlist: { id, title }
 function draft(now = cfg) {
   const next = structuredClone(now);
   const device = $('rule-device').value;
-  const limit = Math.min(1e5, Math.max(0, Math.floor(Number($('rule-limit').value) || 0)));
   if (!picked) return null;
   const same = (r) => r.id === editing.id && r.device === editing.device;
-  const rule = { ...(editing || { enabled: true }), name: picked.title, id: picked.id, device, limit };
+  const rule = { ...(editing || { enabled: true }), name: picked.title, id: picked.id, device };
   // The core gives new folders. A playlist never takes over the folder of another one.
   if (!editing || editing.id !== rule.id) Object.assign(rule, { folder: '', rip_dir: '', source_dir: '' });
   if (editing && editing.device !== rule.device) rule.folder = '';
@@ -299,7 +297,6 @@ function openRule(rule) {
   if (rule && rule.device && !deviceOf(rule.device)) options.push(el('option', { value: rule.device, textContent: t('rule.nowhere') }));
   $('rule-device').replaceChildren(...options);
   $('rule-device').value = rule ? rule.device : (cfg.devices.length === 1 ? keyOf(cfg.devices[0]) : '');
-  $('rule-limit').value = rule && rule.limit ? rule.limit : '';
   renderRemote();
   ruleChanged();
   $('rule').showModal();
@@ -570,7 +567,6 @@ const toggle = (name) => async () => {
 };
 $('download').onclick = toggle('download');
 $('sync').onclick = toggle('sync');
-$('preview').onclick = async () => { await ask('start', { task: 'preview' }); await refresh(); };
 $('login').onclick = () => ask('open_login');
 $('logout').onclick = () => busy($('logout'), '', async () => { await ask('logout'); await refresh(); });
 $('fetch').onclick = fetchPlaylists;
@@ -586,7 +582,6 @@ $('quit').onclick = () => invoke('quit');
 $('rule-new').onclick = () => openRule(null);
 $('rule-form').onsubmit = saveRule;
 $('rule-device').onchange = ruleChanged;
-$('rule-limit').oninput = ruleChanged;
 $('rule-cancel').onclick = () => $('rule').close();
 $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();

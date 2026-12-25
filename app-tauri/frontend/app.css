@@ -26,3 +26,4 @@ input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(-
 .storage meter { width: 100%; }
 .gap { margin-top: var(--space-3); }
 @media (max-width: 600px) { .ds-destinations a { flex: auto; font-size: var(--type-small); } }
+details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }

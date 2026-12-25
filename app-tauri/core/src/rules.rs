@@ -53,11 +53,10 @@ impl Rules<'_> {
         let index = dir.as_deref().map(Index::load).unwrap_or_default();
         let listed = index.playlists.get(&rule.id).map(Vec::len);
         let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize)).unwrap_or(0);
-        let songs = if rule.limit == 0 { all } else { all.min(rule.limit as usize) };
         let mut files =
             dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
-        files.truncate(songs);
-        let missing = (songs - files.len()) as u64;
+        files.truncate(all);
+        let missing = (all - files.len()) as u64;
         (files, missing)
     }
 
@@ -309,10 +308,8 @@ mod tests {
         let song = 128_000 / 8 * 240;
         let space = &w.rules().space(&cfg, &counts)[1];
         assert_eq!((space.needs, space.filled), (15 + 10 * song, 7));
-        cfg.playlists[0].limit = 1;
-        cfg.playlists[1].limit = 3;
         cfg.devices[0].bitrate = 256;
-        assert_eq!(w.rules().space(&cfg, &counts)[1].needs, 5 + 3 * song * 2);
+        assert_eq!(w.rules().space(&cfg, &counts)[1].needs, 15 + 10 * song * 2);
     }
 
     #[test]
@@ -320,18 +317,14 @@ mod tests {
         let mut cfg = config();
         cfg.playlists.iter_mut().for_each(|r| r.device = String::new());
         // The same playlist on a device has the same downloads.
-        cfg.playlists.push(Rule {
-            limit: 1,
-            device: "mass:U-1".into(),
-            ..cfg.playlists[0].clone()
-        });
+        cfg.playlists.push(Rule { device: "mass:U-1".into(), ..cfg.playlists[0].clone() });
         let w = World::new(&cfg);
         w.downloads();
         let space = w.rules().space(&cfg, &HashMap::from([("PL-new".to_string(), 10)]));
         let new = 10 * 256_000 / 8 * 240;
         assert_eq!((space[0].device.as_str(), space[0].needs), ("", 15 + new));
         assert_eq!(space[0].rules, [("PL-a".into(), 15), ("PL-new".into(), new)]);
-        assert_eq!((space[1].needs, space[1].rules.len()), (5, 1));
+        assert_eq!((space[1].needs, space[1].rules.len()), (15, 1));
     }
 
     #[test]

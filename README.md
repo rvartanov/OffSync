@@ -17,11 +17,11 @@ of MegaVibe, and not affiliated with YouTube or Google.
    only writes to a paired device, recognised by its own number. On a Mac, only external and removable
    disks count, never a volume of macOS itself. Each device has its own bitrate, and
    switches for "Sync when connected" and, for a player, "Eject after the sync".
-3. **Make a rule** (Playlists): choose a playlist and, if you like, a device or only the first tracks.
+3. **Make a rule** (Playlists): choose a playlist and, if you like, a device.
    Without a device OffSync keeps the playlist up to date in its folder on the computer.
    OffSync estimates the size and says whether it fits before you save. The folders get the name of the
    playlist; the folder for all downloads is in Settings.
-4. **Download**, then **Preview** (Devices) to see what a sync would add and remove, then **Sync now**.
+4. **Download**, then **Sync now**.
 
 After that:
 
@@ -50,13 +50,16 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
 
 1. **Make a rule:** choose the playlist that leads and the playlist that follows, or let OffSync make a
    new one (on YouTube only you can see it). macOS asks once whether OffSync may use the Music app.
-2. **Check the songs.** OffSync looks up every song by title, artist and length. A certain match is
-   filled in; when in doubt it shows what it can be and you choose, search yourself or skip the song. You can
-   change any match later. Songs that were not found stay visible.
-3. **Agree and add.** Only now OffSync changes the other playlist. After that it follows by itself, every
-   15 minutes, as long as the Music app is open: OffSync does not start the Music app by itself. "Pause
-   automatic sync" stops this too.
+2. **That is all.** OffSync looks up every song by title, artist and length, and adds it. After that it
+   follows by itself, every 15 minutes, as long as the Music app is open: OffSync does not start the
+   Music app by itself. "Pause automatic sync" stops this too.
+3. **What did not work** is in the rule itself, with a way out: take the other version that was found,
+   search yourself, or skip the song. "All songs" shows what was chosen, and you can change it.
 
+- Songs are found in spite of small differences: guests, "remastered" or "radio edit", accents, brackets,
+  spelling, another script, or another length of the same song. A live version, a remix, a karaoke version
+  or a version in another language is another recording; OffSync shows it and you decide.
+- A song that is in the second playlist already is not added again.
 - Each rule goes one way. Songs that leave the first playlist stay in the second, unless you switch
   removal on for that rule. Then OffSync takes out only songs that it added itself.
 - If most of those songs leave the first playlist at once, OffSync asks you first.
@@ -65,15 +68,16 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and
   the rule says why.
 - To Apple Music, OffSync can only add songs that are already in your library: the Music app offers no
-  way to add others. Add a song to your library and OffSync finds it the next time.
+  way to add others. "Search in Apple Music" in the rule opens the song there. Add it to your library and
+  OffSync takes it along the next time.
 
 ## What it removes, and what it leaves alone
 
 - On a device, OffSync removes or replaces only music that it put there itself. Other music stays,
   also when it has the name of a track; that track is then not copied, and OffSync says so.
 - What is on the device before OffSync's first sync is not its own, whatever its name. That goes for
-  music of an earlier install too: after a clean install OffSync leaves it alone, and the preview says
-  how many files that are. The first sync
+  music of an earlier install too: after a clean install OffSync leaves it alone, and the log
+  says how many files that are. The first sync
   of a rule to a folder that OffSync filled before, for example with an earlier version, removes
   nothing either.
 - A rule can get a device later, or lose it again, with Change. That downloads nothing again and

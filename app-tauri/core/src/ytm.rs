@@ -319,9 +319,12 @@ pub fn listing(web: &mut dyn Browse, playlist: &str) -> Result<Listing, Msg> {
     Ok(out)
 }
 
-pub fn search(web: &mut dyn Browse, text: &str) -> Result<Vec<Song>, Msg> {
-    // Only songs, as the web page asks when "Songs" is chosen.
-    let body = json!({"query": text, "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"});
+/// What the web page asks when "Songs" or "Videos" is chosen.
+pub const SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
+pub const VIDEOS: &str = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
+
+pub fn search(web: &mut dyn Browse, text: &str, kind: &str) -> Result<Vec<Song>, Msg> {
+    let body = json!({"query": text, "params": kind});
     let root = web.ask("search", body)?;
     if root.get("contents").is_none() {
         return Err(Msg::new("yt.unexpected"));
@@ -339,7 +342,7 @@ pub fn search(web: &mut dyn Browse, text: &str) -> Result<Vec<Song>, Msg> {
             id: track.video_id,
             title: track.title,
             artist: track.artist,
-            album: if parts.len() > 2 { parts[1].into() } else { String::new() },
+            album: if parts.len() > 2 && kind == SONGS { parts[1].into() } else { String::new() },
             seconds: parts.last().and_then(|p| length(p)),
         });
     });
@@ -520,11 +523,11 @@ pub mod tests {
             Ok(shelf(vec![])),
             Ok(json!({"other": 1})),
         ]);
-        let got = search(&mut web, "x").unwrap();
+        let got = search(&mut web, "x", SONGS).unwrap();
         assert_eq!(got.iter().map(|s| s.seconds).collect::<Vec<_>>(), [Some(3723), Some(225)]);
         assert_eq!((got[0].artist.as_str(), got[0].album.as_str()), ("Band A en B", "Album"));
-        assert!(search(&mut web, "x").unwrap().is_empty());
-        assert_eq!(search(&mut web, "x").unwrap_err().key, "yt.unexpected");
+        assert!(search(&mut web, "x", SONGS).unwrap().is_empty());
+        assert_eq!(search(&mut web, "x", SONGS).unwrap_err().key, "yt.unexpected");
     }
 
     #[test]

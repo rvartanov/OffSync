@@ -109,6 +109,16 @@ pub struct AppleMusic {
     library: Option<Vec<Song>>,
 }
 
+/// The page of Apple Music with this song. macOS opens it in the Music app or in the browser.
+pub fn open_search(text: &str) -> Result<(), Msg> {
+    let page = reqwest::Url::parse_with_params("https://music.apple.com/search", [("term", text)]);
+    let exe = Path::new("/usr/bin/open");
+    let page = page.ok().filter(|_| cfg!(target_os = "macos"));
+    let page = page.ok_or_else(|| Msg::new("apple.only_mac"))?;
+    let r = run(exe, &[page.as_str()], Duration::from_secs(20));
+    r.ok.then_some(()).ok_or_else(|| Msg::new("error.generic"))
+}
+
 impl Default for AppleMusic {
     fn default() -> Self {
         Self::with("/usr/bin/osascript".into())

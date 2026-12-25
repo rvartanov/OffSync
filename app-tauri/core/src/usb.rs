@@ -58,12 +58,11 @@ pub struct Job<'a> {
     pub filled: bool,
     /// Set once the folder was read and compared.
     pub looked: Cell<bool>,
-    pub preview: bool,
 }
 
 impl Job<'_> {
     pub fn summary(&self, target: &str, added: usize, removed: usize, same: usize) {
-        let key = if self.preview { Msg::new("sync.preview") } else { Msg::new("sync.done") };
+        let key = Msg::new("sync.done");
         self.state.note(
             key.with("name", self.name)
                 .with("target", target)
@@ -226,10 +225,6 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         job.too_little_room(missing);
         return false;
     }
-    if job.preview {
-        job.summary(&target, plan.copy.len(), plan.remove.len(), plan.same);
-        return true;
-    }
     if job.running.cancelled() {
         return false;
     }
@@ -341,7 +336,7 @@ mod tests {
         fn has(&self, name: &str) -> bool {
             self.dir.path().join("disk/Calm").join(name).exists()
         }
-        fn sync(&self, files: &[PathBuf], certain: bool, preview: bool, folder: &str) -> bool {
+        fn sync(&self, files: &[PathBuf], certain: bool, folder: &str) -> bool {
             let running = self.state.start(Task::Sync).unwrap();
             let wanted = prepare(&self.env, &Rates::default(), files, 320, &PLAYS);
             let job = Job {
@@ -356,7 +351,6 @@ mod tests {
                 may: May { remove: certain, convert: true },
                 looked: Default::default(),
                 filled: false,
-                preview,
             };
             mirror(&job, &self.dir.path().join("disk"), Path::new(folder))
         }
@@ -367,31 +361,30 @@ mod tests {
         let w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
         w.put("disk/Calm/mine.mp3", "own");
-        assert!(w.sync(&[a.clone(), b.clone()], true, false, "Calm"));
+        assert!(w.sync(&[a.clone(), b.clone()], true, "Calm"));
         assert!(w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
         // b leaves the playlist and the download folder: only the list on the player knows it.
         fs::remove_file(b).unwrap();
-        assert!(w.sync(&[a], true, false, "Calm"));
+        assert!(w.sync(&[a], true, "Calm"));
         assert!(w.has("a.m4a") && !w.has("b.m4a") && w.has("mine.mp3"));
         assert!(w.state.keys().contains(&"sync.others"));
         // Later put there by hand, with a name that OffSync wants to use: still not ours.
         w.put("disk/Calm/c.m4a", "another recording");
         let c = w.put("rip/c.m4a", "cc");
-        assert!(w.sync(&[c], true, false, "Calm"));
+        assert!(w.sync(&[c], true, "Calm"));
         let kept = fs::read_to_string(w.dir.path().join("disk/Calm/c.m4a")).unwrap();
         assert_eq!(kept, "another recording");
         assert!(w.state.keys().contains(&"sync.in_the_way"));
     }
 
     #[test]
-    fn an_uncertain_playlist_or_a_preview_removes_nothing() {
+    fn an_uncertain_playlist_removes_nothing() {
         let w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
-        w.sync(&[a.clone(), b], true, false, "Calm");
-        assert!(w.sync(std::slice::from_ref(&a), false, false, "Calm"));
-        assert!(w.sync(std::slice::from_ref(&a), true, true, "Calm"));
+        w.sync(&[a.clone(), b], true, "Calm");
+        assert!(w.sync(std::slice::from_ref(&a), false, "Calm"));
         assert!(w.has("b.m4a"));
-        assert!(!w.sync(&[], true, false, "Calm"));
+        assert!(!w.sync(&[], true, "Calm"));
         assert!(w.has("a.m4a") && w.has("b.m4a"));
     }
 
@@ -402,7 +395,7 @@ mod tests {
         w.put("disk/Calm/left.m4a", "ll");
         w.put("disk/Calm/a.m4a", "other");
         for _ in 0..2 {
-            assert!(w.sync(std::slice::from_ref(&a), true, false, "Calm"));
+            assert!(w.sync(std::slice::from_ref(&a), true, "Calm"));
         }
         assert!(w.has("left.m4a"));
         let kept = fs::read_to_string(w.dir.path().join("disk/Calm/a.m4a")).unwrap();
@@ -414,18 +407,18 @@ mod tests {
         let mut w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
         let left = w.put("rip/left.m4a", "ll");
-        assert!(w.sync(&[a.clone(), b.clone(), left], true, false, "Calm"));
+        assert!(w.sync(&[a.clone(), b.clone(), left], true, "Calm"));
         // A list of a version without numbers says nothing here either.
         let disk = w.dir.path().join("disk");
         fs::copy(disk.join("Calm/.offsync-one.json"), disk.join("Calm/.offsync.json")).unwrap();
         w.owner.install = "two".into();
         fs::write(&b, "another download").unwrap();
-        assert!(w.sync(&[a.clone(), b.clone()], true, true, "Calm"));
+        assert!(w.sync(&[a.clone(), b.clone()], true, "Calm"));
         for key in ["sync.found", "sync.others", "sync.in_the_way"] {
             assert!(w.state.keys().contains(&key), "{key}");
         }
         for _ in 0..2 {
-            assert!(w.sync(&[a.clone(), b.clone()], true, false, "Calm"));
+            assert!(w.sync(&[a.clone(), b.clone()], true, "Calm"));
         }
         assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
         assert!(w.has("a.m4a") && w.has("left.m4a"));
@@ -436,11 +429,11 @@ mod tests {
     fn after_an_update_the_list_of_the_version_before_is_taken_over() {
         let mut w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
-        assert!(w.sync(&[a.clone(), b], true, false, "Calm"));
+        assert!(w.sync(&[a.clone(), b], true, "Calm"));
         let calm = w.dir.path().join("disk/Calm");
         fs::rename(calm.join(".offsync-one.json"), calm.join(".offsync.json")).unwrap();
         w.owner = Owner { install: "two".into(), older: true };
-        assert!(w.sync(&[a], true, false, "Calm"));
+        assert!(w.sync(&[a], true, "Calm"));
         assert!(w.has("a.m4a") && !w.has("b.m4a"));
         assert!(!w.has(".offsync.json") && w.has(".offsync-two.json"));
     }
@@ -450,7 +443,7 @@ mod tests {
         let w = World::new();
         let (a, b) = (w.put("rip/a.m4a", "aa"), w.put("rip/b.m4a", "bb"));
         w.put("disk/Calm/mine.mp3", "own");
-        assert!(w.sync(&[a.clone(), b], true, false, "Calm"));
+        assert!(w.sync(&[a.clone(), b], true, "Calm"));
         w.put("disk/Calm/b.m4a", "replaced by hand");
         let disk = w.dir.path().join("disk");
         assert_eq!(filled_bytes(&w.owner, &disk, Path::new("Calm")), Some(4));
@@ -459,7 +452,7 @@ mod tests {
         // A second time there is no list, so nothing is ours.
         assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
         assert!(w.has("b.m4a") && w.has("mine.mp3"));
-        assert!(w.sync(&[a], true, false, "New"));
+        assert!(w.sync(&[a], true, "New"));
         assert_eq!(clear(&w.owner, &disk, Path::new("New")), Some(1));
         assert!(!disk.join("New").exists());
         w.put("disk/Calm/.offsync-one.json", "{broken");
@@ -475,8 +468,8 @@ mod tests {
         let outside = w.dir.path().join("outside");
         fs::create_dir(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, w.dir.path().join("disk/Link")).unwrap();
-        assert!(!w.sync(std::slice::from_ref(&a), true, false, "Link"));
-        assert!(!w.sync(&[a], true, false, "Link/New/Deeper"));
+        assert!(!w.sync(std::slice::from_ref(&a), true, "Link"));
+        assert!(!w.sync(&[a], true, "Link/New/Deeper"));
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 

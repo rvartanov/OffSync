@@ -27,8 +27,6 @@ pub struct Rule {
     pub rip_dir: String,
     pub source_dir: String,
     pub enabled: bool,
-    /// Only the first songs of the playlist; 0 = all.
-    pub limit: u32,
 }
 
 impl Default for Rule {
@@ -41,7 +39,6 @@ impl Default for Rule {
             rip_dir: String::new(),
             source_dir: String::new(),
             enabled: true,
-            limit: 0,
         }
     }
 }
@@ -107,8 +104,6 @@ pub struct Link {
     pub source: End,
     pub target: End,
     pub enabled: bool,
-    /// The user saw the songs and agreed. Before that nothing is written.
-    pub approved: bool,
     /// Take songs that left the source out of the target, when OffSync put them there.
     pub remove: bool,
 }
@@ -120,7 +115,6 @@ impl Default for Link {
             source: End::default(),
             target: End::default(),
             enabled: true,
-            approved: false,
             remove: false,
         }
     }
@@ -499,11 +493,13 @@ mod tests {
             "playlists":[
               {"name":"Calm","id":"PL-a","device":"mass:U-1","folder":"01/Calm","rip_dir":"Calm","enabled":true,"limit":5},
               {"name":"Run","id":"PL-b","device":"","folder":"Run","rip_dir":"Run","enabled":true,"limit":0}],
-            "links":[]}"#;
+            "links":[{"id":"l1","source":{"service":"apple","id":"A","name":"Calm"},
+              "target":{"service":"youtube","id":"","name":"Calm"},"enabled":true,"approved":false,"remove":true}]}"#;
         fs::write(&s.path, saved).unwrap();
         let mut cfg = s.load();
+        assert!(cfg.links[0].enabled && cfg.links[0].remove);
         assert_eq!((cfg.revision, cfg.devices.len(), cfg.playlists.len()), (7, 1, 2));
-        assert_eq!((cfg.playlists[0].folder.as_str(), cfg.playlists[0].limit), ("01/Calm", 5));
+        assert_eq!(cfg.playlists[0].folder, "01/Calm");
         assert!(cfg.playlists[1].device.is_empty() && cfg.playlists[1].enabled);
         let before = cfg.clone();
         cfg.name_folders(|_, _, _| true, |_, _| None);

@@ -38,8 +38,6 @@ struct Music {
 pub enum How<'a> {
     /// Everything that is paired and connected.
     All,
-    /// The same, but only say what would change.
-    Preview,
     /// These devices, by `Device::key`.
     Only(&'a [String]),
     /// The same, but OffSync starts it itself.
@@ -128,7 +126,6 @@ impl Sync<'_> {
 
     fn music(&self, dir: &Path, rule: &Rule, web: &mut dyn Browse) -> Music {
         let index = Index::load(dir);
-        let most = if rule.limit == 0 { usize::MAX } else { rule.limit as usize };
         let listed = if self.session.signed_in() {
             tracks(web, &rule.id)
         } else {
@@ -139,13 +136,12 @@ impl Sync<'_> {
             Err(why) => {
                 self.state.set_broken(&rule.id, "", Some(why));
                 self.state.note(Msg::new("sync.uncertain").with("name", &rule.name));
-                let mut files = index.last_seen(&rule.id, dir).unwrap_or_else(|| audio_files(dir));
-                files.truncate(most);
+                let files = index.last_seen(&rule.id, dir).unwrap_or_else(|| audio_files(dir));
                 return Music { files, keep: vec![], certain: false };
             }
         };
         self.state.set_broken(&rule.id, "", None);
-        let songs = &listed.tracks[..listed.tracks.len().min(most)];
+        let songs = &listed.tracks[..];
         let found = match_existing(songs, dir, &index);
         let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
         let mut keep: Vec<String> =
@@ -176,24 +172,17 @@ impl Sync<'_> {
         if automatic && cfg.paused {
             return true;
         }
-        if let (How::All | How::Preview, Some(why)) = (how, cfg.no_target()) {
+        if let (How::All, Some(why)) = (how, cfg.no_target()) {
             self.state.note(Msg::new(why));
             return true;
         }
         running.progress(Msg::new("sync.looking"));
         let targets = self.targets(&cfg, how);
-        self.to(&cfg, &targets, web, how == How::Preview, &running);
+        self.to(&cfg, &targets, web, &running);
         true
     }
 
-    fn to(
-        &self,
-        cfg: &Config,
-        targets: &[Target],
-        web: &mut dyn Browse,
-        preview: bool,
-        running: &Running,
-    ) {
+    fn to(&self, cfg: &Config, targets: &[Target], web: &mut dyn Browse, running: &Running) {
         for target in targets {
             let device = &target.device;
             let key = device.key();
@@ -204,12 +193,10 @@ impl Sync<'_> {
                     all_ok = false;
                     break;
                 }
-                all_ok &= self.rule(cfg, target, rule, &mut folders, web, preview, running);
+                all_ok &= self.rule(cfg, target, rule, &mut folders, web, running);
             }
             // After a problem the disk stays connected, so that it can be looked at.
-            if let (At::Disk(volume), true, false, true) =
-                (&target.at, device.auto_eject, preview, all_ok)
-            {
+            if let (At::Disk(volume), true, true) = (&target.at, device.auto_eject, all_ok) {
                 self.state.note(if target.disk(volume).is_ok_and(|path| eject(&path)) {
                     Msg::new("sync.ejected").with("name", &device.name)
                 } else {
@@ -228,7 +215,6 @@ impl Sync<'_> {
         rule: &Rule,
         folders: &mut HashSet<String>,
         web: &mut dyn Browse,
-        preview: bool,
         running: &Running,
     ) -> bool {
         let device = &target.device;
@@ -285,7 +271,6 @@ impl Sync<'_> {
             may: May { remove: music.certain && own && !shared, convert: !device.only_new },
             filled: filled.is_some(),
             looked: Default::default(),
-            preview,
         };
         let ok = match &target.at {
             At::Disk(volume) => match target.disk(volume) {
@@ -297,16 +282,14 @@ impl Sync<'_> {
             },
             At::Watch(watch) => mtp::mirror(&job, watch, &shown),
         };
-        if !preview {
-            if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
-                // Only a complete look at both sides makes the folder one of this rule.
-                let playlist = if music.certain && job.looked.get() {
-                    rule.id.clone()
-                } else {
-                    filled.map(|f| f.playlist).unwrap_or_default()
-                };
-                self.known.fill(&key, &shown, &playlist, bytes);
-            }
+        if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
+            // Only a complete look at both sides makes the folder one of this rule.
+            let playlist = if music.certain && job.looked.get() {
+                rule.id.clone()
+            } else {
+                filled.map(|f| f.playlist).unwrap_or_default()
+            };
+            self.known.fill(&key, &shown, &playlist, bytes);
         }
         ok
     }
@@ -394,7 +377,7 @@ mod tests {
             let disk = Volume { name: "disk".into(), uuid: "U-1".into(), path, free: 0, total: 0 };
             let target = Target { device: cfg.devices[0].clone(), at: At::Disk(disk), check };
             let running = self.state.start(Task::Sync).unwrap();
-            self.sync().to(cfg, &[target], &mut Pages(answers), false, &running);
+            self.sync().to(cfg, &[target], &mut Pages(answers), &running);
         }
         fn on_disk(&self, folder: &str) -> Vec<String> {
             let folder = self.dir.path().join("disk").join(folder);
@@ -612,18 +595,6 @@ mod tests {
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!(w.on_disk("Calm").len(), 1);
         assert_eq!(w.state.broken("PL-Calm", PLAYER), None);
-    }
-
-    #[test]
-    fn only_the_first_songs_go_to_the_device() {
-        let w = World::new();
-        w.sign_in();
-        w.downloads("Calm", &["One", "Two"]);
-        let mut cfg = config(vec![rule("Calm", "Calm")]);
-        w.to(&cfg, vec![songs(&["Two", "One"])]);
-        cfg.playlists[0].limit = 1;
-        w.to(&cfg, vec![songs(&["Two", "One"])]);
-        assert_eq!(w.on_disk("Calm"), ["Band - Two.m4a"]);
     }
 
     #[test]

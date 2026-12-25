@@ -57,7 +57,6 @@
     <p class="ds-hint" data-t="dev.how"></p>
     <div class="line">
       <button type="button" class="ds-btn" id="find"></button>
-      <button type="button" class="ds-btn" id="preview" data-t="act.preview"></button>
     </div>
     <h2 class="ds-section-title" data-t="dev.paired"></h2>
     <div id="paired" class="stack"></div>
@@ -144,12 +143,8 @@
       <legend class="ds-label" data-t="rule.playlist"></legend>
       <ul id="remote" class="plain"></ul>
     </fieldset>
-    <div class="ds-form-row">
-      <label class="ds-field"><span class="ds-label" data-t="rule.device"></span>
-        <select class="ds-select" id="rule-device"></select></label>
-      <label class="ds-field"><span class="ds-label" data-t="rule.limit"></span>
-        <input class="ds-input" id="rule-limit" type="number" min="1" max="100000" step="1"></label>
-    </div>
+    <label class="ds-field"><span class="ds-label" data-t="rule.device"></span>
+      <select class="ds-select" id="rule-device"></select></label>
     <p id="rule-room" role="status"></p>
     <p id="rule-moves" class="ds-hint" data-t="rule.moves" hidden></p>
     <p id="rule-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
@@ -206,7 +201,7 @@
     <p id="link-note" class="ds-hint" role="status"></p>
     <p id="link-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
     <div class="line">
-      <button type="submit" class="ds-btn ds-btn--primary" data-t="link.save"></button>
+      <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
       <button type="button" class="ds-btn" id="link-cancel" data-t="act.cancel"></button>
     </div>
   </form>
@@ -218,7 +213,6 @@
     <select class="ds-select" id="songs-kind"></select></label>
   <ul id="songs-list" class="plain"></ul>
   <div class="line">
-    <button type="button" class="ds-btn ds-btn--primary" id="songs-apply"></button>
     <button type="button" class="ds-btn" id="songs-close" data-t="act.close"></button>
   </div>
 </dialog>
@@ -236,7 +230,6 @@
       <legend class="ds-label" data-t="pick.offers"></legend>
       <ul id="pick-offers" class="plain"></ul>
     </fieldset>
-    <p class="ds-hint" data-t="pick.replaced"></p>
     <p id="pick-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
     <div class="line">
       <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
