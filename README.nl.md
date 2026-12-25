@@ -17,17 +17,18 @@ de rechthebbende dat toestaat. Of je OffSync voor een playlist mag gebruiken, mo
 **macOS 11 of nieuwer:** download `OffSync.dmg` bij
 [Releases](https://github.com/rvartanov/OffSync/releases), open het bestand en sleep OffSync naar je map
 Apps. OffSync heeft geen ontwikkelaarscertificaat van Apple, dus macOS houdt het de eerste keer tegen.
-Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na elke nieuwe versie vraagt macOS
-één keer of OffSync de sleutelhanger mag gebruiken; vul het wachtwoord van je Mac in en kies "Sta altijd toe".
+Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na een nieuwe versie kan macOS
+één keer vragen of OffSync de sleutelhanger mag gebruiken; vul het wachtwoord van je Mac in en kies "Sta altijd toe".
 
 **Linux:** bouw de app zelf (zie [Bouwen](#bouwen)).
 
 ## Gebruik
 
-1. **Inloggen** (Playlists): er opent een apart YouTube-venster. De login gaat naar de sleutelhanger
-   van de computer. macOS kan vragen of OffSync de sleutelhanger mag gebruiken; kies "Sta altijd
-   toe". Weigert Google het venster? Gebruik dan in Instellingen de knop om de login uit Chrome over
-   te nemen.
+1. **Inloggen** (Playlists): er opent een apart YouTube-venster. De login gaat naar de
+   sleutelhanger van de computer. Zo hoef je niet elke keer opnieuw in te loggen. macOS kan daarbij
+   om je wachtwoord vragen; kies "Sta altijd toe", want met "Sta toe" komt de vraag bij elke start
+   terug. OffSync krijgt dat wachtwoord niet te zien. Weigert Google het venster? Gebruik dan in
+   Instellingen de knop om de login uit Chrome over te nemen.
 2. **Apparaat koppelen** (Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
    schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Op een Mac tellen alleen
    externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een

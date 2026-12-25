@@ -460,6 +460,30 @@ test('a rule shows how far the download and the sync are', async () => {
   await page.close();
 });
 
+test('the page says why the keychain is needed, and more when the computer asks for it', async () => {
+  const page = await browser.newPage();
+  await page.addInitScript(core);
+  await page.addInitScript(() => {
+    const { invoke } = window.__TAURI__.core;
+    const answered = new Promise((done) => { window.answer = done; });
+    window.__TAURI__.core.invoke = async (name, args) => {
+      if (name === 'get_status') await answered;
+      return invoke(name, args);
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const waits = page.getByText('OffSync wacht op de sleutelhanger.');
+  await waits.waitFor();
+  const why = page.getByText('OffSync bewaart je YouTube-login in de sleutelhanger');
+  assert.equal(await why.isVisible(), true);
+  await page.evaluate(() => window.answer());
+  await waits.waitFor({ state: 'hidden' });
+  assert.equal(await why.isVisible(), false);
+  await page.getByText('Waarom vraagt OffSync om de sleutelhanger?').click();
+  assert.equal(await why.isVisible(), true);
+  await page.close();
+});
+
 test('a player can be ejected from the first page too', async () => {
   const page = await open();
   await page.evaluate(() => { window.state.sync = { running: true, progress: '', device: 'mass:U-1', done: 3, of: 10 }; });

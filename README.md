@@ -17,16 +17,18 @@ rights permits it. Whether you may use OffSync for a playlist is up to you to ch
 **macOS 11 or later:** download `OffSync.dmg` from
 [Releases](https://github.com/rvartanov/OffSync/releases), open it and drag OffSync to your
 Applications folder. OffSync has no developer certificate of Apple, so macOS stops it the first time.
-Open System Settings, Privacy & Security, and choose "Open Anyway" there. After each new version, macOS asks
-once whether OffSync may use the keychain; enter the password of your Mac and choose "Always allow".
+Open System Settings, Privacy & Security, and choose "Open Anyway" there. After a new version, macOS can ask
+once whether OffSync may use the keychain; enter the password of your Mac and choose "Always Allow".
 
 **Linux:** build it yourself (see [Build](#build)).
 
 ## Use
 
-1. **Sign in** (Playlists): a separate YouTube window opens. The sign-in goes to the keychain of the
-   computer. macOS can ask whether OffSync may use the keychain; choose "Always allow". Does Google
-   refuse the window? Then use Settings, "Take over the sign-in from Chrome".
+1. **Sign in** (Playlists): a separate YouTube window opens. The sign-in goes to the keychain of
+   the computer. So you do not have to sign in each time. macOS can ask for your password then;
+   choose "Always Allow", because with "Allow" the question comes back at each start. OffSync does
+   not see that password. Does Google refuse the window? Then use Settings, "Take over the sign-in
+   from Chrome".
 2. **Pair the device** (Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
    only writes to a paired device, recognised by its own number. On a Mac, only external and removable
    disks count, never a volume of macOS itself. Each device has its own bitrate, and

@@ -345,8 +345,9 @@ impl Runner<'_> {
                 }
             }
             Err(why) => {
+                let text = why.text(&cfg.language);
                 if self.state.set_broken(id, "", Some(why)) || start != Start::Automatic {
-                    self.state.note(Msg::new("link.broken").with("name", name));
+                    self.state.note(Msg::new("link.broken").with("name", name).with("why", text));
                 }
             }
         }
@@ -843,6 +844,8 @@ mod tests {
         assert_eq!((w.ids().len(), w.memory.count("l1").missing), (0, 1));
         w.run(Start::Automatic);
         assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y3"], Some("apple.failed")));
+        let log = w.state.view("nl").log.join("\n");
+        assert!(log.contains("kan nu niet worden bijgewerkt. De Muziek-app gaf een fout"), "{log}");
         w.to.refuses = None;
         w.run(Start::Automatic);
         assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y3", "y1"], None));
