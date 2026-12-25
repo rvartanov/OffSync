@@ -190,7 +190,7 @@ impl Session {
     pub fn lend(&self) -> io::Result<LentCookies<'_>> {
         let file = self.private_file("cookies")?;
         write_private(&file, cookie_file(&self.cookies()).as_bytes())?;
-        Ok(LentCookies { session: self, file, before: self.cookies() })
+        Ok(LentCookies { session: self, file, before: self.cookies(), copies: Mutex::default() })
     }
 
     pub fn private_file(&self, name: &str) -> io::Result<PathBuf> {
@@ -203,23 +203,41 @@ pub struct LentCookies<'a> {
     session: &'a Session,
     pub file: PathBuf,
     before: Vec<Cookie>,
+    copies: Mutex<Vec<PathBuf>>,
+}
+
+impl LentCookies<'_> {
+    /// Its own file for each download that runs beside another, because the downloader writes in it.
+    /// These go when the loan ends.
+    pub fn copy(&self, number: usize) -> io::Result<PathBuf> {
+        let file = self.session.private_file(&format!("cookies-{number}"))?;
+        write_private(&file, &fs::read(&self.file)?)?;
+        self.copies.lock().unwrap_or_else(|e| e.into_inner()).push(file.clone());
+        Ok(file)
+    }
 }
 
 impl Drop for LentCookies<'_> {
     fn drop(&mut self) {
-        // YouTube renews cookies now and then, and the downloader writes them back.
-        let text = fs::read_to_string(&self.file).unwrap_or_default();
-        let _ = fs::remove_file(&self.file);
-        let written = parse_cookie_file(&text);
+        // YouTube renews cookies now and then, and the downloader writes them back: the last one counts.
+        let mut files = std::mem::take(self.copies.get_mut().unwrap_or_else(|e| e.into_inner()));
+        files.push(self.file.clone());
+        files.sort_by_key(|f| fs::metadata(f).and_then(|m| m.modified()).ok());
         // Only new values of what was lent: the downloader also adds settings of its own.
         let place = |c: &Cookie| {
             let domain = c.domain.trim_start_matches('.').to_string();
             (domain, c.path.clone(), c.name.clone())
         };
         let mut renewed = self.before.clone();
-        for c in renewed.iter_mut().filter(|c| c.name != "PREF") {
-            if let Some(w) = written.iter().find(|w| place(w) == place(c)) {
-                c.value = w.value.clone();
+        for file in files {
+            let written = parse_cookie_file(&fs::read_to_string(&file).unwrap_or_default());
+            let _ = fs::remove_file(&file);
+            for (c, old) in renewed.iter_mut().zip(&self.before).filter(|(c, _)| c.name != "PREF") {
+                if let Some(w) = written.iter().find(|w| place(w) == place(old)) {
+                    if w.value != old.value {
+                        c.value = w.value.clone();
+                    }
+                }
             }
         }
         // Signed out or signed in again meanwhile: that wins.
@@ -342,6 +360,22 @@ mod tests {
         assert!(!file.exists());
         let kept = store.0.lock().unwrap().clone().unwrap();
         assert!(kept.contains("renewed") && !kept.contains("added"));
+    }
+
+    #[test]
+    fn a_sign_in_that_is_renewed_in_a_copy_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, store) = session(dir.path());
+        s.replace(vec![cookie("youtube.com", "SAPISID", "one")]).unwrap();
+        let lent = s.lend().unwrap();
+        let (copy, other) = (lent.copy(1).unwrap(), lent.copy(2).unwrap());
+        assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::write(&copy, fs::read_to_string(&copy).unwrap().replace("one", "renewed")).unwrap();
+        // Written later, but with nothing new.
+        fs::write(&other, fs::read_to_string(&other).unwrap()).unwrap();
+        drop(lent);
+        assert!(!copy.exists() && !other.exists());
+        assert!(store.0.lock().unwrap().clone().unwrap().contains("renewed"));
     }
 
     #[test]

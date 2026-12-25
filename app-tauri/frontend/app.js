@@ -32,10 +32,29 @@ function el(tag, props = {}, ...children) {
 const button = (label, onclick, extra = {}) => el('button',
   { type: 'button', className: 'ds-btn', textContent: label, onclick, ...extra });
 
-function problem(message) {
-  $('problem').textContent = message || '';
-  $('problem').hidden = !message;
+/** The symbols of the design system; `init` loads them. */
+let icons = null;
+function icon(name, size = 20) {
+  const box = document.createElement('template');
+  box.innerHTML = icons.iconSvg(name, { size });
+  return box.content.firstChild;
 }
+/** A message that stands out: its own colour, a symbol and words. Without a message it goes away. */
+function tell(node, type, message, title = '') {
+  node.className = `ds-callout ds-callout--${type}`;
+  node.hidden = !message;
+  node.replaceChildren(...(message ? [icon(icons.MESSAGE_TYPES[type].icon),
+    el('div', { className: 'ds-callout__body' }, ...(title ? [el('strong', { className: 'ds-callout__title', textContent: title })] : []),
+      el('p', { textContent: message }))] : []));
+}
+function callout(type, message, title) {
+  const node = el('div');
+  tell(node, type, message, title);
+  return node;
+}
+const chip = (type, text) => el('span', { className: `ds-status ds-status--${type}` }, icon(icons.MESSAGE_TYPES[type].icon, 16), text);
+
+const problem = (message) => tell($('problem'), 'danger', message);
 async function ask(command, values) {
   try {
     const answer = await invoke(command, values);
@@ -93,6 +112,15 @@ function view() {
   const wanted = location.hash.slice(1);
   return VIEWS.includes(wanted) ? wanted : VIEWS[0];
 }
+/** A rule that does not work is worth a look from every page. */
+function markViews() {
+  const broken = { playlists: groups().some((rule) => whyBroken(rule).length), services: cfg.links.some((l) => status.broken.some((b) => b.id === l.id)) };
+  for (const [name, bad] of Object.entries(broken)) {
+    const link = document.querySelector(`.ds-destinations a[href="#${name}"]`);
+    if (Boolean(link.querySelector('svg')) === bad) continue;
+    link.replaceChildren(t(`nav.${name}`), ...(bad ? [icon('octagon-alert', 16), el('span', { className: 'ds-visually-hidden', textContent: ` (${t('nav.look')})` })] : []));
+  }
+}
 let looked = false;
 function showView() {
   const now = view();
@@ -129,9 +157,9 @@ function sayRoom(node, key, spaces, asked) {
   const room = roomOf(key);
   const values = { size: size(asked === undefined ? s.needs : asked), device: deviceOf(key).name };
   const left = room ? room.free + s.filled - s.needs : 0;
-  node.className = room && left < 0 ? 'ds-banner ds-banner--warn' : 'ds-hint';
+  if (room && left < 0) { tell(node, 'warning', t('room.no_fit', { ...values, short: size(-left) })); return; }
+  node.className = 'ds-hint';
   if (!room) node.textContent = t('room.unknown', values);
-  else if (left < 0) node.textContent = t('room.no_fit', { ...values, short: size(-left) });
   else node.textContent = t('room.fits', { ...values, left: size(left) });
 }
 const sizeOf = (spaces, key, playlist) => {
@@ -191,7 +219,7 @@ function roomBar(dev, on) {
   const s = space.find((x) => x.device === key);
   // Halfway a sync a part of the music is there already.
   if (s && s.rules.length && !status.sync.running) {
-    const note = el('p');
+    const note = el('div');
     sayRoom(note, key, space);
     parts.push(note);
   }
@@ -252,20 +280,21 @@ const opened = new Set();
 const listed = new Map();
 function songList(rule, missed) {
   const [, , all] = songsOf('', rule.id) || songsOf(rule.parts[0].device, rule.id) || [];
-  const title = [all === undefined ? t('list.title') : t('list.count', { count: all }),
-    missed.length && t('missed.count', { count: missed.length })].filter(Boolean).join(' · ');
+  const title = el('summary', {}, all === undefined ? t('list.title') : t('list.count', { count: all }),
+    ...(missed.length ? [' ', chip('warning', t('missed.count', { count: missed.length }))] : []));
   const wrong = new Set(missed.map((s) => s.name));
   const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${t('list.title')}: ${rule.name}` });
   const none = el('p', { className: 'ds-hint', role: 'status' });
   const show = (songs) => {
-    const rows = [...missed.map((s) => el('li', { className: 'wrong', textContent: `${s.name}: ${s.why}` })),
+    const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning' },
+      icon('triangle-alert'), el('span', {}, el('strong', { textContent: s.name }), `: ${s.why}`))),
       ...songs.filter((s) => s.here || !wrong.has(s.name))
         .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
     list.hidden = !rows.length;
     list.replaceChildren(...rows);
     none.textContent = rows.length ? '' : t('list.none');
   };
-  const node = el('details', { className: 'songs', open: opened.has(rule.id) }, el('summary', { textContent: title }),
+  const node = el('details', { className: 'songs', open: opened.has(rule.id) }, title,
     ...(missed.length ? [el('p', { className: 'ds-hint', textContent: t('missed.how') })] : []), list, none);
   if (listed.has(rule.id) || missed.length) show(listed.get(rule.id) || []);
   node.ontoggle = async () => {
@@ -300,8 +329,8 @@ function ruleCard(rule) {
       await refresh();
     }, { 'aria-label': `${t('act.again')}: ${name}` }));
   }
-  const card = el('div', { className: 'ds-card' },
-    el('h3', { className: 'name', textContent: name }),
+  const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
+    ...(wrong.length ? [callout('danger', t('rule.why', { why: wrong.map((w) => w.why).join(' ') }), t('rule.broken'))] : []),
     el('p', { className: 'ds-hint', textContent: facts }));
   // How far it is, on this computer and on each device. Filled in by `renderHealth`.
   const where = [...(isFolder(rule) ? [] : ['']), ...paired.map(keyOf)];
@@ -312,7 +341,6 @@ function ruleCard(rule) {
     node.dataset.device = key;
     return node;
   }));
-  if (wrong.length) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('rule.why', { why: wrong.map((w) => w.why).join(' ') }) }));
   const { asked, songs } = (status && (status.missed || []).find((m) => m.id === rule.id)) || { songs: [] };
   if (songs.length) {
     const label = t(asked ? 'missed.busy' : 'missed.again');
@@ -381,8 +409,7 @@ function draft(now = cfg) {
 const leaves = (made) => (editing ? editing.parts : []).filter((p) => editing.id !== made.id
   || p.device && !made.parts.some((x) => x.device === p.device));
 function ruleProblem(message) {
-  $('rule-problem').textContent = message;
-  $('rule-problem').hidden = !message;
+  tell($('rule-problem'), 'danger', message);
 }
 function ruleChanged() {
   ruleProblem('');
@@ -506,8 +533,7 @@ function removeRule(e) {
           id: removing.id, device, onDevice: clear.includes(device), downloads: $('remove-downloads').checked && i === all.length - 1,
         });
       } catch (error) {
-        $('remove-problem').textContent = (all.length > 1 ? `${placeName(device)}: ` : '') + t(String(error));
-        $('remove-problem').hidden = false;
+        tell($('remove-problem'), 'danger', (all.length > 1 ? `${placeName(device)}: ` : '') + t(String(error)));
         // The devices that are done are not a part of the rule any more.
         removing.parts = removing.parts.filter((p) => all.indexOf(p.device) >= i);
         document.querySelectorAll('#remove-devices input').forEach((input) => { if (all.indexOf(input.value) < i) input.closest('label').remove(); });
@@ -713,6 +739,7 @@ function renderSettings() {
   if (document.activeElement !== $('base')) $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
+  $('downloads').value = Math.min(10, Math.max(1, cfg.downloads));
 }
 /** What the system has, which the user can also change outside OffSync. */
 async function renderStartup() {
@@ -737,8 +764,7 @@ async function refresh() {
   refreshing = true;
   // The first answer waits for the keychain, and so for the user when macOS asks for the password.
   const waits = status ? 0 : setTimeout(() => {
-    $('keychain-waits').hidden = false;
-    setText($('keychain-waits'), t('keychain.waits'));
+    tell($('keychain-waits'), 'warning', t('keychain.waits'));
     $('keychain').open = true;
   }, 3000);
   try { status = await invoke('get_status'); } catch { return; } finally { refreshing = false; clearTimeout(waits); }
@@ -757,6 +783,7 @@ async function refresh() {
     setText($(name), t(job.running ? `act.stop_${name}` : `act.${name}`));
   }
   setText($('latest'), status.latest || t('app.ready'));
+  markViews();
   setText($('log-text'), status.log.join('\n') || t('log.empty'));
   $('login-light').className = `ds-light ds-light--${status.signed_in ? 'ok' : 'warn'}`;
   setText($('login-text'), t(status.signed_in ? 'login.in' : 'login.no'));
@@ -863,6 +890,10 @@ SWITCHES.forEach((name) => {
     if (!await save((c) => { c[name] = on; })) $(name).checked = !on;
   };
 });
+$('downloads').append(...Array.from({ length: 10 }, (_, i) => el('option', { value: i + 1, textContent: i + 1 })));
+$('downloads').onchange = async () => {
+  if (!await save((c) => { c.downloads = Number($('downloads').value); })) renderSettings();
+};
 $('language').onchange = async () => {
   if (await save((c) => { c.language = $('language').value; })) { renderAll(); await refresh(); }
 };
@@ -876,6 +907,7 @@ $('folder-system').onclick = async () => {
 window.onhashchange = () => { showView(); $('main').focus(); window.scrollTo(0, 0); };
 
 async function init() {
+  icons = await import('./ds/icons.js');
   const read = async (lang) => { texts[lang] = await (await fetch(`i18n/${lang}.json`)).json(); };
   await Promise.all([read('nl'), read('en')]);
   cfg = await invoke('get_config');

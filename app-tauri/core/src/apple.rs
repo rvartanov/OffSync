@@ -64,7 +64,8 @@ set p to make new user playlist with properties {name:theName}
 set fields to {{persistent ID of p}}"
 );
 /// Never the library itself or a list that fills itself. Says what was added, what is not in the library
-/// any more, and the error that ended it.
+/// any more, the error that ended it, and the songs that the app does not take: with -10006 it refuses one
+/// song, and the next can be fine.
 const ADD: &str = script!(
     "set theId to item 1 of argv
 set theTracks to rest of argv
@@ -73,6 +74,7 @@ if smart of p or special kind of p is not none then error \"not a plain playlist
 set added to {}
 set absent to {}
 set problem to 0
+set refused to {}
 repeat with t in theTracks
 set trackId to contents of t
 try
@@ -85,13 +87,15 @@ end if
 on error number n
 if n is -1728 then
 set end of absent to trackId
+else if n is -10006 then
+set end of refused to trackId
 else
 set problem to n
 exit repeat
 end if
 end try
 end repeat
-set fields to {added, absent, {problem}}"
+set fields to {added, absent, {problem}, refused}"
 );
 const REMOVE: &str = script!(
     "set theId to item 1 of argv
@@ -272,12 +276,13 @@ impl Service for AppleMusic {
     fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg> {
         let list = playlist.to_string();
         let lists = self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?)?;
-        let [done, gone, code] = &lists[..] else { return Err(odd()) };
+        let [done, gone, code, refused] = &lists[..] else { return Err(odd()) };
         let asked = |l: &Vec<String>| l.iter().filter(|i| songs.contains(i)).cloned().collect();
         let code = code.concat();
         Ok(Added {
             done: asked(done),
             gone: asked(gone),
+            refused: asked(refused),
             error: (code != "0").then(|| problem(&code)),
         })
     }
@@ -367,13 +372,14 @@ mod tests {
         assert!(app.add(A, &["x\" & quit".into()]).is_err());
         let asked = fs::read_to_string(dir.path().join("asked")).unwrap();
         assert_eq!(asked, format!("Run \" & quit\n"));
-        let mut app = music(dir.path(), &format!("{A}\u{1f}{B}\u{1f}-1743\u{1f}\n"), 0);
+        let mut app = music(dir.path(), &format!("{A}\u{1f}{B}\u{1f}-1743\u{1f}\u{1f}\n"), 0);
         let got = app.add(A, &[A.into(), B.into()]).unwrap();
         assert_eq!((&got.done[..], &got.gone[..]), (&[A.to_string()][..], &[B.to_string()][..]));
         assert_eq!(got.error.unwrap().key, "apple.not_allowed");
-        let mut app = music(dir.path(), "\u{1f}\u{1f}0\u{1f}\n", 0);
+        let mut app = music(dir.path(), &format!("\u{1f}\u{1f}0\u{1f}{B}\u{1f}\n"), 0);
         let got = app.add(A, &[B.into()]).unwrap();
         assert!(got.done.is_empty() && got.gone.is_empty() && got.error.is_none());
+        assert_eq!(got.refused, [B]);
         let lists = format!("{A}\u{1e}Mine\u{1e}false\u{1f}{B}\u{1e}Best of\u{1e}true\u{1f}\n");
         let lists = music(dir.path(), &lists, 0).playlists().unwrap();
         assert_eq!(lists.iter().map(|p| p.writable).collect::<Vec<_>>(), [false, true]);

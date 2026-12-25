@@ -9,9 +9,10 @@ use crate::session::Session;
 use crate::state::{Running, State, Task};
 use crate::tools::Env;
 use crate::ytm::{tracks, Browse, Track};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub struct Rip<'a> {
@@ -32,6 +33,21 @@ const TRIES: usize = 3;
 /// The time before another try, in pauses.
 const WAIT: usize = 10;
 const MANY: usize = 20;
+
+/// What the downloads that run beside each other share.
+struct Work<'a> {
+    index: Index,
+    fresh: usize,
+    present: usize,
+    came: HashSet<&'a str>,
+    /// Those that YouTube does not have.
+    gone: HashSet<&'a str>,
+    waiting: VecDeque<&'a Track>,
+    /// The names of the files that are being made now.
+    busy: HashSet<String>,
+    started: usize,
+    stopped: bool,
+}
 
 #[derive(PartialEq, Debug)]
 enum Failed {
@@ -245,67 +261,114 @@ impl Rip<'_> {
         let mut todo: Vec<&Track> = missing
             .filter(|t| !self.quiet || !self.state.missed_lately(&rule.id, &t.video_id))
             .collect();
-        let (mut fresh, mut present, mut news) = (0, found.len(), false);
+        let mut news = false;
         let lent = if todo.is_empty() { None } else { self.session.lend().ok() };
+        // Each download has its own copy of the sign-in.
+        let at_once = cfg.at_once().min(todo.len());
+        let mut files: Vec<PathBuf> = lent.iter().map(|l| l.file.clone()).collect();
+        files.extend(lent.iter().flat_map(|l| (1..at_once).filter_map(|n| l.copy(n).ok())));
+        let work = Mutex::new(Work {
+            index,
+            fresh: 0,
+            present: found.len(),
+            came: HashSet::new(),
+            gone: HashSet::new(),
+            waiting: VecDeque::new(),
+            busy: HashSet::new(),
+            started: 0,
+            stopped: false,
+        });
+        let locked = || work.lock().unwrap_or_else(|e| e.into_inner());
         // What does not come in gets another try after the rest: often it is only for a moment.
-        let (mut gone, mut came) = (HashSet::new(), HashSet::new());
         let mut told = vec![];
-        'tries: for time in 1..=TRIES {
-            let Some(cookies) = lent.as_ref().map(|l| l.file.as_path()) else {
+        for time in 1..=TRIES {
+            if files.is_empty() {
                 break;
-            };
-            let (songs_now, before) = (std::mem::take(&mut todo), fresh);
-            for (i, track) in songs_now.iter().enumerate() {
-                if running.cancelled() || !self.session.signed_in() || !self.wanted(rule) {
-                    todo.extend(&songs_now[i..]);
-                    break 'tries;
-                }
-                running.progress(
-                    Msg::new("rip.progress")
-                        .with("name", name)
-                        .with("at", i + 1)
-                        .with("of", songs_now.len())
-                        .with("track", track.display())
-                        .with("id", &rule.id)
-                        .with("have", present + fresh)
-                        .with("all", songs.len()),
-                );
-                // Another song of this run can have the same artist and title.
-                let same = dir.join(track.download_name());
-                if same.is_file() {
-                    present += 1;
-                    came.insert(&track.video_id[..]);
-                    index.files.insert(track.video_id.clone(), file_name(&same));
-                    let _ = index.save(&dir);
-                    continue;
-                }
-                match self.download(track, &dir, cookies, running) {
-                    Ok(path) => {
-                        fresh += 1;
-                        came.insert(&track.video_id[..]);
-                        index.files.insert(track.video_id.clone(), file_name(&path));
-                        index.made.insert(file_name(&path));
-                        let _ = index.save(&dir);
-                    }
-                    Err(_) if running.cancelled() => {
-                        todo.extend(&songs_now[i..]);
-                        break 'tries;
-                    }
-                    Err(why) => {
-                        if why == Failed::Gone {
-                            gone.insert(&track.video_id);
-                        } else {
-                            gone.remove(&track.video_id);
-                        }
-                        todo.push(track);
-                    }
-                }
-                std::thread::sleep(self.pause);
             }
+            let before = {
+                let mut w = locked();
+                (w.waiting, w.started) = (todo.iter().copied().collect(), 0);
+                w.fresh
+            };
+            let next = || -> Option<&Track> {
+                loop {
+                    let go_on =
+                        !running.cancelled() && self.session.signed_in() && self.wanted(rule);
+                    let mut w = locked();
+                    w.stopped |= !go_on;
+                    if w.stopped || w.waiting.is_empty() {
+                        return None;
+                    }
+                    // Another song of this run can have the same artist and title: one at a time.
+                    let name = |t: &Track| same_name_key(&t.download_name());
+                    let Some(at) = w.waiting.iter().position(|t| !w.busy.contains(&name(t))) else {
+                        drop(w);
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    };
+                    let track = w.waiting.remove(at)?;
+                    w.started += 1;
+                    let same = dir.join(track.download_name());
+                    if same.is_file() {
+                        w.present += 1;
+                        w.came.insert(&track.video_id);
+                        w.index.files.insert(track.video_id.clone(), file_name(&same));
+                        let _ = w.index.save(&dir);
+                        continue;
+                    }
+                    w.busy.insert(name(track));
+                    running.progress(
+                        Msg::new("rip.progress")
+                            .with("name", &rule.name)
+                            .with("at", w.started)
+                            .with("of", todo.len())
+                            .with("track", track.display())
+                            .with("id", &rule.id)
+                            .with("have", w.present + w.fresh)
+                            .with("all", songs.len()),
+                    );
+                    return Some(track);
+                }
+            };
+            std::thread::scope(|threads| {
+                for cookies in &files {
+                    threads.spawn(|| {
+                        while let Some(track) = next() {
+                            let result = self.download(track, &dir, cookies, running);
+                            let mut w = locked();
+                            w.busy.remove(&same_name_key(&track.download_name()));
+                            match result {
+                                Ok(path) => {
+                                    w.fresh += 1;
+                                    w.came.insert(&track.video_id);
+                                    w.index.files.insert(track.video_id.clone(), file_name(&path));
+                                    w.index.made.insert(file_name(&path));
+                                    let _ = w.index.save(&dir);
+                                }
+                                Err(Failed::Gone) => {
+                                    w.gone.insert(&track.video_id);
+                                }
+                                Err(Failed::Now) => {
+                                    w.gone.remove(&track.video_id[..]);
+                                }
+                            }
+                            drop(w);
+                            std::thread::sleep(self.pause);
+                        }
+                    });
+                }
+            });
+            let w = locked();
+            todo.retain(|t| !w.came.contains(&t.video_id[..]));
+            if w.stopped || running.cancelled() {
+                break;
+            }
+            let (fresh, gone) = (w.fresh, w.gone.clone());
+            drop(w);
             // When nothing at all comes in, the same many times over does not help either.
             if todo.is_empty() || time == TRIES || fresh == before && todo.len() > MANY {
                 for track in &todo {
-                    let gone = gone.contains(&track.video_id);
+                    let gone = gone.contains(&track.video_id[..]);
                     let song = track.display();
                     news |= self.state.missed(&rule.id, &track.video_id, &song, gone);
                     let why = if gone { "rip.missed_gone" } else { "rip.missed" };
@@ -320,6 +383,8 @@ impl Rip<'_> {
                 std::thread::sleep(self.pause);
             }
         }
+        let Work { fresh, present, came, .. } =
+            work.into_inner().unwrap_or_else(|e| e.into_inner());
         // A song that came in is not missed any more.
         self.state.keep_missed(&rule.id, &|song| ids.contains(song) && !came.contains(song));
         news |= fresh + removed > 0;
@@ -491,6 +556,47 @@ mod tests {
         assert_eq!(fs::read_to_string(&index).unwrap(), before);
         rip.run(&mut page());
         assert!(!music.join("Band - Left.m4a").exists() && music.join("Band - New.m4a").exists());
+    }
+
+    #[test]
+    fn as_many_downloads_at_once_as_the_user_chose() {
+        for (chosen, most) in [(1, 1), (3, 3)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (env, state, store, session) = world(dir.path(), false);
+            store.change(|c| c.downloads = chosen).unwrap();
+            // It counts how many run, and writes in its sign-in file as the real one does.
+            let script = format!(
+                "#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -o) out=$2;; --cookies) jar=$2;; esac; shift; done\n\
+                 mkdir -p '{0}/now'; echo \"$jar\" >> '{0}/jars'; mkdir \"$jar.busy\" || exit 1; touch '{0}/now/'$$\n\
+                 sleep 0.2; ls '{0}/now' | wc -l >> '{0}/counts'; sleep 0.1; rm '{0}/now/'$$; rmdir \"$jar.busy\"\n\
+                 printf music > \"$(echo \"$out\" | sed 's/%(ext)s/m4a/')\"\n",
+                dir.path().display()
+            );
+            fs::write(env.bins[0].join("yt-dlp"), script).unwrap();
+            let rip = Rip {
+                env: &env,
+                state: &state,
+                store: &store,
+                session: &session,
+                pause: Duration::ZERO,
+                quiet: false,
+                only: None,
+            };
+            let mut songs: Vec<_> = (0..6)
+                .map(|n| item(&format!("video-000{n}"), &format!("Song {n}"), "Band"))
+                .collect();
+            // The same name twice is one file.
+            songs.push(item("video-again", "Song 0", "Band"));
+            rip.run(&mut Pages(vec![Ok(first(songs))]));
+            let counts = fs::read_to_string(dir.path().join("counts")).unwrap();
+            let counts: Vec<usize> = counts.lines().map(|l| l.trim().parse().unwrap()).collect();
+            assert_eq!((counts.len(), counts.iter().max()), (6, Some(&most)));
+            let music = dir.path().join("Music/OffSync/Calm");
+            let index = Index::load(&music);
+            assert_eq!((audio_files(&music).len(), index.files.len(), index.made.len()), (6, 7, 6));
+            let jars = fs::read_to_string(dir.path().join("jars")).unwrap();
+            assert!(jars.lines().all(|jar| !Path::new(jar).exists()), "a sign-in was left");
+        }
     }
 
     #[test]

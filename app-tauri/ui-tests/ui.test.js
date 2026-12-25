@@ -34,7 +34,7 @@ function core() {
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
-    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, language: 'nl', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -186,7 +186,7 @@ test('a rule can do without a device, get one later and lose it again', async ()
   await dialog.getByText('Geschat: 1,5 GB op deze computer.').waitFor();
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
-  assert.equal(await page.locator('#rules .ds-banner').count(), 0);
+  assert.equal(await page.locator('#rules .ds-callout').count(), 0);
   const change = page.getByRole('button', { name: 'Wijzigen: Run/Fast' });
   const rule = () => page.evaluate(() => window.cfg.playlists[1]);
   await change.click();
@@ -349,7 +349,14 @@ test('removing a rule leaves the files unless a box is ticked', async () => {
 test('a broken rule stays, says why and can be tried again', async () => {
   const page = await open();
   await page.evaluate(() => { window.state.broken = [{ id: 'PL-1', device: '', why: 'De playlist is leeg.' }]; });
-  await page.getByText('Deze regel werkt nu niet. De playlist is leeg.').waitFor();
+  const said = page.locator('#rules .ds-callout--danger');
+  await said.getByText('De playlist is leeg. Er wordt niets verwijderd.').waitFor();
+  assert.equal(await said.getByText('Deze regel werkt nu niet').isVisible(), true);
+  // A symbol too, never colour alone.
+  assert.equal(await said.locator('svg').count(), 1);
+  // It is to be seen from the other pages as well.
+  const nav = page.getByRole('link', { name: 'Playlists (heeft je aandacht nodig)' });
+  assert.equal(await nav.locator('svg').count(), 1);
   await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'repair_rule').pop());
   assert.deepEqual(last[1], { id: 'PL-1', devices: ['mass:U-1'] });
@@ -597,6 +604,18 @@ test('two quick changes and one of the core are all kept', async () => {
   await page.waitForFunction(() => window.cfg.revision === 9);
   const cfg = await page.evaluate(() => window.cfg);
   assert.deepEqual([cfg.paused, cfg.prune_rip, cfg.language], [true, true, 'en']);
+  await page.close();
+});
+
+test('the number of downloads at once is a choice, with a warning', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  const choice = page.getByRole('combobox', { name: 'Downloads tegelijk' });
+  assert.equal(await choice.inputValue(), '5');
+  assert.equal(await page.getByText('YouTube kan je dan tijdelijk afremmen of blokkeren').isVisible(), true);
+  await choice.selectOption('2');
+  await page.waitForFunction(() => window.cfg.downloads === 2);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 

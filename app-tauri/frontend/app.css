@@ -31,4 +31,9 @@ progress { accent-color: var(--action); }
 details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .songs ul { max-height: 40vh; overflow: auto; margin: 0; padding-inline-start: 1.5em; font-size: var(--type-small); }
 .songs li { padding-block: var(--space-1); overflow-wrap: anywhere; }
-.songs .wrong { font-weight: 600; }
+.songs summary { line-height: 2; }
+.songs li.ds-icon-item { margin-inline-start: -1.5em; }
+.ds-card > h3 + .ds-callout { margin-top: var(--space-2); }
+.ds-destinations a { grid-auto-flow: column; }
+.ds-destinations a .ds-i { width: 16px; height: 16px; margin-inline-start: var(--space-1); color: var(--msg-danger); }
+.songs .ds-i { width: 16px; height: 16px; margin-top: 1px; }

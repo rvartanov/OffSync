@@ -52,6 +52,8 @@ Daarna:
   staat syncen bij aansluiten uit totdat je het aanzet.
 - Geef je een regel een andere playlist of haal je er een apparaat af, dan vraagt OffSync wat er met de
   oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.
+- Nummers downloaden naast elkaar, vijf tegelijk. Met "Downloads tegelijk" in Instellingen kies je 1 tot 10. Bij veel
+  tegelijk kan YouTube je tijdelijk afremmen of blokkeren.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.
 - Bij elke regel staat hoeveel nummers er gedownload zijn en hoeveel er op elk apparaat staan, met een balk

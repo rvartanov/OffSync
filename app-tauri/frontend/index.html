@@ -7,6 +7,7 @@
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="ds/tokens.css">
 <link rel="stylesheet" href="ds/base.css">
+<link rel="stylesheet" href="ds/semantic.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body class="ds-workspace">
@@ -35,7 +36,7 @@
 
 <main class="ds-main" id="main" tabindex="-1">
   <h1 id="title"></h1>
-  <p id="problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+  <div id="problem" role="alert" hidden></div>
 
   <section id="playlists" hidden>
     <div class="ds-card line">
@@ -47,7 +48,7 @@
       <button type="button" class="ds-btn" id="logout" data-t="login.stop"></button>
     </div>
     <p class="ds-hint" id="login-hint" data-t="login.hint"></p>
-    <p class="ds-banner" id="keychain-waits" role="status" hidden></p>
+    <div id="keychain-waits" role="status" hidden></div>
     <details id="keychain">
       <summary data-t="keychain.title"></summary>
       <p data-t="keychain.why"></p>
@@ -75,7 +76,7 @@
 
   <section id="services" hidden>
     <p class="ds-hint" data-t="link.how"></p>
-    <p id="links-mac" class="ds-banner ds-banner--warn" data-t="link.only_mac" hidden></p>
+    <div id="links-mac" hidden></div>
     <p class="ds-hint" id="links-none" data-t="link.none"></p>
     <div id="links" class="stack"></div>
     <div class="line gap">
@@ -96,6 +97,9 @@
     <label class="ds-check"><input type="checkbox" id="live"><span data-t="set.live"></span></label>
     <label class="ds-check"><input type="checkbox" id="paused"><span data-t="set.paused"></span></label>
     <label class="ds-check"><input type="checkbox" id="prune_rip"><span data-t="set.prune"></span></label>
+    <label class="ds-field short"><span class="ds-label" data-t="set.downloads"></span>
+      <select class="ds-select" id="downloads" aria-describedby="downloads-hint"></select></label>
+    <p class="ds-hint" id="downloads-hint" data-t="set.downloads_hint"></p>
     <label class="ds-check"><input type="checkbox" id="startup" aria-describedby="startup-hint"><span data-t="set.startup"></span></label>
     <p class="ds-hint" id="startup-hint" data-t="set.startup_hint"></p>
     <p><button type="button" class="ds-btn" id="quit" data-t="tray.quit"></button></p>
@@ -170,7 +174,7 @@
     </fieldset>
     <div id="rule-room" role="status"></div>
     <p id="rule-moves" class="ds-hint" data-t="rule.moves" hidden></p>
-    <p id="rule-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div id="rule-problem" role="alert" hidden></div>
     <div class="line">
       <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
       <button type="button" class="ds-btn" id="rule-cancel" data-t="act.cancel"></button>
@@ -185,7 +189,7 @@
     <div id="remove-devices"></div>
     <label class="ds-check"><input type="checkbox" id="remove-downloads"><span data-t="remove.downloads"></span></label>
     <p class="ds-hint" data-t="remove.only_own"></p>
-    <p id="remove-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div id="remove-problem" role="alert" hidden></div>
     <div class="line">
       <button type="submit" class="ds-btn" id="remove-go"></button>
       <button type="button" class="ds-btn" id="remove-keep" data-t="change.keep" hidden></button>
@@ -232,7 +236,7 @@
     <label class="ds-check"><input type="checkbox" id="link-remove" aria-describedby="link-remove-hint"><span data-t="link.remove"></span></label>
     <p id="link-remove-hint" class="ds-hint" data-t="link.remove_hint"></p>
     <p id="link-note" class="ds-hint" role="status"></p>
-    <p id="link-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div id="link-problem" role="alert" hidden></div>
     <div class="line">
       <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
       <button type="button" class="ds-btn" id="link-cancel" data-t="act.cancel"></button>
@@ -263,7 +267,7 @@
       <legend class="ds-label" data-t="pick.offers"></legend>
       <ul id="pick-offers" class="plain"></ul>
     </fieldset>
-    <p id="pick-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
+    <div id="pick-problem" role="alert" hidden></div>
     <div class="line">
       <button type="submit" class="ds-btn ds-btn--primary" data-t="act.save"></button>
       <button type="button" class="ds-btn" id="pick-cancel" data-t="act.cancel"></button>

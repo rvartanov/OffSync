@@ -12,6 +12,8 @@ addresses and checksums are in [app-tauri/deps.json](app-tauri/deps.json).
 | libmtp and its tools | [LGPL 2.1 or later](licenses/LGPL-2.1.txt) | [libmtp](https://libmtp.sourceforge.net) |
 | libusb | [LGPL 2.1 or later](licenses/LGPL-2.1.txt) | [libusb](https://libusb.info) |
 
+The symbols on the page are from [Lucide](https://lucide.dev), with the [ISC licence](licenses/ISC-lucide.txt).
+
 libmtp and libusb are built from their source, without changes, by `app-tauri/scripts/fetch-deps.py`. Change
 the version there to build the tools with another one.
 

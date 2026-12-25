@@ -1,6 +1,6 @@
 'use strict';
 // Playlists between music services. Uses the helpers of app.js.
-/* global $, cfg, status, t, el, button, problem, setText, ask, save, store, busy, refresh, invoke, structuredClone */
+/* global $, cfg, status, t, el, tell, callout, button, problem, setText, ask, save, store, busy, refresh, invoke, structuredClone */
 
 const serviceName = (service) => t(`service.${service}`);
 const otherService = (service) => (service === 'apple' ? 'youtube' : 'apple');
@@ -11,10 +11,7 @@ function songDetail(s) {
   const time = s.seconds ? `${Math.floor(s.seconds / 60)}:${String(s.seconds % 60).padStart(2, '0')}` : '';
   return [s.album, time].filter(Boolean).join(' · ');
 }
-function say(node, message) {
-  node.textContent = message;
-  node.hidden = !message;
-}
+const say = (node, message) => tell(node, 'danger', message);
 const changeLink = (id, change) => save((c) => {
   const link = c.links.find((l) => l.id === id);
   if (link) change(link);
@@ -37,9 +34,9 @@ function linkCard(link) {
   };
   const broken = status ? status.broken.find((b) => b.id === link.id) : null;
   const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
+    ...(broken ? [callout('danger', t('link.why', { why: broken.why }), t('rule.broken'))] : []),
     el('p', { className: 'ds-hint', textContent: t('link.counts', { ...count, failed }) }));
   if (cfg.paused || !cfg.live) card.append(el('p', { className: 'ds-hint', textContent: t('link.paused') }));
-  if (broken) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('link.why', { why: broken.why }) }));
   if (failed) card.append(failures(link, failed, 'fail'));
   if (count.other) card.append(failures(link, count.other, 'other'));
   card.append(check('enabled', 'link.on'), check('remove', 'link.remove'));
@@ -136,7 +133,7 @@ function drawLinks() {
 let drawnLinks = '';
 function renderLinks() {
   const apple = !status || status.apple;
-  $('links-mac').hidden = apple;
+  tell($('links-mac'), 'info', apple ? '' : t('link.only_mac'));
   $('link-new').hidden = !apple;
   $('link-stop').hidden = !(status && status.link.running);
   // Drawn again only after a change, so that a button keeps the focus.
