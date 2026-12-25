@@ -366,6 +366,8 @@ pub fn add(web: &mut dyn Browse, playlist: &str, songs: &[String]) -> Result<(),
     if !is_id(playlist) || !songs.iter().all(|s| is_id(s)) {
         return Err(Msg::new("yt.unexpected"));
     }
+    // Skips the question about songs that are in the list already, not the songs themselves: without it
+    // one such song stops them all.
     let actions = songs.iter().map(|s| {
         json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": s,
             "dedupeOption": "DEDUPE_OPTION_SKIP"})

@@ -257,5 +257,6 @@
   "sure.probable": "waarschijnlijk",
   "sure.doubtful": "twijfel",
   "job.link": "Muziekdiensten: {text}",
-  "act.stop_link": "Stoppen"
+  "act.stop_link": "Stoppen",
+  "link.many": "Er zijn ineens {count} nummers uit de bron verdwenen. Klopt dat, druk dan op Nu bijwerken."
 }

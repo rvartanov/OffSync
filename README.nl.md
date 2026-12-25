@@ -61,6 +61,7 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 
 - Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
   tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.
+- Verdwijnen de meeste van die nummers in één keer uit de eerste playlist, dan vraagt OffSync het eerst.
 - Vervang je een treffer, dan haalt OffSync het nummer dat het eerder toevoegde weer uit de playlist.
 - Nummers die je zelf uit de tweede playlist haalt, zet OffSync niet terug.
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en

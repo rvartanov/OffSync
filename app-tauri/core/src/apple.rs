@@ -3,7 +3,7 @@
 //! user's own library, so only songs that are in it can be added to a playlist.
 
 use crate::i18n::Msg;
-use crate::links::{Item, Listing, Playlist, Service};
+use crate::links::{Added, Item, Listing, Playlist, Service};
 use crate::proc::run;
 use crate::songs::{judge, Song};
 use std::path::{Path, PathBuf};
@@ -15,18 +15,19 @@ const VALUE: char = '\u{1e}';
 /// The first time, macOS asks the user whether OffSync may use the Music app.
 const LIMIT: Duration = Duration::from_secs(600);
 
-/// `fields`, a list of lists, as one text.
+/// `fields`, a list of lists, as one text. The first argument is a word of OffSync, so that a name that
+/// starts with "-" is never an option.
 macro_rules! script {
     ($ask:literal) => {
         concat!(
-            "on run argv\nif (count of argv) > 0 and item 1 of argv is \"--\" then set argv to rest of argv\n",
+            "on run argv\nset argv to rest of argv\n",
             "set fields to {}\nwith timeout of 600 seconds\ntell application \"Music\"\n",
             $ask,
-            "\nend tell\nend timeout\nset out to \"\"\nrepeat with part in fields\n",
+            "\nend tell\nend timeout\nset answer to \"\"\nrepeat with part in fields\n",
             "set AppleScript's text item delimiters to character id 30\n",
             "set joined to (contents of part) as text\n",
             "set AppleScript's text item delimiters to \"\"\n",
-            "set out to out & joined & (character id 31)\nend repeat\nreturn out\nend run\n"
+            "set answer to answer & joined & (character id 31)\nend repeat\nreturn answer\nend run\n"
         )
     };
 }
@@ -37,9 +38,11 @@ const PLAYLISTS: &str = script!(
 repeat with p in own
 set end of fields to {persistent ID of p, name of p, smart of p}
 end repeat
+try
 repeat with p in (every subscription playlist)
 set end of fields to {persistent ID of p, name of p, true}
-end repeat"
+end repeat
+end try"
 );
 const SONGS: &str = script!(
     "set theId to item 1 of argv
@@ -60,16 +63,31 @@ const CREATE: &str = script!(
 set p to make new user playlist with properties {name:theName}
 set fields to {{persistent ID of p}}"
 );
-/// Never the library itself or a list that fills itself.
+/// Never the library itself or a list that fills itself. Says what was added, what is not in the library
+/// any more, and the error that ended it.
 const ADD: &str = script!(
     "set theId to item 1 of argv
 set theTracks to rest of argv
 set p to first user playlist whose persistent ID is theId
 if smart of p or special kind of p is not none then error \"not a plain playlist\" number 1001
+set added to {}
+set missing to {}
+set problem to 0
 repeat with t in theTracks
 set trackId to contents of t
+try
+if (count of (every track of library playlist 1 whose persistent ID is trackId)) is 0 then
+set end of missing to trackId
+else
 duplicate (first track of library playlist 1 whose persistent ID is trackId) to p
-end repeat"
+set end of added to trackId
+end if
+on error number n
+set problem to n
+exit repeat
+end try
+end repeat
+set fields to {added, missing, {problem}}"
 );
 const REMOVE: &str = script!(
     "set theId to item 1 of argv
@@ -105,6 +123,15 @@ fn odd() -> Msg {
     Msg::new("apple.unexpected")
 }
 
+fn problem(number: &str) -> Msg {
+    match number {
+        "-1743" => Msg::new("apple.not_allowed"),
+        "-1728" | "-1719" => Msg::new("apple.gone"),
+        "1001" => Msg::new("link.not_plain"),
+        n => Msg::new("apple.failed").with("code", if n.len() < 8 { n } else { "?" }),
+    }
+}
+
 /// "215.3" or "215,3", as the language of the computer writes it.
 fn seconds(text: &str) -> Option<u32> {
     let n: f64 = text.replace(',', ".").parse().ok()?;
@@ -131,17 +158,11 @@ impl AppleMusic {
         if !self.is_there() {
             return Err(Msg::new("apple.only_mac"));
         }
-        let r = run(Path::new(&self.exe), &[&["-e", script, "--"], args].concat(), LIMIT);
+        let r = run(Path::new(&self.exe), &[&["-e", script, "offsync"], args].concat(), LIMIT);
         if !r.ok {
             // The error can hold names, so only its number counts.
             let number = r.err.trim_end().rsplit_once('(').map(|(_, n)| n.trim_end_matches(')'));
-            return Err(match number {
-                Some("-1743") => Msg::new("apple.not_allowed"),
-                Some("-1728" | "-1719") => Msg::new("apple.gone"),
-                Some("1001") => Msg::new("link.not_plain"),
-                Some(n) if n.len() < 8 => Msg::new("apple.failed").with("code", n),
-                _ => Msg::new("apple.failed").with("code", "?"),
-            });
+            return Err(problem(number.unwrap_or("?")));
         }
         let text = r.out.strip_suffix('\n').unwrap_or(&r.out);
         let mut lists: Vec<&str> = text.split(LIST).collect();
@@ -229,9 +250,17 @@ impl Service for AppleMusic {
         Ok(id)
     }
 
-    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<(), Msg> {
+    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg> {
         let list = playlist.to_string();
-        self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?).map(|_| ())
+        let lists = self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?)?;
+        let [done, gone, code] = &lists[..] else { return Err(odd()) };
+        let asked = |l: &Vec<String>| l.iter().filter(|i| songs.contains(i)).cloned().collect();
+        let code = code.concat();
+        Ok(Added {
+            done: asked(done),
+            gone: asked(gone),
+            error: (code != "0").then(|| problem(&code)),
+        })
     }
 
     fn remove(&mut self, playlist: &str, items: &[Item]) -> Result<(), Msg> {
@@ -317,9 +346,15 @@ mod tests {
         let mut app = music(dir.path(), &format!("{A}\u{1f}\n"), 0);
         assert_eq!(app.create("Run \" & quit").unwrap(), A);
         assert!(app.add(A, &["x\" & quit".into()]).is_err());
-        app.add(A, &[B.into()]).unwrap();
         let asked = fs::read_to_string(dir.path().join("asked")).unwrap();
-        assert_eq!(asked, format!("Run \" & quit\n{A}\n{B}\n"));
+        assert_eq!(asked, format!("Run \" & quit\n"));
+        let mut app = music(dir.path(), &format!("{A}\u{1f}{B}\u{1f}-1743\u{1f}\n"), 0);
+        let got = app.add(A, &[A.into(), B.into()]).unwrap();
+        assert_eq!((&got.done[..], &got.gone[..]), (&[A.to_string()][..], &[B.to_string()][..]));
+        assert_eq!(got.error.unwrap().key, "apple.not_allowed");
+        let mut app = music(dir.path(), "\u{1f}\u{1f}0\u{1f}\n", 0);
+        let got = app.add(A, &[B.into()]).unwrap();
+        assert!(got.done.is_empty() && got.gone.is_empty() && got.error.is_none());
         let lists = format!("{A}\u{1e}Mine\u{1e}false\u{1f}{B}\u{1e}Best of\u{1e}true\u{1f}\n");
         let lists = music(dir.path(), &lists, 0).playlists().unwrap();
         assert_eq!(lists.iter().map(|p| p.writable).collect::<Vec<_>>(), [false, true]);

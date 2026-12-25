@@ -38,6 +38,15 @@ pub struct Listing {
     pub unplayable: Vec<Song>,
 }
 
+/// What came of adding songs. With an error, a part can still have been added.
+#[derive(Debug, Default)]
+pub struct Added {
+    pub done: Vec<String>,
+    /// No longer at the service.
+    pub gone: Vec<String>,
+    pub error: Option<Msg>,
+}
+
 /// What OffSync needs of a music service.
 pub trait Service {
     fn playlists(&mut self) -> Result<Vec<Playlist>, Msg>;
@@ -47,7 +56,7 @@ pub trait Service {
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg>;
     fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg>;
     fn create(&mut self, name: &str) -> Result<String, Msg>;
-    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<(), Msg>;
+    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg>;
     fn remove(&mut self, playlist: &str, items: &[Item]) -> Result<(), Msg>;
     /// When to look again for a song that was not found.
     fn look_again_after(&self) -> Duration;
@@ -82,8 +91,9 @@ impl Service for YouTube<'_> {
     fn create(&mut self, name: &str) -> Result<String, Msg> {
         ytm::create(self.web, name)
     }
-    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<(), Msg> {
-        ytm::add(self.web, playlist, songs)
+    fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg> {
+        ytm::add(self.web, playlist, songs)?;
+        Ok(Added { done: songs.to_vec(), ..Added::default() })
     }
     fn remove(&mut self, playlist: &str, items: &[Item]) -> Result<(), Msg> {
         ytm::remove(self.web, playlist, items)
@@ -120,8 +130,12 @@ struct Kept {
     added: BTreeSet<String>,
     /// Put there by OffSync, after which the user chose another song.
     wrong: BTreeSet<String>,
+    /// Added by OffSync and taken out by the user. They stay out, and are not OffSync's any more.
+    taken_out: BTreeSet<String>,
     /// OffSync made the target playlist.
     made: bool,
+    /// And began to fill it, so that it has to be read from then on.
+    tried: bool,
 }
 
 impl Kept {
@@ -247,6 +261,13 @@ pub struct Runner<'a> {
     pub memory: &'a Memory,
 }
 
+/// One run of a rule.
+struct Pass<'a> {
+    link: &'a Link,
+    start: Start,
+    running: &'a Running<'a>,
+}
+
 /// How many songs go to a service at once.
 const BATCH: usize = 25;
 
@@ -334,7 +355,7 @@ impl Runner<'_> {
             kept = Kept { source: link.source.id.clone(), ..Kept::default() };
         }
         // A list that OffSync made a moment ago and that is still empty cannot always be read.
-        let blank = link.target.id.is_empty() || kept.made && kept.added.is_empty();
+        let blank = link.target.id.is_empty() || kept.made && !kept.tried;
         let there = if blank { vec![] } else { target.songs(&link.target.id)?.items };
         if !self.look_up(link, &list, &there, &mut kept, running, target)? {
             return Ok(None);
@@ -342,7 +363,7 @@ impl Runner<'_> {
         if start == Start::Look {
             return Ok(Some((0, 0)));
         }
-        self.write(link, &list, &there, &mut kept, running, target)
+        self.write(Pass { link, start, running }, &list, &there, &mut kept, target)
     }
 
     /// Find each song at the target. Returns false when it was stopped.
@@ -406,13 +427,23 @@ impl Runner<'_> {
         Ok(!running.cancelled())
     }
 
+    /// Look before each change: the user can stop, switch off or remove the rule at any moment.
+    fn may_go_on(&self, link: &Link, start: Start, running: &Running) -> bool {
+        let cfg = self.store.load();
+        let now = cfg.links.iter().find(|l| l.id == link.id);
+        !running.cancelled()
+            && now.is_some_and(|l| {
+                l.remove == link.remove
+                    && (start != Start::Automatic || l.enabled && l.approved && !cfg.paused)
+            })
+    }
+
     fn write(
         &self,
-        link: &Link,
+        Pass { link, start, running }: Pass,
         list: &Listing,
         there: &[Item],
         kept: &mut Kept,
-        running: &Running,
         target: &mut dyn Service,
     ) -> Result<Option<(usize, usize)>, Msg> {
         let save = |kept: &Kept| self.memory.put(&link.id, kept).map_err(unsaved);
@@ -424,28 +455,41 @@ impl Runner<'_> {
         });
         let wanted = kept.wanted();
         kept.wrong.retain(|id| !wanted.contains(id));
+        // What OffSync added before and is not there now was taken out by the user.
+        let here: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
+        let taken: Vec<String> =
+            kept.added.iter().filter(|id| !here.contains(id.as_str())).cloned().collect();
+        for id in taken {
+            kept.added.remove(&id);
+            kept.wrong.remove(&id);
+            kept.taken_out.insert(id);
+        }
+        kept.taken_out.retain(|id| wanted.contains(id));
         let left: BTreeSet<String> = kept.added.difference(&wanted).cloned().collect();
         if !link.remove {
             // They stay in the target, also when the user wants removal later.
             kept.added.retain(|id| !left.contains(id) || kept.wrong.contains(id));
         }
         let out: BTreeSet<String> = left.intersection(&kept.added).cloned().collect();
+        // A source that is still being filled looks like this. Then the user says whether it is right.
+        if start == Start::Automatic && out.len() >= 5 && out.len() * 2 > kept.added.len() {
+            return Err(Msg::new("link.many").with("count", out.len()));
+        }
 
         let mut seen: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
         let mut matches: Vec<&Match> = kept.songs.values().collect();
         matches.sort_by_key(|m| m.at);
-        // What OffSync added before and is not there now was taken out by the user, and stays out.
         let new: Vec<String> = matches
             .iter()
             .filter_map(|m| m.pick.as_ref())
-            .filter(|s| !kept.added.contains(&s.id) && seen.insert(s.id.as_str()))
+            .filter(|s| !kept.taken_out.contains(&s.id) && seen.insert(s.id.as_str()))
             .map(|s| s.id.clone())
             .collect();
         save(kept)?;
 
         let mut playlist = link.target.id.clone();
         if playlist.is_empty() && !new.is_empty() {
-            if running.cancelled() {
+            if !self.may_go_on(link, start, running) {
                 return Ok(None);
             }
             playlist = target.create(&link.target.name)?;
@@ -457,14 +501,38 @@ impl Runner<'_> {
         }
         let mut added = 0;
         for part in new.chunks(BATCH) {
-            if running.cancelled() {
+            if !self.may_go_on(link, start, running) {
                 return Ok(None);
             }
             running.progress(Msg::new("link.adding").with("n", added).with("total", new.len()));
-            target.add(&playlist, part)?;
-            kept.added.extend(part.iter().cloned());
-            added += part.len();
+            if !kept.tried {
+                kept.tried = true;
+                save(kept)?;
+            }
+            let got = match target.add(&playlist, part) {
+                Ok(got) => got,
+                Err(why) => {
+                    // A refusal: the list is certainly still as it was.
+                    let refused = ["yt.not_changed", "yt.signed_out", "yt.expired"];
+                    if kept.made && kept.added.is_empty() && refused.contains(&why.key) {
+                        kept.tried = false;
+                        save(kept)?;
+                    }
+                    return Err(why);
+                }
+            };
+            added += got.done.len();
+            kept.added.extend(got.done);
+            for m in kept.songs.values_mut() {
+                // Look for it again next time.
+                if m.pick.as_ref().is_some_and(|p| got.gone.contains(&p.id)) {
+                    (m.pick, m.looked) = (None, 0);
+                }
+            }
             save(kept)?;
+            if let Some(why) = got.error {
+                return Err(why);
+            }
         }
         let mut removed = 0;
         let mut once = HashSet::new();
@@ -474,7 +542,7 @@ impl Runner<'_> {
             .cloned()
             .collect();
         for part in gone.chunks(BATCH) {
-            if running.cancelled() {
+            if !self.may_go_on(link, start, running) {
                 return Ok(None);
             }
             target.remove(&playlist, part)?;
@@ -485,10 +553,6 @@ impl Runner<'_> {
             }
             save(kept)?;
         }
-        // Not in the target any more: the user took them out.
-        kept.added.retain(|id| !out.contains(id));
-        kept.wrong.retain(|id| !out.contains(id));
-        save(kept)?;
         Ok(Some((added, removed)))
     }
 }
@@ -511,6 +575,8 @@ mod tests {
         created: Vec<String>,
         writes: usize,
         stop: Option<std::sync::Arc<State>>,
+        /// Breaks off after this many songs.
+        breaks: Option<usize>,
     }
     impl Service for Made {
         fn playlists(&mut self) -> Result<Vec<Playlist>, Msg> {
@@ -538,15 +604,26 @@ mod tests {
             self.created.push(name.into());
             Ok("PL-new".into())
         }
-        fn add(&mut self, _: &str, songs: &[String]) -> Result<(), Msg> {
+        fn add(&mut self, _: &str, songs: &[String]) -> Result<Added, Msg> {
             if self.fail_write {
                 return Err(Msg::new("yt.not_changed"));
             }
             self.writes += 1;
+            let mut got = Added::default();
             for id in songs {
-                self.list.push(self.shop.iter().find(|s| s.id == *id).unwrap().clone());
+                if self.breaks == Some(got.done.len()) {
+                    got.error = Some(Msg::new("apple.failed"));
+                    break;
+                }
+                match self.shop.iter().find(|s| s.id == *id) {
+                    Some(s) => {
+                        self.list.push(s.clone());
+                        got.done.push(id.clone());
+                    }
+                    None => got.gone.push(id.clone()),
+                }
             }
-            Ok(())
+            Ok(got)
         }
         fn remove(&mut self, _: &str, items: &[Item]) -> Result<(), Msg> {
             self.writes += 1;
@@ -702,9 +779,15 @@ mod tests {
     fn what_the_user_took_out_of_the_target_stays_out() {
         let mut w = World::new(true, "T");
         w.run(Start::Apply);
-        w.to.list.clear();
+        let mine = std::mem::take(&mut w.to.list);
         w.run(Start::Automatic);
         assert!(w.ids().is_empty());
+        // Put back by hand it is the user's own, also when it leaves the source.
+        w.to.list = mine;
+        w.run(Start::Automatic);
+        w.from.list.retain(|s| s.id != "a1");
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y1"]);
     }
 
     #[test]
@@ -724,6 +807,59 @@ mod tests {
         w.to.stop = None;
         w.run(Start::Apply);
         assert_eq!(w.ids(), ["y1"]);
+    }
+
+    #[test]
+    fn a_new_playlist_that_was_half_filled_is_not_filled_twice() {
+        let mut w = World::new(false, "");
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        w.to.breaks = Some(1);
+        w.run(Start::Apply);
+        assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y1"], Some("apple.failed")));
+        w.to.breaks = None;
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.to.created.len()), (vec!["y1", "y3"], 1));
+    }
+
+    #[test]
+    fn a_song_that_is_gone_from_the_target_service_does_not_stop_the_others() {
+        let mut w = World::new(false, "");
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        w.run(Start::Look);
+        w.to.shop.remove(0);
+        w.run(Start::Apply);
+        assert_eq!((w.ids(), w.memory.count("l1").found), (vec!["y3"], 1));
+    }
+
+    #[test]
+    fn many_songs_at_once_do_not_go_by_themselves() {
+        let mut w = World::new(true, "T");
+        for i in 0..6 {
+            w.from.list.push(song(&format!("b{i}"), &format!("Song {i}"), "Band", 100));
+            w.to.shop.push(song(&format!("z{i}"), &format!("Song {i}"), "Band", 100));
+        }
+        w.run(Start::Apply);
+        assert_eq!(w.ids().len(), 7);
+        w.from.list.truncate(3);
+        w.run(Start::Automatic);
+        assert_eq!((w.ids().len(), w.state.broken("l1", "")), (7, Some("link.many")));
+        w.run(Start::Apply);
+        assert_eq!(w.ids(), ["y1"]);
+    }
+
+    #[test]
+    fn a_rule_that_is_switched_off_or_gone_stops_before_the_next_change() {
+        let w = World::new(false, "T");
+        let r = Runner { state: &w.state, store: &w.store, memory: &w.memory };
+        w.change(|c| c.links[0].approved = true);
+        let link = w.store.load().links[0].clone();
+        let running = w.state.start(Task::Link).unwrap();
+        assert!(r.may_go_on(&link, Start::Automatic, &running));
+        w.change(|c| c.links[0].enabled = false);
+        assert!(!r.may_go_on(&link, Start::Automatic, &running));
+        assert!(r.may_go_on(&link, Start::Apply, &running));
+        w.change(|c| c.links.clear());
+        assert!(!r.may_go_on(&link, Start::Apply, &running));
     }
 
     #[test]

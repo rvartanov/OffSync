@@ -57,6 +57,7 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
 
 - Each rule goes one way. Songs that leave the first playlist stay in the second, unless you switch
   removal on for that rule. Then OffSync takes out only songs that it added itself.
+- If most of those songs leave the first playlist at once, OffSync asks you first.
 - If you replace a match, OffSync takes the song that it added before out of the playlist again.
 - Songs that you take out of the second playlist yourself are not put back.
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and

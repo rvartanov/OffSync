@@ -257,5 +257,6 @@
   "sure.probable": "probable",
   "sure.doubtful": "doubtful",
   "job.link": "Music services: {text}",
-  "act.stop_link": "Stop"
+  "act.stop_link": "Stop",
+  "link.many": "{count} songs left the source at once. If that is right, choose Update now."
 }
