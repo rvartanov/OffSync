@@ -127,6 +127,10 @@ impl Rules<'_> {
         for rule in cfg.playlists.iter().filter(|r| r.device == key) {
             let Some(folder) = device_folder(device, rule) else { continue };
             let bytes = usb::filled_bytes(&owner, &volume.path, &folder).unwrap_or(0);
+            // Taken off meanwhile: then nothing says that the music is gone.
+            if !volume.path.is_dir() {
+                return;
+            }
             self.known.resize(&key, &folder.to_string_lossy(), bytes);
         }
     }
@@ -475,6 +479,9 @@ mod tests {
         // The folder went too: the rule still knows that it filled it once.
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(look(), 0);
+        w.known.resize("mass:U-1", "Calm", 5);
+        fs::remove_dir_all(w.dir.path().join("disk")).unwrap();
+        assert_eq!(look(), 5);
     }
 
     #[test]

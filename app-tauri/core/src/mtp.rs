@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// What the watch plays.
@@ -108,7 +109,15 @@ fn parse_files(text: &str) -> Vec<File> {
 
 /// The watch that is connected. `Err` when something is there but does not answer.
 pub fn detect(env: &Env) -> Result<Option<Watch>, Msg> {
-    look(env, &watch_on_usb)
+    detect_unless(env, &|| false).unwrap_or(Ok(None))
+}
+
+/// The same, or nothing when `busy` says so. Only one look at a time: two of them would each find
+/// the watch in use. A sync says that it runs before it looks, so a look never comes between.
+pub fn detect_unless(env: &Env, busy: &dyn Fn() -> bool) -> Option<Result<Option<Watch>, Msg>> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    (!busy()).then(|| look(env, &watch_on_usb))
 }
 
 fn look(env: &Env, on_usb: &dyn Fn() -> bool) -> Result<Option<Watch>, Msg> {

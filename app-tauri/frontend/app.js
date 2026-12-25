@@ -182,12 +182,25 @@ function roomBar(dev, on) {
       el('p', { className: 'ds-hint', textContent: text }));
   }
   const s = space.find((x) => x.device === key);
-  if (s && s.rules.length) {
+  // Halfway a sync a part of the music is there already.
+  if (s && s.rules.length && !status.sync.running) {
     const note = el('p');
     sayRoom(note, key, space);
     parts.push(note);
   }
   return parts;
+}
+/** In its place, so that a change of the room leaves the rest of the card alone. */
+function renderRooms() {
+  document.querySelectorAll('#paired .room').forEach((node) => {
+    const dev = deviceOf(node.dataset.device);
+    const now = dev ? roomBar(dev, isOn(dev)) : [];
+    if (node.innerHTML !== now.map((n) => n.outerHTML).join('')) node.replaceChildren(...now);
+  });
+  status.volumes.forEach((v, i) => {
+    const node = $('disks').querySelectorAll('.ds-hint')[i];
+    if (node) setText(node, free(v.free));
+  });
 }
 /** At the bottom of the other tabs: only what is connected. */
 function renderStorage() {
@@ -461,6 +474,8 @@ function deviceCard(dev, on) {
   }
   const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${dev.name}` });
   bar.dataset.device = key;
+  const roomHere = el('div', { className: 'room' });
+  roomHere.dataset.device = key;
   return el('div', { className: 'ds-card' },
     el('div', { className: 'line' },
       el('div', { className: 'grow' }, el('h3', { className: 'name', textContent: dev.name }),
@@ -472,7 +487,7 @@ function deviceCard(dev, on) {
         $('find').focus();
       }, { 'aria-label': `${t('dev.unpair')}: ${dev.name}` })),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
-    ...switches, ...roomBar(dev, on), bar, ...end);
+    ...switches, roomHere, bar, ...end);
 }
 let ejecting = null;
 async function eject(key, stop) {
@@ -499,8 +514,9 @@ function renderBars() {
 let drawn = '';
 function renderDevices() {
   // Drawn again only after a change, so that a button keeps the focus.
-  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes, status.watch, status.watch_error, status.paired, space]);
-  if (now === drawn) { renderBars(); return; }
+  const now = JSON.stringify([cfg.devices, cfg.language, status.volumes.map((v) => [v.name, v.uuid]),
+    status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
+  if (now === drawn) { renderRooms(); renderBars(); return; }
   drawn = now;
   const focus = $('paired').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
   const hint = (key) => el('p', { className: 'ds-hint', textContent: t(key) });
@@ -515,6 +531,7 @@ function renderDevices() {
     ? row(w.label, w.free === null ? '' : free(w.free),
       pairButton({ kind: 'mtp', name: w.label, uuid: '', serial: w.serial }, 'dev.pair_watch'))
     : hint(status.watch_error || 'dev.no_watch'));
+  renderRooms();
   renderBars();
 }
 function findDevices() {
@@ -652,9 +669,14 @@ $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();
 $('eject-cancel').onclick = () => $('eject').close();
 $('eject-stop').onclick = () => busy($('eject-stop'), 'eject.stopping', async () => {
-  await eject(ejecting, true);
-  $('eject').close();
+  $('eject-cancel').disabled = true;
+  try { await eject(ejecting, true); } finally {
+    $('eject-cancel').disabled = false;
+    $('eject').close();
+  }
 });
+// Once it is stopping there is no way back.
+$('eject').oncancel = (e) => { if ($('eject-cancel').disabled) e.preventDefault(); };
 $('rate-all').onclick = () => setRate(false);
 $('rate-new').onclick = () => setRate(true);
 $('rate-cancel').onclick = () => $('rate').close();
