@@ -4,6 +4,9 @@
 
 - A song that does not come in gets three tries. Then the rule names it and says why: not available on YouTube, or
   downloading does not work now. "Try songs again" does so at once, and OffSync keeps trying now and then by itself.
+- Every sync rule opens to show all its songs, with those that did not come in at the top, and a
+  note at each one that is not downloaded yet.
+- The log and the status name each song that could not be downloaded, with why.
 - With "Keep the download folder clean" on (before: "Remove downloads of tracks that left a playlist"), OffSync manages
   the playlist folders in `~/Music/OffSync` alone: every song there that is not in the playlist is deleted at once, also one
   that you put there yourself. A download folder elsewhere, or one that two rules share, keeps your own music.

@@ -243,20 +243,35 @@ function whyBroken({ id, parts }) {
   }
   return found;
 }
-/** The songs that did not come in, with why and another try. */
+/** Every song of a rule, first those that did not come in, with why. Asked for when it is opened,
+ * and again when the card is drawn again. */
 const opened = new Set();
-function missedSongs(rule, { asked, songs }) {
-  const count = t('missed.count', { count: songs.length });
-  const again = button(t(asked ? 'missed.busy' : 'missed.again'), async () => {
-    await ask('retry_songs', { id: rule.id });
-    await refresh();
-  }, { disabled: asked, 'aria-label': `${t(asked ? 'missed.busy' : 'missed.again')}: ${rule.name}, ${count}` });
-  const node = el('details', { className: 'missed', open: opened.has(rule.id) },
-    el('summary', { textContent: count }),
-    el('ul', {}, ...songs.map((s) => el('li', { textContent: `${s.name}: ${s.why}` }))),
-    el('p', { className: 'ds-hint', textContent: t('missed.how') }));
-  node.ontoggle = () => (node.open ? opened.add(rule.id) : opened.delete(rule.id));
-  return [node, again];
+const listed = new Map();
+function songList(rule, missed) {
+  const [, , all] = songsOf('', rule.id) || songsOf(rule.parts[0].device, rule.id) || [];
+  const title = [all === undefined ? t('list.title') : t('list.count', { count: all }),
+    missed.length && t('missed.count', { count: missed.length })].filter(Boolean).join(' · ');
+  const wrong = new Set(missed.map((s) => s.name));
+  const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${t('list.title')}: ${rule.name}` });
+  const none = el('p', { className: 'ds-hint', role: 'status' });
+  const show = (songs) => {
+    const rows = [...missed.map((s) => el('li', { className: 'wrong', textContent: `${s.name}: ${s.why}` })),
+      ...songs.filter((s) => s.here || !wrong.has(s.name))
+        .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
+    list.hidden = !rows.length;
+    list.replaceChildren(...rows);
+    none.textContent = rows.length ? '' : t('list.none');
+  };
+  const node = el('details', { className: 'songs', open: opened.has(rule.id) }, el('summary', { textContent: title }),
+    ...(missed.length ? [el('p', { className: 'ds-hint', textContent: t('missed.how') })] : []), list, none);
+  if (listed.has(rule.id) || missed.length) show(listed.get(rule.id) || []);
+  node.ontoggle = async () => {
+    if (!node.open) { opened.delete(rule.id); return; }
+    opened.add(rule.id);
+    const songs = await ask('rule_songs', { id: rule.id });
+    if (songs) { listed.set(rule.id, songs); show(songs); }
+  };
+  return node;
 }
 function ruleCard(rule) {
   const on = (key, place) => {
@@ -295,13 +310,15 @@ function ruleCard(rule) {
     return node;
   }));
   if (wrong.length) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('rule.why', { why: wrong.map((w) => w.why).join(' ') }) }));
-  const missed = status && (status.missed || []).find((m) => m.id === rule.id);
-  if (missed) {
-    const [list, again] = missedSongs(rule, missed);
-    card.append(list);
-    buttons.unshift(again);
+  const { asked, songs } = (status && (status.missed || []).find((m) => m.id === rule.id)) || { songs: [] };
+  if (songs.length) {
+    const label = t(asked ? 'missed.busy' : 'missed.again');
+    buttons.unshift(button(label, async () => {
+      await ask('retry_songs', { id: rule.id });
+      await refresh();
+    }, { disabled: asked, 'aria-label': `${label}: ${rule.name}, ${t('missed.count', { count: songs.length })}` }));
   }
-  card.append(el('div', { className: 'line' }, ...buttons));
+  card.append(songList(rule, songs), el('div', { className: 'line' }, ...buttons));
   return card;
 }
 let drawnRules = '';

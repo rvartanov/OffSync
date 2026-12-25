@@ -156,7 +156,11 @@ impl Rip<'_> {
         if !done && !running.cancelled() {
             let why = r.err.lines().last().unwrap_or("no file");
             failed = Failed::from(why);
-            self.state.write(&format!("download failed: {}: {why}", track.video_id));
+            self.state.write(&format!(
+                "download failed: {} ({}): {why}",
+                track.display(),
+                track.video_id
+            ));
         }
         done.then_some(last).ok_or(failed)
     }
@@ -245,6 +249,7 @@ impl Rip<'_> {
         let lent = if todo.is_empty() { None } else { self.session.lend().ok() };
         // What does not come in gets another try after the rest: often it is only for a moment.
         let (mut gone, mut came) = (HashSet::new(), HashSet::new());
+        let mut told = vec![];
         'tries: for time in 1..=TRIES {
             let Some(cookies) = lent.as_ref().map(|l| l.file.as_path()) else {
                 break;
@@ -301,7 +306,10 @@ impl Rip<'_> {
             if todo.is_empty() || time == TRIES || fresh == before && todo.len() > MANY {
                 for track in &todo {
                     let gone = gone.contains(&track.video_id);
-                    news |= self.state.missed(&rule.id, &track.video_id, &track.display(), gone);
+                    let song = track.display();
+                    news |= self.state.missed(&rule.id, &track.video_id, &song, gone);
+                    let why = if gone { "rip.missed_gone" } else { "rip.missed" };
+                    told.push(Msg::new(why).with("name", name).with("track", song));
                 }
                 break;
             }
@@ -318,6 +326,8 @@ impl Rip<'_> {
         if self.quiet && !news {
             return changed;
         }
+        // Each song by name; of very many the first ones are enough.
+        told.into_iter().take(MANY).for_each(|song| self.state.note(song));
         self.state.note(
             Msg::new("rip.done")
                 .with("name", name)
@@ -584,7 +594,9 @@ mod tests {
             names,
             [".shokz-sync-index.json", "Band - Dead.m4a", "Band - New-.m4a", "Band - Old.m4a",]
         );
-        assert_eq!(state.keys(), ["rip.done"]);
+        assert_eq!(state.keys(), ["rip.missed", "rip.done"]);
+        let log = fs::read_to_string(dir.path().join("x.log")).unwrap();
+        assert!(log.contains("Calm: Band - Broken did not work."), "{log}");
         // Paused: nothing by itself.
         store.change(|c| c.paused = true).unwrap();
         let quiet = Rip { quiet: true, ..rip };
@@ -595,7 +607,7 @@ mod tests {
         let before = calls();
         assert_eq!(before, 1 + TRIES);
         assert_eq!(quiet.run(&mut Pages(vec![Ok(page)])), Some(false));
-        assert_eq!((calls(), state.keys().len()), (before, 1));
+        assert_eq!((calls(), state.keys().len()), (before, 2));
         let seen = fs::read_to_string(dir.path().join("seen-cookies")).unwrap();
         assert!(seen.contains("made-up"));
         assert!(!env.data.join("private-tmp/cookies").exists());
