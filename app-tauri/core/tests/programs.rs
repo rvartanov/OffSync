@@ -2,6 +2,7 @@
 
 use offsync_core::mtp;
 use offsync_core::proc::run;
+use offsync_core::tags::{write, About};
 use offsync_core::tools::Env;
 use offsync_core::transcode::{make, prepare, Rates};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,48 @@ fn a_song_is_converted_to_a_smaller_file() {
     let size = std::fs::metadata(&ready.path).unwrap().len();
     let ratio = size as f64 / wanted[0].estimate as f64;
     assert!(size < wanted[0].source_size && (0.7..1.3).contains(&ratio), "{ratio}");
+}
+
+#[test]
+#[ignore = "needs the programs of fetch-deps.py"]
+fn a_song_gets_its_details_and_cover_and_keeps_them_when_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env(dir.path());
+    let ffmpeg = env.tool("ffmpeg").unwrap();
+    let limit = Duration::from_secs(60);
+    let (song, image) = (dir.path().join("100% ’Song’.m4a"), dir.path().join("image.jpg"));
+    let (path, picture) = (song.to_string_lossy(), image.to_string_lossy());
+    let sound =
+        ["-f", "lavfi", "-i", "anoisesrc=d=20", "-b:a", "200k", "-metadata", "title=T", &path];
+    assert!(run(&ffmpeg, &sound, limit).ok);
+    let draw =
+        ["-f", "lavfi", "-i", "color=red:s=544x544", "-frames:v", "1", "-update", "1", &picture];
+    assert!(run(&ffmpeg, &draw, limit).ok);
+    let text = |s: &str| s.to_string();
+    let about = About {
+        album: text("A = \"B\""),
+        album_artist: text("Various"),
+        year: text("1998"),
+        track: text("2"),
+        cover: String::new(),
+    };
+    let says =
+        |file: &Path| run(&ffmpeg, &["-hide_banner", "-i", &file.to_string_lossy()], limit).err;
+    assert!(write(&env, &song, &about, Some(std::fs::read(&image).unwrap()), &|| false));
+    let has_all = |said: &str| {
+        for part in ["A = \"B\"", "Various", "1998", ": 2", "544x544", "attached pic"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(said.contains(": T\n"));
+    };
+    has_all(&says(&song));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let wanted = prepare(&env, &Rates::default(), std::slice::from_ref(&song), 96, &mtp::PLAYS);
+    has_all(&says(&make(&env, &wanted[0], &|| false).unwrap().path));
+    // A picture that is none: the song stays as it was.
+    let before = std::fs::read(&song).unwrap();
+    assert!(!write(&env, &song, &about, Some(b"nonsense".to_vec()), &|| false));
+    assert!(std::fs::read(&song).unwrap() == before);
 }
 
 #[test]

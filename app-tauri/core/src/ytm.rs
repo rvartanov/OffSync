@@ -41,10 +41,14 @@ impl Track {
 }
 
 /// Asks YouTube Music one question; a test answers with made-up data.
-pub trait Browse {
+pub trait Browse: Send {
     fn ask(&mut self, what: &str, body: Value) -> Result<Value, Msg>;
     fn browse(&mut self, body: Value) -> Result<Value, Msg> {
         self.ask("browse", body)
+    }
+    /// The cover of an album.
+    fn picture(&mut self, _address: &str) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -120,11 +124,30 @@ impl Browse for Web<'_> {
                 }
             }
         }
+        // Everybody can ask what a song is, and an album; that is not about the user.
+        if what == "next" || body["browseId"].as_str().is_some_and(|id| id.starts_with("MPRE")) {
+            return self.post(what, &mut body, None);
+        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let Some(auth) = self.session.authorization(now) else {
             return Err(Msg::new("yt.signed_out"));
         };
         self.post(what, &mut body, Some(auth))
+    }
+
+    fn picture(&mut self, address: &str) -> Option<Vec<u8>> {
+        const LARGEST: u64 = 3_000_000;
+        let url = reqwest::Url::parse(address).ok()?;
+        if !url.host_str()?.ends_with(".googleusercontent.com") {
+            return None;
+        }
+        // Without the sign-in.
+        let answer = self.client().ok()?.get(url).send().ok()?.error_for_status().ok()?;
+        let mut picture = vec![];
+        std::io::Read::read_to_end(&mut std::io::Read::take(answer, LARGEST + 1), &mut picture)
+            .ok()?;
+        let whole = picture.len() as u64 <= LARGEST;
+        (whole && picture.starts_with(&[0xff, 0xd8, 0xff])).then_some(picture)
     }
 }
 
@@ -160,7 +183,7 @@ impl Web<'_> {
     }
 }
 
-fn walk<'v>(node: &'v Value, visit: &mut dyn FnMut(&'v Value)) {
+pub(crate) fn walk<'v>(node: &'v Value, visit: &mut dyn FnMut(&'v Value)) {
     match node {
         Value::Object(map) => {
             visit(node);
@@ -177,14 +200,14 @@ fn has_rows(root: &Value) -> bool {
     any
 }
 
-fn runs(node: Option<&Value>) -> String {
+pub(crate) fn runs(node: Option<&Value>) -> String {
     node.and_then(|n| n.get("runs"))
         .and_then(Value::as_array)
         .map(|r| r.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect())
         .unwrap_or_default()
 }
 
-fn columns(item: &Value) -> Vec<String> {
+pub(crate) fn columns(item: &Value) -> Vec<String> {
     item.get("flexColumns")
         .and_then(Value::as_array)
         .map(|cols| {
