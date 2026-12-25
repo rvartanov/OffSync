@@ -2,13 +2,15 @@
 
 ## Unreleased
 
+- Every sync rule shows how many songs are downloaded and how many are on each device, with a bar while
+  OffSync works on it. A device says what is being copied to it.
 - When a rule gets another playlist or loses a device, OffSync asks whether the old files are deleted or stay.
 - A rule can be removed or changed at any moment, also during a download or a sync. A removal
   stops only the work for that rule; the rest goes on. A changed rule is synced again as it is now. Removing files from a device interrupts a sync, which then goes on by itself.
 - A player is ejected only when the download is done and all songs are on it. Before, connecting it during a
   download brought only the first songs. New songs of "Download" now go to a connected device too.
-- macOS: `make-signing-key.sh` makes a certificate of your own for the builds on this Mac. The keychain then
-  no longer asks for permission after each new version.
+- macOS: `make-signing-key.sh` makes a certificate of your own for the builds on this Mac. The keychain
+  still asks once for each new version: only builds with a developer account of Apple can prevent that.
 - All your YouTube playlists show, not only the first 25 or so.
 - One sync rule can go to several devices: tick them in the rule. Rules for the same playlist show as one,
   with the size and the problems of each device. Removing a rule asks for each device whether the files go.

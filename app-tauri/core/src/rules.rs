@@ -34,6 +34,8 @@ pub struct Space {
     pub filled: u64,
     /// For each rule of this device: playlist and size.
     pub rules: Vec<(String, u64)>,
+    /// For each rule of which it is known: playlist, songs that are there, and songs in all.
+    pub songs: Vec<(String, usize, usize)>,
 }
 
 pub struct Rules<'a> {
@@ -67,6 +69,12 @@ impl Rules<'_> {
         (files, missing)
     }
 
+    /// How many downloads are there, and how many songs there are in all.
+    fn count(&self, cfg: &Config, rule: &Rule, counts: &HashMap<String, u32>) -> (usize, usize) {
+        let (files, missing) = self.songs(cfg, rule, counts);
+        (files.len(), files.len() + missing as usize)
+    }
+
     fn size(
         &self,
         cfg: &Config,
@@ -86,17 +94,28 @@ impl Rules<'_> {
     /// How much room the downloads of all rules take on this computer.
     fn space_here(&self, cfg: &Config, counts: &HashMap<String, u32>) -> Space {
         let mut rules: Vec<(String, u64)> = vec![];
+        let mut songs: Vec<(String, usize, usize)> = vec![];
         for rule in cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()) {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
             let size = there + missing * guess(ORIGINAL);
+            let all = files.len() + missing as usize;
+            if all > 0 && songs.iter().all(|s| s.0 != rule.id) {
+                songs.push((rule.id.clone(), files.len(), all));
+            }
             // Rules for the same playlist share its downloads.
             match rules.iter_mut().find(|r| r.0 == rule.id) {
                 Some(seen) => seen.1 = seen.1.max(size),
                 None => rules.push((rule.id.clone(), size)),
             }
         }
-        Space { device: String::new(), needs: rules.iter().map(|r| r.1).sum(), filled: 0, rules }
+        Space {
+            device: String::new(),
+            needs: rules.iter().map(|r| r.1).sum(),
+            filled: 0,
+            rules,
+            songs,
+        }
     }
 
     /// How much room the rules of these settings take, on this computer and on each device. `counts`:
@@ -105,13 +124,19 @@ impl Rules<'_> {
         let on_devices = cfg.devices.iter().map(|device| {
             let key = device.key();
             let of = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
-            let filled = of.clone().filter_map(|r| {
-                self.known.filled(&key, &device_folder(device, r)?.to_string_lossy())
+            let there =
+                |r: &Rule| self.known.filled(&key, &device_folder(device, r)?.to_string_lossy());
+            let filled = of.clone().filter_map(there).map(|f| f.bytes).sum();
+            let songs = of.clone().filter_map(|r| {
+                let all = self.count(cfg, r, counts).1;
+                let has = there(r).unwrap_or_default();
+                let known = all > 0 && (has.songs > 0 || has.bytes == 0);
+                known.then(|| (r.id.clone(), all.min(has.songs as usize), all))
             });
-            let filled = filled.map(|f| f.bytes).sum();
+            let songs = songs.collect();
             let rules: Vec<_> =
                 of.map(|r| (r.id.clone(), self.size(cfg, device, r, counts))).collect();
-            Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules }
+            Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules, songs }
         });
         std::iter::once(self.space_here(cfg, counts)).chain(on_devices).collect()
     }
@@ -127,12 +152,12 @@ impl Rules<'_> {
         let owner = self.known.owner();
         for rule in cfg.playlists.iter().filter(|r| r.device == key) {
             let Some(folder) = device_folder(device, rule) else { continue };
-            let bytes = usb::filled_bytes(&owner, &volume.path, &folder).unwrap_or(0);
+            let filled = usb::filled(&owner, &volume.path, &folder).unwrap_or_default();
             // Taken off meanwhile: then nothing says that the music is gone.
             if !volume.path.is_dir() {
                 return;
             }
-            self.known.resize(&key, &folder.to_string_lossy(), bytes);
+            self.known.resize(&key, &folder.to_string_lossy(), filled);
         }
     }
 
@@ -400,7 +425,7 @@ mod tests {
         let mut cfg = config();
         let w = World::new(&cfg);
         w.downloads();
-        w.known.fill("mass:U-1", "Calm", "PL-a", 7);
+        w.known.fill("mass:U-1", "Calm", "PL-a", (7, 1));
         w.known.saw("mass:U-1", Room { free: 1, total: 2 });
         let counts = HashMap::from([("PL-new".to_string(), 10)]);
         let song = 128_000 / 8 * 240;
@@ -434,6 +459,21 @@ mod tests {
         let cfg = w.rules().remove("PL-a", "", true, true).unwrap();
         assert_eq!(cfg.playlists.len(), 1);
         assert!(!music.join("a.m4a").exists() && music.join("mine.m4a").exists());
+    }
+
+    #[test]
+    fn how_many_songs_are_there_is_known_for_each_place() {
+        let cfg = config();
+        let w = World::new(&cfg);
+        w.downloads();
+        let here = |n: usize| w.rules().space(&cfg, &HashMap::new()).remove(n).songs;
+        assert_eq!(here(0), [("PL-a".to_string(), 3, 3)]);
+        assert_eq!(here(1), [("PL-a".to_string(), 0, 3)]);
+        w.known.fill("mass:U-1", "Calm", "PL-a", (7, 2));
+        assert_eq!(here(1), [("PL-a".to_string(), 2, 3)]);
+        // Written down by an earlier version, that did not count.
+        w.known.fill("mass:U-1", "Calm", "PL-a", (7, 0));
+        assert_eq!(here(1), []);
     }
 
     #[test]
@@ -563,7 +603,7 @@ mod tests {
         let made = |size| Made { source: 1, bitrate: 1, size };
         let ours = Ours::from([("a.m4a".to_string(), made(2)), ("b.m4a".to_string(), made(3))]);
         usb::save_list(&w.known.owner().list(&folder), &ours).unwrap();
-        w.known.fill("mass:U-1", "Calm", "PL-a", 5);
+        w.known.fill("mass:U-1", "Calm", "PL-a", (5, 1));
         let target = player(&w, |_| true);
         let At::Disk(volume) = &target.at else { unreachable!() };
         let look = || {
@@ -579,7 +619,7 @@ mod tests {
         // The folder went too: the rule still knows that it filled it once.
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(look(), 0);
-        w.known.resize("mass:U-1", "Calm", 5);
+        w.known.resize("mass:U-1", "Calm", (5, 1));
         fs::remove_dir_all(w.dir.path().join("disk")).unwrap();
         assert_eq!(look(), 5);
     }

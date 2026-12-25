@@ -78,7 +78,7 @@ function core() {
       const place = d.kind ? key(d) : '';
       const rules = cfg.playlists.filter((r) => !place || r.device === place)
         .map((r) => [r.id, (counts[r.id] || 1) * d.bitrate * 1e4]);
-      return { device: place, filled: 0, needs: rules.reduce((sum, r) => sum + r[1], 0), rules };
+      return { device: place, filled: 0, needs: rules.reduce((sum, r) => sum + r[1], 0), rules, songs: w.songs ? [['PL-1', w.songs[place ? 0 : 1], w.songs[1]]] : [] };
     }),
     remove_rule: ({ id, device, onDevice }) => {
       if (onDevice && w.refuse) throw 'Sluit het apparaat eerst aan.';
@@ -389,6 +389,28 @@ test('the bottom of the page shows only what is connected, the devices tab the r
   await page.evaluate(() => { window.state.paired[0].connected = false; });
   await go(page, 'playlists');
   await page.waitForFunction(() => document.getElementById('storage').hidden);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a rule shows how far the download and the sync are', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.songs = [4, 12]; window.cfg.revision += 1; });
+  const rules = page.locator('#rules');
+  await page.evaluate(() => { window.state.download = { running: true, progress: 'x', id: 'PL-1', device: '', done: 7, of: 12 }; });
+  await rules.getByText('Gedownload: bezig, 7 van 12 nummers').waitFor();
+  await rules.getByText('PLAYER: 4 van 12 nummers').waitFor();
+  const bar = rules.getByRole('progressbar');
+  assert.deepEqual(await bar.evaluateAll((all) => all.map((n) => [n.value, n.max])), [[7, 12]]);
+  await page.evaluate(() => {
+    window.state.download = { running: false, progress: '' };
+    window.state.sync = { running: true, progress: '2 van 8 kopiëren', id: 'PL-1', device: 'mass:U-1', done: 1, of: 8 };
+  });
+  await rules.getByText('Gedownload: alle 12 nummers').waitFor();
+  await rules.getByText('PLAYER: bezig met kopiëren, 1 van 8').waitFor();
+  assert.equal(await bar.count(), 1);
+  await go(page, 'devices');
+  await page.locator('#paired').getByText('Syncen: 2 van 8 kopiëren').waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });

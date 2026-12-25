@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# macOS: make a certificate of your own to sign OffSync with. macOS remembers "Always allow" for the
-# keychain by signature, and without a certificate every build has another one.
+# macOS: make a certificate of your own to sign OffSync with. Without a certificate
+# every build is another app to macOS. The keychain still asks once for each new build.
 # The key stays on this Mac, in a keychain of its own. Your login keychain is not touched.
 #
 # Usage: app-tauri/scripts/make-signing-key.sh

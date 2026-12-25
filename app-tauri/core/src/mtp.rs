@@ -216,8 +216,11 @@ impl Content {
 }
 
 /// Size of what OffSync put in a folder; `None` when it has no list of it.
-pub fn filled_bytes(env: &Env, serial: &str, folder: &str) -> Option<u64> {
-    load_list(&list_file(env, serial, folder)).map(|ours| ours.values().map(|m| m.size).sum())
+pub fn filled(env: &Env, serial: &str, folder: &str) -> Option<(u64, u32)> {
+    let ours = load_list(&list_file(env, serial, folder))?;
+    // Size 0: half of it can be there. The list of songs is in it too.
+    let songs = ours.iter().filter(|(name, m)| is_audio_name(name) && m.size > 0).count();
+    Some((ours.values().map(|m| m.size).sum(), songs as u32))
 }
 
 /// Remove what OffSync put in this folder and its playlist file, and nothing else. Returns how many
@@ -345,6 +348,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
                 .with("at", i + 1)
                 .with("of", plan.copy.len())
                 .with("file", &w.name)
+                .with("id", job.rule.0)
                 .with("device", job.rule.1),
         );
         let stop = || job.running.cancelled();

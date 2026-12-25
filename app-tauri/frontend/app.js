@@ -139,6 +139,10 @@ const sizeOf = (spaces, key, playlist) => {
   const own = s && s.rules.find(([id]) => id === playlist);
   return own ? own[1] : undefined;
 };
+const songsOf = (key, playlist) => {
+  const s = space.find((x) => x.device === key);
+  return s && (s.songs || []).find(([id]) => id === playlist);
+};
 let measuring = 0;
 /** Only the last question gets its answer on the page. */
 async function showRoom(node, next, keys, playlist) {
@@ -266,6 +270,15 @@ function ruleCard(rule) {
   const card = el('div', { className: 'ds-card' },
     el('h3', { className: 'name', textContent: name }),
     el('p', { className: 'ds-hint', textContent: facts }));
+  // How far it is, on this computer and on each device. Filled in by `renderHealth`.
+  const where = [...(isFolder(rule) ? [] : ['']), ...paired.map(keyOf)];
+  card.append(...where.map((key) => {
+    const bar = el('progress', { hidden: true, 'aria-label': `${t('health.bar')}: ${rule.name}, ${key ? placeName(key) : t('room.place')}` });
+    const node = el('div', { className: 'health' }, el('p'), bar);
+    node.dataset.id = rule.id;
+    node.dataset.device = key;
+    return node;
+  }));
   if (wrong.length) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('rule.why', { why: wrong.map((w) => w.why).join(' ') }) }));
   card.append(el('div', { className: 'line' }, ...buttons));
   return card;
@@ -274,10 +287,32 @@ let drawnRules = '';
 function renderRules() {
   // Drawn again only after a change, so that a button keeps the focus.
   const now = JSON.stringify([cfg, space, status && status.broken]);
-  if (now === drawnRules) return;
+  if (now === drawnRules) { renderHealth(); return; }
   drawnRules = now;
   $('rules-none').hidden = cfg.playlists.length > 0;
   $('rules').replaceChildren(...groups().map(ruleCard));
+  renderHealth();
+}
+/** Per rule: what is there, and what is going on now. Only the text and the bar change. */
+function renderHealth() {
+  for (const node of document.querySelectorAll('#rules .health')) {
+    const { id, device } = node.dataset;
+    const job = status && (device ? status.sync : status.download);
+    const busy = Boolean(job && job.running && job.id === id && job.device === device);
+    const [, have, all] = songsOf(device, id) || [];
+    const place = device ? placeName(device) : t('health.downloads');
+    const done = all !== undefined && have >= all;
+    const text = busy && job.of > 0 ? t(device ? 'health.copying' : 'health.downloading', { done: job.done, of: job.of })
+      : busy ? t('health.reading') : all === undefined ? '' : t(done ? 'health.all' : 'health.some', { have, all });
+    node.hidden = !text;
+    const line = text && `${place}: ${text}`;
+    if (node.firstChild.textContent !== line) {
+      node.firstChild.replaceChildren(...(line ? [el('span', { className: `ds-light ds-light--${done && !busy ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }), line] : []));
+    }
+    const bar = node.lastChild;
+    bar.hidden = !(busy && job.of > 0);
+    if (!bar.hidden) { bar.max = job.of; bar.value = job.done; }
+  }
 }
 
 let editing = null; // the rule that is changed, or nothing for a new one
@@ -536,6 +571,8 @@ function deviceCard(dev, on) {
   }
   const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${dev.name}` });
   bar.dataset.device = key;
+  const doing = el('p', { className: 'doing', hidden: true });
+  doing.dataset.device = key;
   const roomHere = el('div', { className: 'room' });
   roomHere.dataset.device = key;
   return el('div', { className: 'ds-card' },
@@ -549,7 +586,7 @@ function deviceCard(dev, on) {
         $('find').focus();
       }, { 'aria-label': `${t('dev.unpair')}: ${dev.name}` })),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
-    ...switches, roomHere, bar, ...end);
+    ...switches, roomHere, doing, bar, ...end);
 }
 let ejecting = null;
 async function eject(key, stop) {
@@ -567,7 +604,11 @@ async function eject(key, stop) {
 }
 /** How far the copying is, at the top and at the device itself. */
 function renderBars() {
-  const { device, done, of, running } = status.sync;
+  const { device, done, of, running, progress } = status.sync;
+  for (const text of document.querySelectorAll('#paired .doing')) {
+    text.hidden = !(running && text.dataset.device === device);
+    if (!text.hidden) setText(text, t('job.sync', { text: progress }));
+  }
   for (const bar of [$('job-bar'), ...document.querySelectorAll('#paired progress')]) {
     bar.hidden = !(running && of > 0 && (bar.id === 'job-bar' || bar.dataset.device === device));
     if (!bar.hidden) { bar.max = of; bar.value = done; }

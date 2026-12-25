@@ -109,11 +109,11 @@ impl Target {
         (self.check)(volume).then(|| volume.path.clone()).ok_or_else(absent)
     }
 
-    /// Size of what OffSync put in a folder, or nothing when it never did.
-    fn filled_bytes(&self, env: &Env, owner: &Owner, folder: &Path) -> Option<u64> {
+    /// Size and number of what OffSync put in a folder, or nothing when it never did.
+    fn filled(&self, env: &Env, owner: &Owner, folder: &Path) -> Option<(u64, u32)> {
         match &self.at {
-            At::Disk(v) => usb::filled_bytes(owner, &v.path, folder),
-            At::Watch(w) => mtp::filled_bytes(env, &w.serial, &folder.to_string_lossy()),
+            At::Disk(v) => usb::filled(owner, &v.path, folder),
+            At::Watch(w) => mtp::filled(env, &w.serial, &folder.to_string_lossy()),
         }
     }
 }
@@ -289,7 +289,12 @@ impl Sync<'_> {
                 .note(Msg::new("sync.same_folder").with("name", &rule.name).with("folder", &shown));
             return false;
         }
-        running.progress(Msg::new("sync.reading").with("name", &rule.name));
+        running.progress(
+            Msg::new("sync.reading")
+                .with("name", &rule.name)
+                .with("id", &rule.id)
+                .with("device", &key),
+        );
         let mut music = if rule.is_folder() {
             match self.folder(&dir, target) {
                 Ok(music) => music,
@@ -306,7 +311,7 @@ impl Sync<'_> {
         // A folder that this rule did not fill before, for example from before an update: look
         // first, remove from the next sync on.
         let own = filled.as_ref().is_some_and(|f| f.playlist == rule.id);
-        if !own && music.certain && target.filled_bytes(self.env, &owner, &folder).is_some() {
+        if !own && music.certain && target.filled(self.env, &owner, &folder).is_some() {
             self.state.note(Msg::new("sync.first").with("name", &rule.name));
         }
         // Older settings can give two playlists one folder. Then the songs of the other are there too.
@@ -358,14 +363,14 @@ impl Sync<'_> {
             },
             At::Watch(watch) => mtp::mirror(&job, watch, &shown),
         };
-        if let Some(bytes) = target.filled_bytes(self.env, &owner, &folder) {
+        if let Some(now) = target.filled(self.env, &owner, &folder) {
             // Only a complete look at both sides makes the folder one of this rule.
             let playlist = if music.certain && job.looked.get() {
                 rule.id.clone()
             } else {
                 filled.map(|f| f.playlist).unwrap_or_default()
             };
-            self.known.fill(&key, &shown, &playlist, bytes);
+            self.known.fill(&key, &shown, &playlist, now);
         }
         ok
     }

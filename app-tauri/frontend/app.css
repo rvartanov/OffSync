@@ -25,6 +25,7 @@ input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(-
 .storage__list { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
 meter, progress { width: 100%; }
 progress { accent-color: var(--action); }
+.health p, .doing { margin: var(--space-1) 0; font-size: var(--type-small); }
 .gap { margin-top: var(--space-3); }
 @media (max-width: 600px) { .ds-destinations a { flex: auto; font-size: var(--type-small); } }
 details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }

@@ -197,7 +197,10 @@ impl Rip<'_> {
                     .with("name", name)
                     .with("at", i + 1)
                     .with("of", missing.len())
-                    .with("track", track.display()),
+                    .with("track", track.display())
+                    .with("id", &rule.id)
+                    .with("have", present + fresh)
+                    .with("all", songs.len()),
             );
             // Another song of this run can have the same artist and title.
             let same = dir.join(track.download_name());
