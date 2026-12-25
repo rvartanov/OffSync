@@ -1,5 +1,6 @@
-//! The YouTube sign-in. It lives in the keychain of the system, and only the cookies of YouTube
-//! itself are kept: a browser would not send the others there either.
+//! The sign-ins at YouTube and Apple Music. They live in one place in the keychain of the system, so that
+//! it asks once. Of YouTube only its own cookies are kept, and of Apple Music only the one that lets
+//! OffSync change playlists. What is of the one never goes to the other.
 
 use crate::files::{private_dir, write_private};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,19 @@ pub trait SecretStore: Send + Sync {
 fn is_youtube(domain: &str) -> bool {
     let d = domain.trim_start_matches('.').to_lowercase();
     d == "youtube.com" || d.ends_with(".youtube.com")
+}
+
+const APPLE: (&str, &str) = ("music.apple.com", "media-user-token");
+
+/// The sign-in at Apple Music among these cookies.
+pub fn apple_sign_in(cookies: &[Cookie]) -> Option<Cookie> {
+    let of_apple = |c: &&Cookie| {
+        let domain = c.domain.trim_start_matches('.').to_lowercase();
+        // The window itself is at Apple Music; some systems leave the domain out.
+        (domain == APPLE.0 || domain == "apple.com") && c.name == APPLE.1
+    };
+    let fine = |v: &str| (20..4000).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_graphic());
+    cookies.iter().filter(of_apple).find(|c| fine(&c.value)).cloned()
 }
 
 fn keep(cookies: Vec<Cookie>) -> Vec<Cookie> {
@@ -94,6 +108,8 @@ pub struct Session {
     store: Box<dyn SecretStore>,
     /// `None` until the keychain was read. It is asked once, because it can show a question.
     cookies: Mutex<Option<Vec<Cookie>>>,
+    /// Read together with the cookies of YouTube.
+    apple: Mutex<Option<Cookie>>,
     /// How often the keychain gave an error, and when.
     missed: Mutex<(u8, Option<Instant>)>,
     wait: Duration,
@@ -106,7 +122,14 @@ impl Session {
         let tmp = data.join("private-tmp");
         let _ = fs::remove_dir_all(&tmp);
         let wait = Duration::from_secs(60);
-        Session { store, cookies: Mutex::new(None), missed: Mutex::default(), wait, tmp }
+        Session {
+            store,
+            cookies: Mutex::new(None),
+            apple: Mutex::default(),
+            missed: Mutex::default(),
+            wait,
+            tmp,
+        }
     }
 
     pub fn cookies(&self) -> Vec<Cookie> {
@@ -125,9 +148,13 @@ impl Session {
                 *missed = (missed.0 + 1, Some(Instant::now()));
                 return vec![];
             }
-            text => serde_json::from_str(&text.ok().flatten().unwrap_or_default())
-                .map(keep)
-                .unwrap_or_default(),
+            text => {
+                let all: Vec<Cookie> =
+                    serde_json::from_str(&text.ok().flatten().unwrap_or_default())
+                        .unwrap_or_default();
+                *self.lock_apple() = apple_sign_in(&all);
+                keep(all)
+            }
         };
         *held = Some(cookies.clone());
         cookies
@@ -144,15 +171,46 @@ impl Session {
         if signing_id(&cookies).is_none() {
             return Ok(false);
         }
-        let text = serde_json::to_string(&cookies).map_err(|e| e.to_string())?;
+        // What is in the keychain already has to be known before it is written again.
+        self.cookies();
         *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(cookies);
-        self.store.set(&text).map(|()| true)
+        self.save().map(|()| true)
+    }
+
+    fn lock_apple(&self) -> std::sync::MutexGuard<'_, Option<Cookie>> {
+        self.apple.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Both sign-ins, as they are now.
+    fn save(&self) -> Result<(), String> {
+        let held = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
+        // It could not be read, so what is in it is not known. Then it stays as it is.
+        let mut all = held.clone().ok_or("not read")?;
+        all.extend(self.lock_apple().clone());
+        if all.is_empty() {
+            return self.store.delete();
+        }
+        self.store.set(&serde_json::to_string(&all).map_err(|e| e.to_string())?)
+    }
+
+    /// What goes to Apple Music with a change of a playlist.
+    pub fn apple(&self) -> Option<String> {
+        self.cookies();
+        self.lock_apple().as_ref().map(|c| c.value.clone())
+    }
+
+    /// Keep the sign-in at Apple Music, or forget it. An error as with `replace`.
+    pub fn set_apple(&self, cookie: Option<Cookie>) -> Result<(), String> {
+        self.cookies();
+        *self.lock_apple() = cookie;
+        self.save()
     }
 
     pub fn sign_out(&self) -> Result<(), String> {
+        self.cookies();
         *self.cookies.lock().unwrap_or_else(|e| e.into_inner()) = Some(vec![]);
         let _ = fs::remove_dir_all(&self.tmp);
-        self.store.delete()
+        self.save()
     }
 
     /// An earlier version kept the sign-in in a plain file. Move it, and remove that file only when
@@ -441,5 +499,43 @@ mod tests {
         fs::write(&left, "x").unwrap();
         let _ = session(dir.path());
         assert!(!left.exists());
+    }
+
+    #[test]
+    fn the_two_sign_ins_share_the_keychain_and_nothing_else() {
+        let made = |domain: &str, name: &str, value: &str| Cookie {
+            domain: domain.into(),
+            path: "/".into(),
+            name: name.into(),
+            value: value.into(),
+            secure: true,
+        };
+        let token = "made-up-value-for-a-test";
+        let youtube = vec![made(".youtube.com", "SAPISID", "one")];
+        let apple = apple_sign_in(&[
+            made(".example.test", "media-user-token", token),
+            made(".music.apple.com", "other", token),
+            made(".music.apple.com", "media-user-token", token),
+        ]);
+        assert_eq!(apple.as_ref().unwrap().domain, ".music.apple.com");
+        assert!(apple_sign_in(&[made("music.apple.com", "media-user-token", "a\r\nb")]).is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(MemoryStore::default());
+        let open = || Session::new(Box::new(store.clone()), dir.path());
+        let session = open();
+        session.set_apple(apple).unwrap();
+        assert!(!session.signed_in());
+        assert!(session.replace(youtube).unwrap());
+        // Nothing of Apple goes to YouTube or to the downloader.
+        assert_eq!(session.header(), "SAPISID=one");
+        assert!(!fs::read_to_string(&session.lend().unwrap().file).unwrap().contains(token));
+        let session = open();
+        assert_eq!(session.apple().as_deref(), Some(token));
+        session.sign_out().unwrap();
+        let session = open();
+        assert!(!session.signed_in() && session.apple().is_some());
+        session.set_apple(None).unwrap();
+        assert_eq!(store.get(), Ok(None));
     }
 }

@@ -1,10 +1,11 @@
 //! Playlists of Apple Music, through the Music app of macOS. OffSync asks it with small scripts; every
 //! name and number goes along as an argument and never as a part of a script. The app knows only the
-//! user's own library, so only songs that are in it can be added to a playlist.
+//! user's own library. With a sign-in at Apple Music, songs that are not in it come from `shop.rs`.
 
 use crate::i18n::Msg;
-use crate::links::{Added, Item, Listing, Playlist, Service};
+use crate::links::{best, Added, Item, Listing, Playlist, Service};
 use crate::proc::run;
+use crate::shop::{is_from_shop, Shop};
 use crate::songs::{compare, take_apart, Song, Title};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -112,6 +113,7 @@ pub struct AppleMusic {
     exe: PathBuf,
     /// With the titles taken apart: each song that is looked for is compared with all of it.
     library: Option<Vec<(Song, Title)>>,
+    shop: Option<Shop>,
 }
 
 /// The page of Apple Music with this song. macOS opens it in the Music app or in the browser.
@@ -159,7 +161,13 @@ fn seconds(text: &str) -> Option<u32> {
 
 impl AppleMusic {
     pub fn with(exe: PathBuf) -> Self {
-        AppleMusic { exe, library: None }
+        AppleMusic { exe, library: None, shop: None }
+    }
+
+    /// Everything of Apple Music, when the user is signed in there.
+    pub fn and_shop(mut self, shop: Option<Shop>) -> Self {
+        self.shop = shop;
+        self
     }
 
     /// Does this computer have it?
@@ -255,7 +263,12 @@ impl Service for AppleMusic {
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
         let title = take_apart(song);
         let can_be = |(s, t): &&(Song, Title)| compare(song, &title, s, t).is_some();
-        Ok(self.library()?.iter().filter(can_be).map(|(s, _)| s.clone()).collect())
+        let mut own: Vec<Song> =
+            self.library()?.iter().filter(can_be).map(|(s, _)| s.clone()).collect();
+        if let Some(shop) = self.shop.as_mut().filter(|_| best(song, own.clone()).is_none()) {
+            own.extend(shop.like(song, &|found| best(song, found.to_vec()).is_some())?);
+        }
+        Ok(own)
     }
 
     fn search(&mut self, text: &str) -> Result<Vec<Song>, Msg> {
@@ -264,7 +277,17 @@ impl Service for AppleMusic {
             let all = crate::files::normalize(&format!("{} {} {}", s.title, s.artist, s.album));
             words.split(' ').all(|w| all.contains(w))
         };
-        Ok(self.library()?.iter().filter(has).take(20).map(|(s, _)| s.clone()).collect())
+        let mut own: Vec<Song> =
+            self.library()?.iter().filter(has).take(20).map(|(s, _)| s.clone()).collect();
+        match self.shop.as_mut().map(|shop| shop.search(text)) {
+            Some(Err(why)) if own.is_empty() => return Err(why),
+            Some(Ok(found)) => {
+                own.truncate(8);
+                own.extend(found);
+            }
+            _ => {}
+        }
+        Ok(own)
     }
 
     fn create(&mut self, name: &str) -> Result<String, Msg> {
@@ -275,6 +298,17 @@ impl Service for AppleMusic {
 
     fn add(&mut self, playlist: &str, songs: &[String]) -> Result<Added, Msg> {
         let list = playlist.to_string();
+        if songs.iter().any(|id| is_from_shop(id)) {
+            // Its present name, because the web has other numbers. Also here two can have the same.
+            let lists = self.playlists()?;
+            let name = lists.iter().find(|p| p.id == list && p.writable);
+            let name = &name.ok_or_else(|| Msg::new("apple.gone"))?.title;
+            if lists.iter().filter(|p| p.title == *name).count() > 1 {
+                return Err(Msg::new("apple.web_twice").with("name", name));
+            }
+            let shop = self.shop.as_mut().ok_or_else(|| Msg::new("apple.web_out"))?;
+            return shop.add(name, songs);
+        }
         let lists = self.ask(ADD, &numbers(std::iter::once(&list).chain(songs))?)?;
         let [done, gone, code, refused] = &lists[..] else { return Err(odd()) };
         let asked = |l: &Vec<String>| l.iter().filter(|i| songs.contains(i)).cloned().collect();
@@ -283,6 +317,7 @@ impl Service for AppleMusic {
             done: asked(done),
             gone: asked(gone),
             refused: asked(refused),
+            there: vec![],
             error: (code != "0").then(|| problem(&code)),
         })
     }
@@ -295,7 +330,18 @@ impl Service for AppleMusic {
 
     /// Looking again costs nothing, and the library grows.
     fn look_again_after(&self) -> Duration {
+        if self.shop.is_some() {
+            return Duration::from_secs(7 * 24 * 3600);
+        }
         Duration::ZERO
+    }
+
+    fn reach(&self) -> u32 {
+        u32::from(self.shop.is_some())
+    }
+
+    fn comes_later(&self, id: &str) -> bool {
+        is_from_shop(id)
     }
 }
 
@@ -383,5 +429,29 @@ mod tests {
         let lists = format!("{A}\u{1e}Mine\u{1e}false\u{1f}{B}\u{1e}Best of\u{1e}true\u{1f}\n");
         let lists = music(dir.path(), &lists, 0).playlists().unwrap();
         assert_eq!(lists.iter().map(|p| p.writable).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn what_is_not_in_the_library_comes_from_the_shop() {
+        use crate::shop::tests::{playlists, shop, songs, storefront, EMPTY};
+        let dir = tempfile::tempdir().unwrap();
+        let library = format!("1\u{1f}{A}\u{1f}One\u{1f}Band\u{1f}\u{1f}200\u{1f}\n");
+        let (web, made) = shop(vec![storefront(), songs(&[("22", "Two", "Band", 180)])]);
+        let mut app = music(dir.path(), &library, 0).and_shop(Some(web));
+        let want = |title: &str, s| crate::songs::tests::song("x", title, "Band", s);
+        // In the library: then nothing is asked of the web.
+        assert_eq!(app.like(&want("One", 200)).unwrap()[0].id, A);
+        assert!(made.asked.lock().unwrap().is_empty());
+        assert_eq!(app.like(&want("Two", 180)).unwrap()[0].id, "c.22");
+
+        // By the name that the playlist has in the Music app.
+        let lists = format!("{A}\u{1e}Run\u{1e}false\u{1f}{B}\u{1e}Twice\u{1e}false\u{1f}{C}\u{1e}Twice\u{1e}false\u{1f}\n", C = "00000000000000CC");
+        let added = ("POST", 204, serde_json::Value::Null);
+        let (web, _) = shop(vec![playlists(&[("p.a1", "Run", true)]), EMPTY, added]);
+        let mut app = music(dir.path(), &lists, 0).and_shop(Some(web));
+        assert_eq!(app.add(A, &["c.22".into()]).unwrap().done, ["c.22"]);
+        assert_eq!(app.add(B, &["c.22".into()]).unwrap_err().key, "apple.web_twice");
+        app = app.and_shop(None);
+        assert_eq!(app.add(A, &["c.22".into()]).unwrap_err().key, "apple.web_out");
     }
 }

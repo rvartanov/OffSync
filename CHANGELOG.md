@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A rule to Apple Music can add songs that are not in your library. Sign in to Apple Music under Services for that. It goes
+  through the website of Apple and is no official connection.
+
 ## 0.1.0-beta.5 (25-12-2026)
 
 - What did not work is shown more quietly: a small coloured symbol, in the size of the lines beside it.

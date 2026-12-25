@@ -87,7 +87,7 @@ After that:
 ## Between Apple Music and YouTube Music
 
 On a Mac, Services keeps a playlist of one service the same on the other. OffSync uses the Music app of
-the Mac for this, so it needs no extra account. On Linux this part does not work, and says so.
+the Mac for this. For songs that are not in your library, sign in to Apple Music there. On Linux this part does not work, and says so.
 
 1. **Make a rule:** choose the playlist that leads and the playlist that follows, or let OffSync make a
    new one (on YouTube only you can see it). macOS asks once whether OffSync may use the Music app.
@@ -109,9 +109,12 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
 - Songs that you take out of the second playlist yourself are not put back.
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and
   the rule says why.
-- To Apple Music, OffSync can only add songs that are already in your library: the Music app offers no
-  way to add others. "Search in Apple Music" in the rule opens the song there. Add it to your library and
-  OffSync takes it along the next time.
+- To Apple Music, the Music app can only add songs that are already in your library. With a sign-in at Apple Music
+  (under Services, in a window of Apple) OffSync also looks in everything that Apple has, in your country, and adds
+  what it finds through the website. You need a subscription, and "Sync Library" on in the Music app. The song reaches
+  your Mac a little later. This is no official connection: Apple does not offer one for free and its terms may not allow it,
+  so using it is your own choice. When it stops working, songs from your library still go.
+- That route finds the playlist by its name. If two of your playlists have that name, OffSync adds nothing there and says so.
 
 ## What it removes, and what it leaves alone
 

@@ -11,6 +11,11 @@ differs.
   only, so during a download there is a file, one for each download that runs, that only the user can read, in the app's own folder; it
   is removed after the download, when OffSync closes, or at the next start if the app was broken off. Anyone who can use
   the user's account on the computer can use the sign-in, as with a browser. "Sign out" removes it.
+- **Sign-in at Apple Music** is optional and in the same place in the keychain. OffSync keeps one cookie of the web
+  player, `media-user-token`. It goes only to `amp-api.music.apple.com`, never to YouTube or to the downloader, and
+  the client that carries it follows no redirects. With it, OffSync reads the names and songs of your playlists and adds
+  songs to the playlist of a rule. The web player's own public key is read from its page each time and not kept.
+  Signing out at one service leaves the other.
 - **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
   cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
 - **Signature (macOS).** Without a certificate each build is another app to macOS. `make-signing-key.sh`
@@ -19,11 +24,12 @@ differs.
   keychain asks once for each new version, because it also remembers the exact build.
 - **Traffic.** OffSync talks to YouTube, and to GitHub to look for new versions, once a day unless that is switched off. For a rule between Apple
   Music and YouTube Music it searches YouTube for the titles and artists of that playlist, without
-  your sign-in unless that finds nothing, and changes the playlist that you chose there. "Search in
+  your sign-in unless that finds nothing, and changes the playlist that you chose there. When you are signed in
+  at Apple Music, it searches there too for titles and artists that are not in your library, without the sign-in. "Search in
   Apple Music" opens the page of Apple with the title and artist of that song, only when you press it.
   Nothing goes anywhere else, and there are no statistics.
 - **The log** holds names of playlists and tracks, never cookies or the numbers of devices.
-- **The sign-in window** shows YouTube and cannot call the functions of the app. The app's own page
+- **The sign-in windows** show YouTube or Apple Music and cannot call the functions of the app. The app's own page
   loads nothing from outside.
 - **Files.** Names from YouTube are cleaned before they become file names, and programs get them as
   separate arguments, never through a shell. OffSync writes only to the chosen folders and paired

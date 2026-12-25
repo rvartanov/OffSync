@@ -489,7 +489,7 @@ test('the first page speaks of the keychain only while it waits, and the setting
   const question = page.getByText('Waarom vraagt OffSync om de sleutelhanger?');
   assert.equal(await question.isVisible(), false);
   await go(page, 'settings');
-  const why = page.getByText('OffSync bewaart je YouTube-login in de sleutelhanger');
+  const why = page.getByText('OffSync bewaart je login bij YouTube');
   assert.equal(await why.isVisible(), false);
   await question.click();
   assert.equal(await why.isVisible(), true);
@@ -890,3 +890,19 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
     await page.close();
   });
 }
+
+test('signed in at Apple Music, a rule looks further than the library', async () => {
+  const page = await open();
+  await go(page, 'services');
+  const box = page.locator('#apple-card');
+  await box.getByText('Niet ingelogd bij Apple Music').waitFor();
+  await box.getByRole('button', { name: 'Inloggen' }).click();
+  assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'open_apple_login')));
+  await page.evaluate(() => { window.state.apple_in = true; });
+  await box.getByText('Ingelogd bij Apple Music', { exact: true }).waitFor();
+  assert.equal(await page.locator('#apple-login').isVisible(), false);
+  await box.getByRole('button', { name: 'Uitloggen' }).click();
+  assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'apple_logout')));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
