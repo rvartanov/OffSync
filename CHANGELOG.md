@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Songs download beside each other, five at once. Settings has the number, from 1 to 10.
+
 ## 0.1.0-beta.3 (25-12-2026)
 
 - The app explains why it uses the keychain, and says so when it waits for your password.

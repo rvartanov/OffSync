@@ -190,7 +190,7 @@ impl Session {
     pub fn lend(&self) -> io::Result<LentCookies<'_>> {
         let file = self.private_file("cookies")?;
         write_private(&file, cookie_file(&self.cookies()).as_bytes())?;
-        Ok(LentCookies { session: self, file, before: self.cookies() })
+        Ok(LentCookies { session: self, file, before: self.cookies(), copies: Mutex::default() })
     }
 
     pub fn private_file(&self, name: &str) -> io::Result<PathBuf> {
@@ -203,6 +203,18 @@ pub struct LentCookies<'a> {
     session: &'a Session,
     pub file: PathBuf,
     before: Vec<Cookie>,
+    copies: Mutex<Vec<PathBuf>>,
+}
+
+impl LentCookies<'_> {
+    /// Its own file for each download that runs beside another, because the downloader writes in it.
+    /// These go when the loan ends.
+    pub fn copy(&self, number: usize) -> io::Result<PathBuf> {
+        let file = self.session.private_file(&format!("cookies-{number}"))?;
+        write_private(&file, &fs::read(&self.file)?)?;
+        self.copies.lock().unwrap_or_else(|e| e.into_inner()).push(file.clone());
+        Ok(file)
+    }
 }
 
 impl Drop for LentCookies<'_> {
@@ -210,6 +222,9 @@ impl Drop for LentCookies<'_> {
         // YouTube renews cookies now and then, and the downloader writes them back.
         let text = fs::read_to_string(&self.file).unwrap_or_default();
         let _ = fs::remove_file(&self.file);
+        for copy in self.copies.get_mut().unwrap_or_else(|e| e.into_inner()) {
+            let _ = fs::remove_file(copy);
+        }
         let written = parse_cookie_file(&text);
         // Only new values of what was lent: the downloader also adds settings of its own.
         let place = |c: &Cookie| {

@@ -133,6 +133,7 @@ impl Config {
             rip_base: self.rip_base,
             paused: self.paused,
             prune_rip: self.prune_rip,
+            downloads: config::Config::default().downloads,
             language: self.language,
             live: self.daily_rip,
             told_background: false,

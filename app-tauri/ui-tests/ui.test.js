@@ -34,7 +34,7 @@ function core() {
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
-    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, language: 'nl', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -597,6 +597,18 @@ test('two quick changes and one of the core are all kept', async () => {
   await page.waitForFunction(() => window.cfg.revision === 9);
   const cfg = await page.evaluate(() => window.cfg);
   assert.deepEqual([cfg.paused, cfg.prune_rip, cfg.language], [true, true, 'en']);
+  await page.close();
+});
+
+test('the number of downloads at once is a choice, with a warning', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  const choice = page.getByRole('combobox', { name: 'Downloads tegelijk' });
+  assert.equal(await choice.inputValue(), '5');
+  assert.equal(await page.getByText('YouTube kan je dan tijdelijk afremmen of blokkeren').isVisible(), true);
+  await choice.selectOption('2');
+  await page.waitForFunction(() => window.cfg.downloads === 2);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 

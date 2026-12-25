@@ -144,6 +144,8 @@ pub struct Config {
     /// Nothing happens by itself: no downloads and no sync.
     pub paused: bool,
     pub prune_rip: bool,
+    /// Downloads at the same time; see `at_once`.
+    pub downloads: usize,
     pub language: String,
     /// Look for changes in the playlists and download what is new.
     pub live: bool,
@@ -163,6 +165,7 @@ impl Default for Config {
             rip_base: SYNC_FOLDER.into(),
             paused: false,
             prune_rip: false,
+            downloads: 5,
             language: "nl".into(),
             live: true,
             told_background: false,
@@ -170,6 +173,13 @@ impl Default for Config {
             playlists: vec![],
             links: vec![],
         }
+    }
+}
+
+impl Config {
+    /// Too many at once and YouTube says no to all of them.
+    pub fn at_once(&self) -> usize {
+        self.downloads.clamp(1, 10)
     }
 }
 

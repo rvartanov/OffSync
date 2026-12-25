@@ -130,6 +130,8 @@
   "set.paused": "Automatisch syncen pauzeren",
   "set.folder": "Downloadmap",
   "set.folder_field": "Map voor alle downloads",
+  "set.downloads": "Downloads tegelijk",
+  "set.downloads_hint": "Meer tegelijk gaat sneller, maar YouTube kan je dan tijdelijk afremmen of blokkeren. Mislukken er veel nummers? Kies dan een lager aantal. Een andere keuze geldt vanaf de volgende playlist.",
   "set.prune": "Downloadmap schoon houden: wis nummers die niet (meer) in de playlist staan",
   "set.auto": "Automatisch",
   "set.language": "Taal",

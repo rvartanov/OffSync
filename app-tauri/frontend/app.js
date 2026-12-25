@@ -713,6 +713,7 @@ function renderSettings() {
   if (document.activeElement !== $('base')) $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
+  $('downloads').value = Math.min(10, Math.max(1, cfg.downloads));
 }
 /** What the system has, which the user can also change outside OffSync. */
 async function renderStartup() {
@@ -863,6 +864,10 @@ SWITCHES.forEach((name) => {
     if (!await save((c) => { c[name] = on; })) $(name).checked = !on;
   };
 });
+$('downloads').append(...Array.from({ length: 10 }, (_, i) => el('option', { value: i + 1, textContent: i + 1 })));
+$('downloads').onchange = async () => {
+  if (!await save((c) => { c.downloads = Number($('downloads').value); })) renderSettings();
+};
 $('language').onchange = async () => {
   if (await save((c) => { c.language = $('language').value; })) { renderAll(); await refresh(); }
 };

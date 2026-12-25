@@ -130,6 +130,8 @@
   "set.paused": "Pause automatic sync",
   "set.folder": "Download folder",
   "set.folder_field": "Folder for all downloads",
+  "set.downloads": "Downloads at once",
+  "set.downloads_hint": "More at once is faster, but YouTube can slow you down or block you for a while. Do many songs fail? Then choose a lower number. A new choice counts from the next playlist on.",
   "set.prune": "Keep the download folder clean: delete songs that are not (or no longer) in the playlist",
   "set.auto": "Automatic",
   "set.language": "Language",
