@@ -9,6 +9,7 @@ let cfg = null;
 let status = null;
 let remote = [];
 let remoteNote = null; // a key of the catalogue, or a message from the core
+let fetched = null; // when `remote` was read
 let fetching = false;
 let space = []; // what the rules need: on this computer (no device) and on each device
 
@@ -261,7 +262,17 @@ function ruleChanged() {
   if (!made) { measuring++; $('rule-room').textContent = ''; return; }
   showRoom($('rule-room'), made.next, made.rule.device, made.rule.id);
 }
+const two = (n) => String(n).padStart(2, '0');
+/** The same form as the log. */
+const moment = (d) => `${two(d.getDate())}-${two(d.getMonth() + 1)}-${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+/** Next to the button: are the playlists there, and how old are they? */
+function renderFetched() {
+  const have = fetched ? t('lists.have', { count: remote.length, at: moment(fetched) }) : '';
+  const note = fetching ? t('lists.fetching') : remoteNote ? t('lists.old', { why: t(remoteNote) }) : '';
+  setText($('lists-state'), [have, note].filter(Boolean).join(' · '));
+}
 function renderRemote() {
+  renderFetched();
   const query = $('search').value.trim().toLowerCase();
   // The playlist of a rule stays a choice, also when YouTube does not show it any more.
   const all = picked && !remote.some((p) => p.id === picked.id) ? [{ ...picked, count: null }, ...remote] : remote;
@@ -350,6 +361,7 @@ async function fetchPlaylists() {
   renderRemote();
   try {
     remote = await invoke('fetch_playlists');
+    fetched = new Date();
     remoteNote = null;
   } catch (e) {
     remoteNote = String(e);
@@ -520,7 +532,7 @@ async function refresh() {
     setText($(`job-${name}`), t(`job.${name}`, { text: job.progress }));
     setText($(name), t(job.running ? `act.stop_${name}` : `act.${name}`));
   }
-  setText($('latest'), status.log.length ? status.log[status.log.length - 1] : t('app.ready'));
+  setText($('latest'), status.latest || t('app.ready'));
   setText($('log-text'), status.log.join('\n') || t('log.empty'));
   $('login-light').className = `ds-light ds-light--${status.signed_in ? 'ok' : 'warn'}`;
   setText($('login-text'), t(status.signed_in ? 'login.in' : 'login.no'));
@@ -529,7 +541,7 @@ async function refresh() {
   $('logout').hidden = !status.signed_in;
   $('fetch').hidden = !status.signed_in;
   if (status.signed_in && !wasSignedIn) fetchPlaylists();
-  if (!status.signed_in && wasSignedIn) { remote = []; remoteNote = null; renderRemote(); }
+  if (!status.signed_in && wasSignedIn) { remote = []; fetched = null; remoteNote = null; renderRemote(); }
   wasSignedIn = status.signed_in;
   renderDevices();
   renderRules();

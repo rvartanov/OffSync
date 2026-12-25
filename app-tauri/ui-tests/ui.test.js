@@ -52,7 +52,7 @@ function core() {
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, open: 1, missing: 1, skipped: 0 } },
     download: { running: false, progress: '' }, sync: { running: false, progress: '' },
-    log: ['01-01-2030 10:00  <i>made up</i>'], watch_error: null, broken: [],
+    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [],
     paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: null }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
@@ -85,7 +85,7 @@ function core() {
       w.cfg.playlists = w.cfg.playlists.filter((r) => r.id !== id || r.device !== device);
       return w.cfg;
     },
-    fetch_playlists: () => [{ id: 'PL-1', title: '<b>Calm</b>', count: 12 }, { id: 'PL-2', title: 'Run/Fast', count: 600 }],
+    fetch_playlists: () => { if (w.offline) throw 'Geen verbinding.'; return [{ id: 'PL-1', title: '<b>Calm</b>', count: 12 }, { id: 'PL-2', title: 'Run/Fast', count: 600 }]; },
     list_folders: ({ path: p }) => ({ path: p, parent: '/', folders: [{ name: 'Sub', path: `${p}/Sub`, tracks: 3 }] }),
     service_playlists: ({ service }) => (service === 'apple'
       ? [{ id: 'A1', title: '<i>Run</i>', writable: true }, { id: 'A2', title: 'Smart', writable: false }]
@@ -124,6 +124,30 @@ test('titles from outside stay text', async () => {
   assert.equal(await page.locator('main b, main i, #latest i').count(), 0);
   assert.equal(await page.locator('#rules h3').textContent(), '<b>Calm</b> → PLAYER');
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the number of playlists and the last refresh are next to the button', async () => {
+  const page = await open();
+  const state = page.locator('#lists-state');
+  await state.getByText(/^2 playlists, ververst op \d\d-\d\d-\d{4} \d\d:\d\d$/).waitFor();
+  const before = await state.textContent();
+  // After a failure the list of before is still there, with its own time.
+  await page.evaluate(() => { window.offline = true; });
+  await page.getByRole('button', { name: 'Playlists ophalen' }).click();
+  await state.getByText('Verversen lukte niet: Geen verbinding.').waitFor();
+  assert.ok((await state.textContent()).startsWith(before));
+  await page.evaluate(() => { window.state.signed_in = false; });
+  await page.waitForFunction(() => document.getElementById('lists-state').textContent === '');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the line at the top shows the last message that still holds', async () => {
+  const page = await open();
+  await page.locator('#latest').getByText('made up').waitFor();
+  await page.evaluate(() => { window.state.latest = null; });
+  await page.locator('#latest').getByText('Klaar').waitFor();
   await page.close();
 });
 

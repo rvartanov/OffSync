@@ -2,7 +2,7 @@
 
 use crate::{tray, Shared};
 use offsync_core::apple::AppleMusic;
-use offsync_core::config::{expand_home, Config};
+use offsync_core::config::{expand_home, Config, Device};
 use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
 use offsync_core::i18n::Msg;
@@ -58,6 +58,8 @@ pub struct Status {
     revision: u64,
     #[serde(flatten)]
     view: View,
+    /// The last message that still holds.
+    latest: Option<String>,
     volumes: Vec<Volume>,
     watch: Option<Watch>,
     watch_error: Option<String>,
@@ -82,7 +84,16 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
         let cfg = app.store.load();
         let signed_in = app.session.signed_in();
         let d = app.devices();
+        let connected = |dev: &Device| {
+            if dev.kind == "mtp" {
+                d.watch.as_ref().is_some_and(|w| is_paired_watch(dev, w))
+            } else {
+                find_volume(dev, &d.volumes).is_some()
+            }
+        };
+        let latest = app.state.latest(&cfg, &connected);
         Status {
+            latest: latest.map(|(at, m)| format!("{at}  {}", m.text(&cfg.language))),
             signed_in,
             apple: AppleMusic::default().is_there(),
             links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
@@ -91,14 +102,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             paired: cfg
                 .devices
                 .iter()
-                .map(|dev| {
-                    let connected = if dev.kind == "mtp" {
-                        d.watch.as_ref().is_some_and(|w| is_paired_watch(dev, w))
-                    } else {
-                        find_volume(dev, &d.volumes).is_some()
-                    };
-                    Paired { connected, room: app.known.room(&dev.key()) }
-                })
+                .map(|dev| Paired { connected: connected(dev), room: app.known.room(&dev.key()) })
                 .collect(),
             volumes: d.volumes.clone(),
             watch: d.watch.clone(),

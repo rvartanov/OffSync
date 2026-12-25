@@ -14,7 +14,8 @@ of MegaVibe, and not affiliated with YouTube or Google.
    computer. macOS can ask whether OffSync may use the keychain; choose "Always allow". Does Google
    refuse the window? Then use Settings, "Take over the sign-in from Chrome".
 2. **Pair the device** (Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
-   only writes to a paired device, recognised by its own number. Each device has its own bitrate, and
+   only writes to a paired device, recognised by its own number. On a Mac, only external and removable
+   disks count, never a volume of macOS itself. Each device has its own bitrate, and
    switches for "Sync when connected" and, for a player, "Eject after the sync".
 3. **Make a rule** (Playlists): choose a playlist and, if you like, a device or only the first tracks.
    Without a device OffSync keeps the playlist up to date in its folder on the computer.
