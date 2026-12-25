@@ -735,7 +735,14 @@ let refreshing = false;
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
-  try { status = await invoke('get_status'); } catch { return; } finally { refreshing = false; }
+  // The first answer waits for the keychain, and so for the user when macOS asks for the password.
+  const waits = status ? 0 : setTimeout(() => {
+    $('keychain-waits').hidden = false;
+    setText($('keychain-waits'), t('keychain.waits'));
+    $('keychain').open = true;
+  }, 3000);
+  try { status = await invoke('get_status'); } catch { return; } finally { refreshing = false; clearTimeout(waits); }
+  if (!$('keychain-waits').hidden) { $('keychain-waits').hidden = true; $('keychain').open = false; }
   if (status.revision !== cfg.revision) {
     // Changed elsewhere, for example paused at the icon.
     const now = await ask('get_config');

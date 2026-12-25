@@ -4,6 +4,8 @@
 
 ## 0.1.0-beta.3 (25-12-2026)
 
+- The app explains why it uses the keychain, and says so when it waits for your password.
+- The log says why a rule between music services cannot be updated.
 - "Eject" is also at the connected player at the bottom of the other pages.
 
 ## 0.1.0-beta.2 (25-12-2026)
