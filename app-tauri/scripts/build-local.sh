@@ -67,6 +67,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>OffSync uses the Music app to keep your playlists the same between Apple Music and YouTube Music.</string>
 </dict></plist>
 PLIST
 # Signed for this Mac only; there is no Apple developer certificate.

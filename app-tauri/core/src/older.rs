@@ -137,6 +137,7 @@ impl Config {
             language: self.language,
             live: self.daily_rip,
             told_background: false,
+            links: vec![],
             devices,
             playlists,
         }

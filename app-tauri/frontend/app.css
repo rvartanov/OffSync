@@ -24,3 +24,4 @@ input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(-
 .storage { width: 100%; max-width: calc(var(--content) + 32px); margin: 0 auto; padding: 0 16px; }
 .storage__list { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
 .storage meter { width: 100%; }
+.gap { margin-top: var(--space-3); }

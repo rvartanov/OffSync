@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub enum Task {
     Download,
     Sync,
+    /// Between music services.
+    Link,
 }
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ struct Job {
 struct Shared {
     download: Job,
     sync: Job,
+    link: Job,
     log: Vec<(String, Msg)>,
     /// Why a rule does not work now, by playlist and device. The device is empty when the reason is
     /// the playlist itself.
@@ -42,6 +45,7 @@ impl Shared {
         match task {
             Task::Download => &mut self.download,
             Task::Sync => &mut self.sync,
+            Task::Link => &mut self.link,
         }
     }
 }
@@ -69,6 +73,7 @@ pub struct View {
     pub broken: Vec<Broken>,
     pub download: JobView,
     pub sync: JobView,
+    pub link: JobView,
     pub log: Vec<String>,
 }
 
@@ -133,7 +138,7 @@ impl State {
     /// Stop what OffSync started itself. What the user started goes on.
     pub fn pause(&self) {
         let mut s = self.lock();
-        for task in [Task::Download, Task::Sync] {
+        for task in [Task::Download, Task::Sync, Task::Link] {
             let job = s.job(task);
             job.cancel |= job.automatic;
         }
@@ -167,6 +172,7 @@ impl State {
                 .collect(),
             download: job(&s.download),
             sync: job(&s.sync),
+            link: job(&s.link),
             log: s.log.iter().map(|(t, m)| format!("{t}  {}", m.text(lang))).collect(),
         }
     }
@@ -191,17 +197,20 @@ impl State {
     /// One line for the icon of the app, and whether the user has to look at something.
     pub fn summary(&self, cfg: &Config, signed_in: bool) -> (Msg, bool) {
         let rules: Vec<_> = cfg.playlists.iter().filter(|r| r.enabled).collect();
-        if !signed_in && !rules.is_empty() {
+        let links: Vec<_> = cfg.links.iter().filter(|l| l.enabled).collect();
+        if !signed_in && !(rules.is_empty() && links.is_empty()) {
             return (Msg::new("yt.signed_out"), true);
         }
         let s = self.lock();
         let is_broken =
             |id: &str, device: &str| s.broken.contains_key(&(id.to_string(), device.to_string()));
         let broken = rules.iter().filter(|r| is_broken(&r.id, "") || is_broken(&r.id, &r.device));
-        match broken.count() {
+        let links = links.iter().filter(|l| is_broken(&l.id, ""));
+        match broken.count() + links.count() {
             0 if cfg.paused => (Msg::new("sync.paused"), false),
             0 if s.sync.running => (Msg::new("tray.syncing"), false),
             0 if s.download.running => (Msg::new("tray.downloading"), false),
+            0 if s.link.running => (Msg::new("tray.linking"), false),
             0 => (Msg::new("app.ready"), false),
             count => (Msg::new("tray.broken").with("count", count), true),
         }

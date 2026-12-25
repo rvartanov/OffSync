@@ -4,12 +4,15 @@ use crate::{tray, Shared};
 use offsync_core::config::{expand_home, Config};
 use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
+use offsync_core::apple::AppleMusic;
 use offsync_core::i18n::Msg;
 use offsync_core::known::Room;
+use offsync_core::links::{Count, Match, Playlist, Service, Start};
 use offsync_core::mtp::Watch;
 use offsync_core::proc::run;
 use offsync_core::rules::Space;
 use offsync_core::session::{parse_cookie_file, Cookie};
+use offsync_core::songs::Song;
 use offsync_core::state::{Task, View};
 use offsync_core::sync::How;
 use offsync_core::tools::bundled_version;
@@ -60,6 +63,9 @@ pub struct Status {
     watch_error: Option<String>,
     /// For each paired device, in the order of the settings.
     paired: Vec<Paired>,
+    /// Can this computer use Apple Music?
+    apple: bool,
+    links: HashMap<String, Count>,
 }
 
 #[derive(Serialize)]
@@ -78,6 +84,8 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
         let d = app.devices();
         Status {
             signed_in,
+            apple: AppleMusic::default().is_there(),
+            links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
             revision: cfg.revision,
             view: app.state.view(&cfg.language),
             paired: cfg
@@ -120,6 +128,63 @@ pub async fn fetch_playlists(app: State<'_, Shared>) -> Result<Vec<RemotePlaylis
         library(&mut Web::new(&app.session, &lang)).map_err(|m| m.text(&lang))
     })
     .await?
+}
+
+/// Ask a music service something for the page.
+async fn ask_service<T: Send + 'static>(
+    app: State<'_, Shared>,
+    service: String,
+    work: impl FnOnce(&mut dyn Service) -> Result<T, Msg> + Send + 'static,
+) -> Result<T, String> {
+    background(&app, move |app| {
+        let answer = app.with_service(&service, work).ok_or("error.generic")?;
+        answer.map_err(|m| m.text(&app.lang()))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn service_playlists(
+    app: State<'_, Shared>,
+    service: String,
+) -> Result<Vec<Playlist>, String> {
+    ask_service(app, service, |s| s.playlists()).await
+}
+
+#[tauri::command]
+pub async fn link_search(
+    app: State<'_, Shared>,
+    service: String,
+    text: String,
+) -> Result<Vec<Song>, String> {
+    ask_service(app, service, move |s| s.search(&text)).await
+}
+
+#[tauri::command]
+pub async fn link_matches(app: State<'_, Shared>, id: String) -> Result<Vec<Match>, String> {
+    background(&app, move |app| app.links.matches(&id)).await
+}
+
+/// The user's own choice for one song. Nothing: do not bring it over.
+#[tauri::command]
+pub async fn link_choose(
+    app: State<'_, Shared>,
+    id: String,
+    song: String,
+    pick: Option<Song>,
+) -> Result<(), String> {
+    background(&app, move |app| {
+        app.links.choose(&app.state, &id, &song, pick).map_err(|m| m.text(&app.lang()))
+    })
+    .await?
+}
+
+/// `apply`: the user agreed with the songs. Without it OffSync only looks them up.
+#[tauri::command]
+pub fn link_run(app: State<Shared>, id: String, apply: bool) {
+    let app = app.inner().clone();
+    let start = if apply { Start::Apply } else { Start::Look };
+    std::thread::spawn(move || app.link(&id, start));
 }
 
 #[derive(Serialize)]
@@ -298,7 +363,11 @@ pub fn start(app: State<Shared>, task: String) {
 
 #[tauri::command]
 pub fn stop(app: State<Shared>, task: String) {
-    app.state.cancel(if task == "download" { Task::Download } else { Task::Sync });
+    app.state.cancel(match task.as_str() {
+        "download" => Task::Download,
+        "link" => Task::Link,
+        _ => Task::Sync,
+    });
 }
 
 /// Keep a sign-in and say how that went.

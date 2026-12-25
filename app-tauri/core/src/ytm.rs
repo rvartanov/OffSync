@@ -4,7 +4,9 @@
 
 use crate::files::sanitize;
 use crate::i18n::Msg;
+use crate::links::{Item, Listing};
 use crate::session::Session;
+use crate::songs::Song;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -40,8 +42,13 @@ impl Track {
 
 /// Asks YouTube Music one question; a test answers with made-up data.
 pub trait Browse {
-    fn browse(&mut self, body: Value) -> Result<Value, Msg>;
+    fn ask(&mut self, what: &str, body: Value) -> Result<Value, Msg>;
+    fn browse(&mut self, body: Value) -> Result<Value, Msg> {
+        self.ask("browse", body)
+    }
 }
+
+const EDIT: &str = "browse/edit_playlist";
 
 /// An id from YouTube becomes part of a file name and an address.
 pub fn is_id(id: &str) -> bool {
@@ -102,7 +109,7 @@ impl<'a> Web<'a> {
 }
 
 impl Browse for Web<'_> {
-    fn browse(&mut self, mut body: Value) -> Result<Value, Msg> {
+    fn ask(&mut self, what: &str, mut body: Value) -> Result<Value, Msg> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let Some(auth) = self.session.authorization(now) else {
             return Err(Msg::new("yt.signed_out"));
@@ -110,8 +117,7 @@ impl Browse for Web<'_> {
         let client = self.client()?;
         body["context"] = json!({"client": {"clientName": "WEB_REMIX",
             "clientVersion": self.version, "hl": self.lang}});
-        let mut url =
-            String::from("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false");
+        let mut url = format!("https://music.youtube.com/youtubei/v1/{what}?prettyPrint=false");
         if !self.key.is_empty() {
             url.push_str(&format!("&key={}", self.key));
         }
@@ -128,6 +134,8 @@ impl Browse for Web<'_> {
             .map_err(|_| Msg::new("yt.offline"))?;
         match resp.status().as_u16() {
             200 => resp.json().map_err(|_| Msg::new("yt.unexpected")),
+            // Not the user's own playlist.
+            403 if what == EDIT => Err(Msg::new("yt.not_changed")),
             401 | 403 => Err(Msg::new("yt.expired")),
             code => Err(Msg::new("yt.http").with("code", code)),
         }
@@ -281,13 +289,125 @@ pub struct Songs {
     pub unplayable: Vec<Track>,
 }
 
+/// "3:45" or "1:02:03".
+fn length(text: &str) -> Option<u32> {
+    let parts: Vec<u32> = text.trim().split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let sum = parts.iter().try_fold(0u32, |sum, p| sum.checked_mul(60)?.checked_add(*p))?;
+    (2..=3).contains(&parts.len()).then_some(sum)
+}
+
+/// The songs with everything that helps to find them at another service.
+pub fn listing(web: &mut dyn Browse, playlist: &str) -> Result<Listing, Msg> {
+    let mut out = Listing::default();
+    for (track, row) in rows(web, playlist)? {
+        let item = &row["musicResponsiveListItemRenderer"];
+        let time = item.pointer("/fixedColumns/0/musicResponsiveListItemFixedColumnRenderer/text");
+        let song = Song {
+            id: track.video_id,
+            title: track.title,
+            artist: track.artist,
+            album: columns(item).get(2).cloned().unwrap_or_default(),
+            seconds: length(&runs(time)),
+        };
+        let handle = item.pointer("/playlistItemData/playlistSetVideoId").and_then(Value::as_str);
+        if song.id.is_empty() {
+            out.unplayable.push(song);
+        } else {
+            out.items.push(Item { handle: handle.unwrap_or_default().into(), song });
+        }
+    }
+    Ok(out)
+}
+
+pub fn search(web: &mut dyn Browse, text: &str) -> Result<Vec<Song>, Msg> {
+    // Only songs, as the web page asks when "Songs" is chosen.
+    let body = json!({"query": text, "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"});
+    let root = web.ask("search", body)?;
+    if root.get("contents").is_none() {
+        return Err(Msg::new("yt.unexpected"));
+    }
+    let mut found = Vec::new();
+    walk(&root, &mut |node| {
+        let Some(track) = song(node).filter(|t| !t.video_id.is_empty()) else {
+            return;
+        };
+        // "Artist • Album • 3:45"
+        let about = columns(&node["musicResponsiveListItemRenderer"]).into_iter().nth(1);
+        let about = about.unwrap_or_default();
+        let parts: Vec<&str> = about.split(" • ").collect();
+        found.push(Song {
+            id: track.video_id,
+            title: track.title,
+            artist: track.artist,
+            album: if parts.len() > 2 { parts[1].into() } else { String::new() },
+            seconds: parts.last().and_then(|p| length(p)),
+        });
+    });
+    Ok(found)
+}
+
+/// Make a playlist that only the user sees.
+pub fn create(web: &mut dyn Browse, name: &str) -> Result<String, Msg> {
+    let body = json!({"title": name, "description": "", "privacyStatus": "PRIVATE"});
+    let answer = web.ask("playlist/create", body)?;
+    let id = answer.get("playlistId").and_then(Value::as_str).filter(|i| is_id(i));
+    id.map(String::from).ok_or_else(|| Msg::new("yt.not_changed"))
+}
+
+fn edit(web: &mut dyn Browse, playlist: &str, actions: Vec<Value>) -> Result<(), Msg> {
+    let answer = web.ask(EDIT, json!({"playlistId": playlist, "actions": actions}))?;
+    match answer.get("status").and_then(Value::as_str) {
+        Some("STATUS_SUCCEEDED") => Ok(()),
+        _ => Err(Msg::new("yt.not_changed")),
+    }
+}
+
+pub fn add(web: &mut dyn Browse, playlist: &str, songs: &[String]) -> Result<(), Msg> {
+    if !is_id(playlist) || !songs.iter().all(|s| is_id(s)) {
+        return Err(Msg::new("yt.unexpected"));
+    }
+    let actions = songs.iter().map(|s| {
+        json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": s,
+            "dedupeOption": "DEDUPE_OPTION_SKIP"})
+    });
+    edit(web, playlist, actions.collect())
+}
+
+/// By its place in the list, so that another copy of the same song stays.
+pub fn remove(web: &mut dyn Browse, playlist: &str, items: &[Item]) -> Result<(), Msg> {
+    if !is_id(playlist) || !items.iter().all(|i| is_id(&i.handle) && is_id(&i.song.id)) {
+        return Err(Msg::new("yt.unexpected"));
+    }
+    let actions = items.iter().map(|i| {
+        json!({"action": "ACTION_REMOVE_VIDEO", "setVideoId": i.handle,
+            "removedVideoId": i.song.id})
+    });
+    edit(web, playlist, actions.collect())
+}
+
 /// All songs of a playlist, or an error. Never a part of it: what is missing here would be removed
 /// from the player.
 pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Songs, Msg> {
+    let mut out = Songs::default();
+    for (t, _) in rows(web, playlist)? {
+        if t.video_id.is_empty() {
+            out.unplayable.push(t);
+        } else {
+            out.tracks.push(t);
+        }
+    }
+    if out.tracks.is_empty() {
+        return Err(Msg::new("yt.empty"));
+    }
+    Ok(out)
+}
+
+/// All rows of a playlist, each song once, or an error. Can be empty.
+fn rows(web: &mut dyn Browse, playlist: &str) -> Result<Vec<(Track, Value)>, Msg> {
     if !is_id(playlist) {
         return Err(Msg::new("yt.unexpected"));
     }
-    let mut out = Songs::default();
+    let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut asked = HashSet::new();
     let mut unreadable = false;
@@ -299,16 +419,13 @@ pub fn tracks(web: &mut dyn Browse, playlist: &str) -> Result<Songs, Msg> {
             if let Some(t) = song(node) {
                 if t.title.is_empty() {
                     unreadable = true;
-                } else if t.video_id.is_empty() {
-                    out.unplayable.push(t);
-                } else if seen.insert(t.video_id.clone()) {
-                    out.tracks.push(t);
+                } else if t.video_id.is_empty() || seen.insert(t.video_id.clone()) {
+                    out.push((t, node.clone()));
                 }
             }
         });
         match next_page(list) {
             None if unreadable || has_unknown_rest(list) => return Err(Msg::new("yt.incomplete")),
-            None if out.tracks.is_empty() => return Err(Msg::new("yt.empty")),
             None => return Ok(out),
             Some(t) if !asked.insert(t.clone()) => return Err(Msg::new("yt.incomplete")),
             Some(t) => body = json!({"continuation": t}),
@@ -323,7 +440,7 @@ pub mod tests {
 
     pub struct Pages(pub Vec<Result<Value, Msg>>);
     impl Browse for Pages {
-        fn browse(&mut self, _: Value) -> Result<Value, Msg> {
+        fn ask(&mut self, _: &str, _: Value) -> Result<Value, Msg> {
             self.0.remove(0)
         }
     }
@@ -386,6 +503,42 @@ pub mod tests {
         ]))]);
         let got = tracks(&mut web, "PL-made-up").unwrap();
         assert_eq!((got.tracks.len(), got.unplayable[0].title.as_str()), (1, "Bad"));
+    }
+
+    #[test]
+    fn a_search_gives_songs_with_their_length() {
+        let shelf =
+            |rows: Vec<Value>| json!({"contents": [{"musicShelfRenderer": {"contents": rows}}]});
+        let mut web = Pages(vec![
+            Ok(shelf(vec![
+                item("video-0001", "One", "Band A en B • Album • 1:02:03"),
+                item("video-0002", "Two", "Band A • 3:45"),
+                item("../x", "Bad", "Band"),
+            ])),
+            Ok(shelf(vec![])),
+            Ok(json!({"other": 1})),
+        ]);
+        let got = search(&mut web, "x").unwrap();
+        assert_eq!(got.iter().map(|s| s.seconds).collect::<Vec<_>>(), [Some(3723), Some(225)]);
+        assert_eq!((got[0].artist.as_str(), got[0].album.as_str()), ("Band A en B", "Album"));
+        assert!(search(&mut web, "x").unwrap().is_empty());
+        assert_eq!(search(&mut web, "x").unwrap_err().key, "yt.unexpected");
+    }
+
+    #[test]
+    fn a_change_counts_only_when_youtube_says_so() {
+        let mut web = Pages(vec![
+            Ok(json!({"status": "STATUS_SUCCEEDED"})),
+            Ok(json!({"status": "STATUS_FAILED"})),
+            Ok(json!({"playlistId": "PL-new"})),
+        ]);
+        let songs = ["video-0001".to_string()];
+        add(&mut web, "PL-a", &songs).unwrap();
+        assert!(add(&mut web, "PL-a", &songs).is_err());
+        assert!(add(&mut web, "PL-a", &["../x".to_string()]).is_err());
+        assert_eq!(create(&mut web, "New").unwrap(), "PL-new");
+        let nowhere = Item { handle: String::new(), song: Song::default() };
+        assert!(remove(&mut web, "PL-a", &[nowhere]).is_err());
     }
 
     #[test]
