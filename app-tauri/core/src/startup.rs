@@ -60,13 +60,12 @@ impl Startup {
         }
         if !self.mac {
             // No script here: desktops do not agree on how these signs are written.
-            if program.contains(['"', '`', '$', '\\']) {
+            if program.contains(['"', '`', '$', '\\', '%']) {
                 return None;
             }
-            let exec = program.replace('%', "%%");
             return Some(format!(
                 "[Desktop Entry]\nType=Application\nName=OffSync\nTryExec={program}\n\
-                 Exec=\"{exec}\" {BACKGROUND}\nTerminal=false\n"
+                 Exec=\"{program}\" {BACKGROUND}\nTerminal=false\n"
             ));
         }
         let args = ["/bin/sh", "-c", SCRIPT, "offsync", program, file];
@@ -208,9 +207,8 @@ mod tests {
     #[test]
     fn a_path_is_written_as_text_in_both_files() {
         let on = |p: &str| Startup::on(false, Path::new("/h"), Path::new("/c"), p.into()).content();
-        assert!(on("/a b/5%")
-            .unwrap()
-            .contains("TryExec=/a b/5%\nExec=\"/a b/5%%\" --background\n"));
+        assert!(on("/a b").unwrap().contains("TryExec=/a b\nExec=\"/a b\" --background\n"));
+        assert!(on("/5%").is_none());
         assert!(on("/a$b").is_none() && on("/a\"b").is_none());
         let mac = Startup::on(true, Path::new("/h"), Path::new("/c"), "/A <&> B/OffSync".into());
         assert!(mac.content().unwrap().contains("<string>/A &lt;&amp;&gt; B/OffSync</string>"));

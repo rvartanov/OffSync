@@ -1,7 +1,7 @@
 //! Run a bundled program: no shell, with a time limit, and stoppable.
 
 use rustix::process::{kill_process_group, Pid, Signal};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -26,7 +26,8 @@ pub fn run_until(
     limit: Duration,
     cancelled: &dyn Fn() -> bool,
 ) -> Output {
-    let spawned = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(args)
         .env("LANG", "en_US.UTF-8")
         .env("DENO_NO_UPDATE_CHECK", "1")
@@ -34,8 +35,16 @@ pub fn run_until(
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
+        .stderr(Stdio::piped());
+    let mut spawned = command.spawn();
+    // A program that was written a moment ago can still be open for writing somewhere.
+    for _ in 0..20 {
+        if !matches!(&spawned, Err(e) if e.kind() == ErrorKind::ExecutableFileBusy) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+        spawned = command.spawn();
+    }
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => return Output { err: e.to_string(), ..Output::default() },
@@ -85,6 +94,23 @@ pub fn run_until(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_is_still_being_written_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("tool");
+        std::fs::write(&exe, "#!/bin/sh\necho ok\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = std::fs::OpenOptions::new().append(true).open(&exe).unwrap();
+        assert_eq!(Command::new(&exe).spawn().unwrap_err().kind(), ErrorKind::ExecutableFileBusy);
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            drop(open);
+        });
+        assert_eq!(run(&exe, &[], Duration::from_secs(10)).out, "ok\n");
+        writer.join().unwrap();
+    }
 
     #[test]
     fn a_program_that_hangs_is_stopped() {
