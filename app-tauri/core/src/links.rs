@@ -43,6 +43,8 @@ pub struct Added {
     pub done: Vec<String>,
     /// No longer at the service.
     pub gone: Vec<String>,
+    /// The service does not take these; the others are fine.
+    pub refused: Vec<String>,
     pub error: Option<Msg>,
 }
 
@@ -574,11 +576,14 @@ impl Runner<'_> {
             added += got.done.len();
             kept.added.extend(got.done);
             // The songs go one by one, so the first that is missing is the one that went wrong.
-            let refused = |id: &String| !kept.added.contains(id) && !got.gone.contains(id);
+            let refused = |id: &String| {
+                ![&got.gone, &got.refused].iter().any(|l| l.contains(id))
+                    && !kept.added.contains(id)
+            };
             let refused = got.error.as_ref().and_then(|_| part.iter().find(|id| refused(id)));
             for m in kept.songs.values_mut() {
                 if let Some(id) = m.pick.as_ref().map(|p| &p.id) {
-                    if refused == Some(id) {
+                    if refused == Some(id) || got.refused.contains(id) {
                         m.refused += 1;
                     } else if kept.added.contains(id) {
                         m.refused = 0;
@@ -638,6 +643,8 @@ mod tests {
         /// Breaks off after this many songs.
         breaks: Option<usize>,
         refuses: Option<&'static str>,
+        /// Not this one, and it goes on with the others.
+        dislikes: Option<&'static str>,
         /// Offered, but gone when it is added.
         empty: Option<&'static str>,
     }
@@ -674,6 +681,10 @@ mod tests {
             self.writes += 1;
             let mut got = Added::default();
             for id in songs {
+                if self.dislikes == Some(id) {
+                    got.refused.push(id.clone());
+                    continue;
+                }
                 if self.breaks == Some(got.done.len()) || self.refuses == Some(id) {
                     got.error = Some(Msg::new("apple.failed"));
                     break;
@@ -833,6 +844,21 @@ mod tests {
         w.memory.put("l1", &kept).unwrap();
         w.run(Start::Automatic);
         assert_eq!(w.ids(), ["y1", "y3"]);
+    }
+
+    #[test]
+    fn a_rule_works_when_the_service_does_not_take_one_song() {
+        let mut w = World::new(false, "T");
+        w.to.shop.push(song("y3", "Three", "Band", 100));
+        w.to.dislikes = Some("y1");
+        for _ in 0..2 {
+            w.run(Start::Automatic);
+            assert_eq!((w.ids(), w.state.broken("l1", "")), (vec!["y3"], None));
+            assert_eq!(w.memory.count("l1").missing, 1);
+        }
+        w.to.dislikes = None;
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.memory.count("l1").missing), (vec!["y3", "y1"], 0));
     }
 
     #[test]

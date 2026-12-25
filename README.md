@@ -51,6 +51,8 @@ After that:
   connected is off until you switch it on.
 - When you give a rule another playlist or take a device off it, OffSync asks what to do with the old
   files: delete them or leave them. It deletes only what it put there itself.
+- Songs download beside each other, five at once. "Downloads at once" in Settings changes that, from 1 to 10. With many
+  at once YouTube can slow you down or block you for a while.
 - "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
   keep working.
 - Every rule shows how many songs are downloaded and how many are on each device, with a bar while OffSync

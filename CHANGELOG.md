@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.1.0-beta.4 (25-12-2026)
+
+- A song that the Music app does not take no longer stops the whole rule; that song is named under "Did not work".
 - What went wrong or needs you stands out: a box with a colour and a symbol at the top of the rule, a label for songs
   that did not work, and a mark in the menu that shows on every page.
 - Songs download beside each other, five at once. Settings has the number, from 1 to 10.
