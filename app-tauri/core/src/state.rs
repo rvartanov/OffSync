@@ -3,7 +3,7 @@
 use crate::config::{Config, Device};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -52,6 +52,8 @@ impl Shared {
 
 pub struct State {
     shared: Mutex<Shared>,
+    /// Devices that were synced while songs were still being downloaded.
+    unfinished: Mutex<BTreeSet<String>>,
     log_file: PathBuf,
 }
 
@@ -85,7 +87,7 @@ const LOG_LIMIT: u64 = 1_000_000;
 
 impl State {
     pub fn new(log_file: PathBuf) -> Self {
-        State { shared: Mutex::default(), log_file }
+        State { shared: Mutex::default(), unfinished: Mutex::default(), log_file }
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -156,6 +158,19 @@ impl State {
 
     pub fn running(&self, task: Task) -> bool {
         self.lock().job(task).running
+    }
+
+    /// This device needs another sync once the download is done. False when that was known already.
+    pub fn sync_again(&self, device: &str) -> bool {
+        self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).insert(device.into())
+    }
+
+    /// The devices to sync again now. None as long as a download is busy.
+    pub fn take_unfinished(&self) -> BTreeSet<String> {
+        if self.running(Task::Download) {
+            return BTreeSet::new();
+        }
+        std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn view(&self, lang: &str) -> View {

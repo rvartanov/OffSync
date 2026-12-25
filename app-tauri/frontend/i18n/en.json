@@ -32,6 +32,7 @@
   "sync.no_device": "No device has been paired yet.",
   "sync.all_off": "No device takes part. Switch on Take part under Devices.",
   "sync.no_rule": "There is no rule yet for a device that takes part. Make one under Playlists.",
+  "sync.more": "{name}: music is still being downloaded. The rest follows by itself after that.",
   "sync.ejected": "{name} was ejected and can be unplugged.",
   "sync.not_ejected": "{name} could not be ejected. Eject it yourself before you unplug it.",
   "sync.stopped": "The sync was stopped.",

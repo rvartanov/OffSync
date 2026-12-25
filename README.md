@@ -30,7 +30,8 @@ After that:
 
 - While OffSync is open it looks at the playlists every 15 minutes, downloads new tracks and brings
   connected devices up to date. "Follow playlists" in Settings switches that off.
-- A paired USB player syncs when you connect it, and is ejected afterwards. For a watch, syncing when
+- A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
+  downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
 - "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
   keep working.

@@ -20,6 +20,7 @@ use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -366,7 +367,9 @@ pub fn start(app: State<Shared>, task: String) {
     let app = app.inner().clone();
     std::thread::spawn(move || match task.as_str() {
         "download" => {
-            app.download(false);
+            if app.download(false) {
+                app.news.store(true, Ordering::Relaxed);
+            }
         }
         "sync" => app.sync(How::All),
         _ => {}

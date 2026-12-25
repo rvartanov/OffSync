@@ -32,6 +32,7 @@
   "sync.no_device": "Er is nog geen apparaat gekoppeld.",
   "sync.all_off": "Geen apparaat doet mee. Zet Meedoen aan bij Apparaten.",
   "sync.no_rule": "Er is nog geen regel voor een apparaat dat meedoet. Maak er een bij Playlists.",
+  "sync.more": "{name}: er wordt nog muziek gedownload. De rest komt er daarna vanzelf op.",
   "sync.ejected": "{name} is uitgeworpen en kan van de kabel.",
   "sync.not_ejected": "{name} kon niet worden uitgeworpen. Doe dat zelf voordat je de kabel lostrekt.",
   "sync.stopped": "De sync is gestopt.",
