@@ -33,9 +33,17 @@ details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .songs li { padding-block: var(--space-1); overflow-wrap: anywhere; }
 .songs summary { line-height: 2; }
 .songs li.ds-icon-item { margin-inline-start: -1.5em; }
-/* A song that did not work: its own colour, next to the symbol and the words. */
-.failed { background: var(--warning-bg); border-inline-start: 4px solid var(--warning); }
-.songs li.failed { margin-block-end: var(--space-1); padding: var(--space-2, .5rem); font-size: var(--type-body, 1rem); }
+/* What did not work: a small symbol with a colour, and further as quiet as the lines beside it. */
+.why { color: var(--muted); }
+.mark { display: inline-flex; vertical-align: middle; gap: var(--space-1); align-items: center; font-size: var(--type-small); color: var(--muted); }
+.mark--warning .ds-i { color: var(--msg-warning); }
+.mark--info .ds-i { color: var(--msg-info); }
+.failed .ds-i { width: 16px; height: 16px; }
+.failed .name { font-weight: inherit; font-size: var(--type-secondary); }
+.failed p { margin: 0 0 var(--space-2); }
+.ds-callout { padding: var(--space-1) var(--space-3); border-width: 0; border-inline-start: 2px solid var(--tone-border); border-radius: 0; background: none; font-size: var(--type-secondary); }
+.ds-callout__title { font-size: inherit; }
+.ds-callout > .ds-i { width: 16px; height: 16px; margin-top: 3px; }
 .ds-card > h3 + .ds-callout { margin-top: var(--space-2); }
 .ds-destinations a { grid-auto-flow: column; }
 .ds-destinations a .ds-i { width: 16px; height: 16px; margin-inline-start: var(--space-1); color: var(--msg-danger); }

@@ -52,7 +52,7 @@ function callout(type, message, title) {
   tell(node, type, message, title);
   return node;
 }
-const chip = (type, text) => el('span', { className: `ds-status ds-status--${type}` }, icon(icons.MESSAGE_TYPES[type].icon, 16), text);
+const mark = (type, text) => el('span', { className: `mark mark--${type}` }, icon(icons.MESSAGE_TYPES[type].icon, 16), text);
 
 const problem = (message) => tell($('problem'), 'danger', message);
 async function ask(command, values) {
@@ -281,13 +281,13 @@ const listed = new Map();
 function songList(rule, missed) {
   const [, , all] = songsOf('', rule.id) || songsOf(rule.parts[0].device, rule.id) || [];
   const title = el('summary', {}, all === undefined ? t('list.title') : t('list.count', { count: all }),
-    ...(missed.length ? [' ', chip('warning', t('missed.count', { count: missed.length }))] : []));
+    ...(missed.length ? [' ', mark('warning', t('missed.count', { count: missed.length }))] : []));
   const wrong = new Set(missed.map((s) => s.name));
   const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${t('list.title')}: ${rule.name}` });
   const none = el('p', { className: 'ds-hint', role: 'status' });
   const show = (songs) => {
     const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning failed' },
-      icon('triangle-alert'), el('span', {}, el('strong', { textContent: s.name }), `: ${s.why}`))),
+      icon('triangle-alert'), el('span', {}, s.name, el('span', { className: 'why', textContent: `: ${s.why}` })))),
       ...songs.filter((s) => s.here || !wrong.has(s.name))
         .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
     list.hidden = !rows.length;

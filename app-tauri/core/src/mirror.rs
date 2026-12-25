@@ -105,7 +105,8 @@ pub fn plan(
             (Some(_), Some(m)) if m.source != 0 => {
                 m.source == w.source_size && (m.bitrate == w.bitrate || !may.convert)
             }
-            (Some(size), _) => w.bitrate == 0 && size == w.source_size,
+            // As it is now, or as it was before it got a cover.
+            (Some(size), _) => w.bitrate == 0 && (size == w.source_size || size == w.estimate),
         };
         if fresh {
             plan.same += 1;
@@ -188,6 +189,18 @@ mod tests {
         let w = [wanted("a.m4a", 5, 0), wanted("b.m4a", 5, 0)];
         let p = plan(&w, &there, &Ours::new(), &[], ALL);
         assert_eq!((p.blocked, p.same, p.found, p.copy.len(), p.remove.len()), (1, 1, 1, 0, 0));
+    }
+
+    #[test]
+    fn a_song_with_a_cover_is_known_also_when_the_list_was_lost() {
+        let covered = Wanted { estimate: 6, ..wanted("a.m4a", 5, 0) };
+        for size in [5, 6] {
+            for ours in [Ours::new(), Ours::from([("a.m4a".into(), made(0, 0, 0))])] {
+                let p =
+                    plan(std::slice::from_ref(&covered), &on(&[("a.m4a", size)]), &ours, &[], ALL);
+                assert_eq!((p.same, p.copy.len(), p.blocked), (1, 0, 0));
+            }
+        }
     }
 
     #[test]

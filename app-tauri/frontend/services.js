@@ -94,13 +94,13 @@ function failure(link, m) {
   if (apple && !m.pick) buttons.push(button(t('fail.open'), () => ask('open_apple_search', { text: [m.song.artist, m.song.title].filter(Boolean).join(' ') }), label('fail.open')));
   buttons.push(button(t('fail.choose'), () => { shownLink = link.id; openPick(m); }, label('fail.choose')));
   return el('li', { className: 'ds-card failed' }, el('div', { className: 'name ds-icon-item ds-icon-item--warning' }, icon('triangle-alert'), el('span', { textContent: songText(m.song) })),
-    el('p', { textContent: t(why, values) }), el('div', { className: 'line' }, ...buttons));
+    el('p', { className: 'ds-hint', textContent: t(why, values) }), el('div', { className: 'line' }, ...buttons));
 }
 function failures(link, count, kind) {
   const other = kind === 'other';
   const list = el('ul', { className: 'plain stack' }, ...(waiting[link.id] || []).filter((m) => isOther(m) === other).map((m) => failure(link, m)));
   const box = el('details', { open: unfolded.has(kind + link.id) },
-    el('summary', {}, chip(other ? 'info' : 'warning', t(`${kind}.title`, { count }))), list);
+    el('summary', {}, mark(other ? 'info' : 'warning', t(`${kind}.title`, { count }))), list);
   if (!other) box.dataset.link = link.id;
   box.ontoggle = () => { if (box.open) unfolded.add(kind + link.id); else unfolded.delete(kind + link.id); };
   return box;

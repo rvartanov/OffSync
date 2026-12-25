@@ -1,20 +1,21 @@
 //! Download what is missing.
 
 use crate::config::{Config, Rule, Store};
-use crate::files::{audio_files, file_name, normalize, same_name_key, sanitize};
+use crate::files::{audio_files, extension, file_name, normalize, same_name_key, sanitize};
 use crate::i18n::Msg;
-use crate::library::{is_song, match_existing, Index};
+use crate::library::{is_song, match_existing, Covered, Index, LOOKS};
 use crate::proc::run_until;
 use crate::session::Session;
 use crate::state::{Running, State, Task};
 use crate::tags::{self, Albums};
 use crate::tools::Env;
+use crate::transcode::rate_and_cover;
 use crate::ytm::{tracks, Browse, Track};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Rip<'a> {
     pub env: &'a Env,
@@ -34,6 +35,9 @@ const TRIES: usize = 3;
 /// The time before another try, in pauses.
 const WAIT: usize = 10;
 const MANY: usize = 20;
+
+/// So many songs that are here already get their cover in one go, so that nothing waits long for it.
+const COVERS: usize = 60;
 
 /// What the downloads that run beside each other share.
 struct Work<'a> {
@@ -177,13 +181,17 @@ impl Rip<'_> {
             let found = {
                 let mut m = music.lock().unwrap_or_else(|e| e.into_inner());
                 let (web, albums) = &mut *m;
-                tags::about(&mut **web, albums, track).map(|a| (web.picture(&a.cover), a))
+                let about = tags::about(&mut **web, albums, track).ok().flatten();
+                about.map(|a| (web.picture(&a.cover), a))
             };
             if let Some((picture, about)) = found {
-                let stop = || running.cancelled();
-                let pictured = picture.is_some();
-                if !tags::write(self.env, &made, &about, picture, &stop) && pictured {
-                    tags::write(self.env, &made, &about, None, &stop);
+                let work = dir.join(&part);
+                let at = (made.as_path(), work.as_path());
+                let put = |p: Option<&[u8]>| {
+                    tags::write(self.env, at, &about, p, &mut |_| true, &|| running.cancelled())
+                };
+                if !put(picture.as_deref()) && picture.is_some() {
+                    put(None);
                 }
             }
         }
@@ -199,6 +207,100 @@ impl Rip<'_> {
             ));
         }
         done.then_some(last).ok_or(failed)
+    }
+
+    /// Give songs that are here already their cover, a few at a time. No device gets them again.
+    fn covers(
+        &self,
+        rule: &Rule,
+        songs: &[Track],
+        dir: &Path,
+        index: &mut Index,
+        (web, albums): (&mut dyn Browse, &mut Albums),
+        running: &Running,
+    ) {
+        let left: Vec<(&Track, String)> = songs
+            .iter()
+            .filter(|t| index.looked.get(&t.video_id).is_none_or(|n| *n < LOOKS))
+            .filter_map(|t| Some((t, index.files.get(&t.video_id)?.clone())))
+            // Only what is OffSync's own, and of the kind that it makes itself.
+            .filter(|(_, name)| index.made.contains(name) && extension(name) == "m4a")
+            .filter(|(_, name)| fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file()))
+            .collect();
+        let mut asked = 0;
+        // Each time from another place, so that a few that never get an answer do not hold up the rest.
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+        let from = time as usize % left.len().max(1);
+        let mut silent: Vec<&str> = vec![];
+        // A device that is being filled goes first, and sees no song change halfway.
+        let syncing = || self.state.running(Task::Sync);
+        for (track, name) in left[from..].iter().chain(&left[..from]) {
+            if asked == COVERS || running.cancelled() || syncing() || !self.wanted(rule) {
+                break;
+            }
+            let file = dir.join(name);
+            let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            let looked = match rate_and_cover(self.env, &file) {
+                None => 1,
+                Some((_, true)) => LOOKS,
+                Some((rate, false)) => {
+                    asked += 1;
+                    running.progress(
+                        Msg::new("rip.cover")
+                            .with("name", &rule.name)
+                            .with("track", track.display()),
+                    );
+                    std::thread::sleep(self.pause);
+                    let Ok(about) = tags::about(web, albums, track) else {
+                        silent.push(&track.video_id);
+                        if silent.len() == 3 {
+                            break;
+                        }
+                        continue;
+                    };
+                    // The others did get an answer, so it was about these.
+                    for id in silent.drain(..) {
+                        *index.looked.entry(id.into()).or_default() += 1;
+                    }
+                    let was = index.covered.get(name).filter(|c| c.now == size).copied();
+                    let was = was.unwrap_or(Covered { size, rate, now: size });
+                    match about.filter(|a| !a.cover.is_empty()) {
+                        None => LOOKS,
+                        Some(about) => match web.picture(&about.cover) {
+                            None => 1,
+                            Some(picture) => {
+                                // Written down first: a break in between does no harm then.
+                                let mut ready = |now| {
+                                    if syncing() {
+                                        return false;
+                                    }
+                                    index.covered.insert(name.clone(), Covered { now, ..was });
+                                    index.save(dir).is_ok()
+                                };
+                                let stop = || running.cancelled();
+                                let at = (file.as_path(), &*dir.join(part_name(track)));
+                                let picture = Some(&picture[..]);
+                                if tags::write(self.env, at, &about, picture, &mut ready, &stop) {
+                                    LOOKS
+                                } else {
+                                    index.covered.insert(name.clone(), was);
+                                    1
+                                }
+                            }
+                        },
+                    }
+                }
+            };
+            // Then it may have been held back.
+            if looked < LOOKS && (running.cancelled() || syncing()) {
+                break;
+            }
+            *index.looked.entry(track.video_id.clone()).or_default() += looked;
+        }
+        if !left.is_empty() {
+            index.covered.retain(|name, _| dir.join(name).is_file());
+            let _ = index.save(dir);
+        }
     }
 
     /// Returns true when the playlist or its downloads changed.
@@ -404,8 +506,12 @@ impl Rip<'_> {
                 std::thread::sleep(self.pause);
             }
         }
-        let Work { fresh, present, came, .. } =
+        let Work { fresh, present, came, mut index, .. } =
             work.into_inner().unwrap_or_else(|e| e.into_inner());
+        if self.quiet && self.env.tool("ffmpeg").is_some() {
+            let (web, mut albums) = music.into_inner().unwrap_or_else(|e| e.into_inner());
+            self.covers(rule, &songs, &dir, &mut index, (web, &mut albums), running);
+        }
         // A song that came in is not missed any more.
         self.state.keep_missed(&rule.id, &|song| ids.contains(song) && !came.contains(song));
         news |= fresh + removed > 0;
@@ -577,6 +683,133 @@ mod tests {
         assert_eq!(fs::read_to_string(&index).unwrap(), before);
         rip.run(&mut page());
         assert!(!music.join("Band - Left.m4a").exists() && music.join("Band - New.m4a").exists());
+    }
+
+    /// Knows every song as one of an album with a cover, except clips.
+    struct Covers(Vec<serde_json::Value>, usize);
+    impl Browse for Covers {
+        fn ask(&mut self, what: &str, body: serde_json::Value) -> Result<serde_json::Value, Msg> {
+            use serde_json::json;
+            let id = body["videoId"].as_str().unwrap_or_default();
+            if what != "next" {
+                let list = !body["browseId"].as_str().unwrap_or_default().starts_with("MPRE");
+                return Ok(if list { first(self.0.clone()) } else { json!({}) });
+            }
+            self.1 += 1;
+            if id.contains("mute") {
+                return Err(Msg::new("yt.offline"));
+            }
+            let album = if id.contains("clip") { "UC-x" } else { "MPREb_x" };
+            Ok(json!({"playlistPanelVideoRenderer": {"videoId": id,
+                "longBylineText": {"runs": [{"text": "Blue",
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": album}}}]},
+                "thumbnail": {"thumbnails": [{"url": "x", "width": 9, "height": 9}]}}}))
+        }
+        fn picture(&mut self, _: &str) -> Option<Vec<u8>> {
+            Some(b"picture".to_vec())
+        }
+    }
+
+    #[test]
+    fn songs_that_are_here_get_their_cover_once_and_no_device_copies_them_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), false);
+        // Says what a file is, or adds to it; the bitrate that it sees grows with the file.
+        let script = "#!/bin/sh\nfor last; do :; done\ncase \"$*\" in *' ipod '*)\n\
+            while [ \"$1\" != -i ]; do shift; done; cat \"$2\" > \"$last\"; echo 'attached pic' >> \"$last\";;\n\
+            *) echo \"bitrate: $((150 + $(wc -c < \"$last\"))) kb/s\" >&2; cat \"$last\" >&2; exit 1;; esac\n";
+        fs::write(env.bins[0].join("ffmpeg"), script).unwrap();
+        fs::set_permissions(env.bins[0].join("ffmpeg"), fs::Permissions::from_mode(0o755)).unwrap();
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        let songs = [("s-new", "New"), ("s-has", "Has"), ("s-clip", "Clip"), ("s-hand", "Hand")];
+        let path = |title: &str| music.join(format!("Band - {title}.m4a"));
+        let mut index = Index::default();
+        for (id, title) in songs {
+            let text = if id == "s-has" { "music with attached pic" } else { "music" };
+            fs::write(path(title), text).unwrap();
+            index.files.insert(id.into(), file_name(&path(title)));
+            // One was put there by the user.
+            if id != "s-hand" {
+                index.made.insert(file_name(&path(title)));
+            }
+        }
+        index.save(&music).unwrap();
+        let files: Vec<_> = songs.iter().map(|(_, title)| path(title)).collect();
+        let goes = || {
+            let all = [320, 130, 96].map(|rate| {
+                crate::transcode::prepare(&env, &Default::default(), &files, rate, &["m4a"])
+            });
+            let same = |w: &crate::mirror::Wanted| (w.name.clone(), w.source_size, w.bitrate);
+            all.map(|list| list.iter().map(same).collect::<Vec<_>>())
+        };
+        let before = goes();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: true,
+            only: None,
+        };
+        let mut web = Covers(songs.map(|(id, title)| item(id, title, "Band")).to_vec(), 0);
+        rip.run(&mut web);
+        assert_eq!(fs::read_to_string(path("New")).unwrap(), "musicattached pic\n");
+        assert_eq!(fs::read_to_string(path("Has")).unwrap(), "music with attached pic");
+        assert_eq!(fs::read_to_string(path("Clip")).unwrap(), "music");
+        assert_eq!(fs::read_to_string(path("Hand")).unwrap(), "music");
+        assert_eq!(goes(), before);
+        assert_eq!(web.1, 2);
+        // The next round asks nothing and changes nothing.
+        let shown = fs::read_to_string(music.join(".shokz-sync-index.json")).unwrap();
+        assert_eq!(rip.run(&mut web), Some(false));
+        assert_eq!((web.1, goes()), (2, before.clone()));
+        assert_eq!(fs::read_to_string(music.join(".shokz-sync-index.json")).unwrap(), shown);
+        // Another file under this name is a new song.
+        fs::write(path("New"), "other music").unwrap();
+        assert_ne!(goes(), before);
+        let hidden = fs::read_dir(&music).unwrap().flatten().count();
+        assert_eq!(hidden, songs.len() + 1);
+    }
+
+    #[test]
+    fn a_cover_waits_for_a_sync_and_a_song_without_an_answer_is_left_in_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), false);
+        let script = "#!/bin/sh\nfor last; do :; done\ncase \"$*\" in *' ipod '*) printf 'music attached pic' > \"$last\";;\n\
+            *) echo 'bitrate: 150 kb/s' >&2; cat \"$last\" >&2; exit 1;; esac\n";
+        fs::write(env.bins[0].join("ffmpeg"), script).unwrap();
+        fs::set_permissions(env.bins[0].join("ffmpeg"), fs::Permissions::from_mode(0o755)).unwrap();
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        let mut index = Index::default();
+        for name in ["One", "Two"] {
+            fs::write(music.join(format!("Band - {name}.m4a")), "music").unwrap();
+            index.made.insert(format!("Band - {name}.m4a"));
+        }
+        index.save(&music).unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: true,
+            only: None,
+        };
+        let songs = vec![item("s-mute", "One", "Band"), item("s-two", "Two", "Band")];
+        let mut web = Covers(songs, 0);
+        let sync = state.start(Task::Sync).unwrap();
+        rip.run(&mut web);
+        assert_eq!(web.1, 0);
+        drop(sync);
+        rip.run(&mut web);
+        let index = Index::load(&music);
+        assert_eq!(index.looked.get("s-two"), Some(&LOOKS));
+        assert!(index.looked.get("s-mute").is_none_or(|n| *n < LOOKS));
+        assert_eq!(fs::read_to_string(music.join("Band - One.m4a")).unwrap(), "music");
+        assert_eq!(index.covered.len(), 1);
     }
 
     #[test]

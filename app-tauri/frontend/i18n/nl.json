@@ -7,6 +7,7 @@
   "yt.no_playlists": "Er zijn geen playlists gevonden. Probeer het opnieuw of log opnieuw in.",
   "yt.empty": "De playlist is leeg.",
   "yt.incomplete": "De playlist kwam niet helemaal binnen.",
+  "rip.cover": "{name}: hoes zoeken voor {track}",
   "rip.progress": "{name}, {at} van {of}: {track}",
   "rip.done": "{name}: {new} gedownload, {present} al aanwezig, {removed} verwijderd, {failed} niet gelukt.",
   "list.title": "Nummers",

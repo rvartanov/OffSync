@@ -55,7 +55,8 @@ Daarna:
 - Nummers downloaden naast elkaar, vijf tegelijk. Met "Downloads tegelijk" in Instellingen kies je 1 tot 10. Bij veel
   tegelijk kan YouTube je tijdelijk afremmen of blokkeren.
 - Nieuwe downloads krijgen de vierkante albumhoes, de albumartiest, het jaar en het tracknummer, als YouTube Music die
-  heeft. Een videoclip heeft geen album en krijgt ze dus niet. Nummers die er al staan blijven zoals ze zijn.
+  heeft. Een videoclip heeft geen album en krijgt ze dus niet. Nummers
+  zonder hoes die OffSync al op de computer heeft, krijgen er stukje bij beetje een. Wat op een apparaat staat, blijft zoals het is.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.
 - Bij elke regel staat hoeveel nummers er gedownload zijn en hoeveel er op elk apparaat staan, met een balk
