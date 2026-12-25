@@ -209,7 +209,7 @@ impl Sync<'_> {
             if let (At::Disk(volume), true, false, true) =
                 (&target.at, device.auto_eject, preview, all_ok)
             {
-                self.state.note(if eject(&volume.path) {
+                self.state.note(if target.disk(volume).is_ok_and(|path| eject(&path)) {
                     Msg::new("sync.ejected").with("name", &device.name)
                 } else {
                     Msg::new("sync.not_ejected").with("name", &device.name)
