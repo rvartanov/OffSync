@@ -2491,6 +2491,7 @@ dependencies = [
  "keyring",
  "offsync-core",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
  "tauri",

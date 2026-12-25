@@ -553,26 +553,33 @@ pub async fn versions(app: State<'_, Shared>) -> Result<Vec<Version>, String> {
     .await
 }
 
+/// The highest version in GitHub's list of releases, a beta too. The list has no promised order.
+fn newest(releases: &serde_json::Value) -> Option<semver::Version> {
+    let tags = releases.as_array()?.iter().filter_map(|r| r.get("tag_name")?.as_str());
+    tags.filter_map(|tag| semver::Version::parse(tag.trim_start_matches('v')).ok()).max()
+}
+
 #[tauri::command]
 pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String> {
     background(&app, |app| {
-        let latest = || -> Option<String> {
+        let latest = || -> Option<semver::Version> {
             let client = reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(20))
                 .https_only(true)
                 .user_agent("OffSync")
                 .build()
                 .ok()?;
-            let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=1";
+            let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=30";
             let answer: serde_json::Value =
                 client.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
-            // The newest, a beta too: `latest` leaves those out.
-            Some(answer.get(0)?.get("tag_name")?.as_str()?.trim_start_matches('v').into())
+            newest(&answer)
         };
         let own = env!("CARGO_PKG_VERSION");
         let mut notes = vec![match latest() {
-            Some(v) if v == own => Msg::new("update.current").with("version", own),
-            Some(v) => Msg::new("update.new").with("version", v),
+            Some(v) if semver::Version::parse(own).is_ok_and(|own| v > own) => {
+                Msg::new("update.new").with("version", v)
+            }
+            Some(_) => Msg::new("update.current").with("version", own),
             None => Msg::new("update.unknown"),
         }];
         // The downloader checks the checksum of its own release before it replaces itself.
@@ -590,4 +597,27 @@ pub async fn check_updates(app: State<'_, Shared>) -> Result<Vec<String>, String
         notes.iter().map(|m| m.text(&lang)).collect()
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest;
+    use serde_json::json;
+
+    #[test]
+    fn the_highest_release_is_the_newest_whatever_the_order() {
+        let of = |tags: &[&str]| {
+            let list: Vec<_> = tags.iter().map(|t| json!({ "tag_name": t })).collect();
+            newest(&json!(list)).map(|v| v.to_string())
+        };
+        assert_eq!(
+            of(&["v0.1.0-beta.1", "v0.1.0-beta.10", "v0.1.0-beta.2"]).unwrap(),
+            "0.1.0-beta.10"
+        );
+        assert_eq!(of(&["v0.1.1", "v0.2.0-beta.1"]).unwrap(), "0.2.0-beta.1");
+        assert_eq!(of(&["v0.1.0-beta.2", "v0.1.0"]).unwrap(), "0.1.0");
+        assert_eq!(of(&["nonsense", "v0.1.0"]).unwrap(), "0.1.0");
+        assert_eq!(of(&[]), None);
+        assert_eq!(newest(&json!({ "message": "Not Found" })), None);
+    }
 }
