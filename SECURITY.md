@@ -14,10 +14,10 @@ differs.
 - **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
   cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
 - **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. For a rule between Apple
-  Music and YouTube Music it searches YouTube for the titles and artists of that playlist, with your
-  sign-in, and changes the playlist that you chose there. "Search in Apple Music" opens the page of Apple
-  with the title and artist of that song, only when you press it. Nothing goes anywhere
-  else, and there are no statistics.
+  Music and YouTube Music it searches YouTube for the titles and artists of that playlist, without
+  your sign-in unless that finds nothing, and changes the playlist that you chose there. "Search in
+  Apple Music" opens the page of Apple with the title and artist of that song, only when you press it.
+  Nothing goes anywhere else, and there are no statistics.
 - **The log** holds names of playlists and tracks, never cookies or the numbers of devices.
 - **The sign-in window** shows YouTube and cannot call the functions of the app. The app's own page
   loads nothing from outside.
