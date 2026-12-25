@@ -166,7 +166,7 @@ test('a rule is made from a playlist and a device, with its size first', async (
   await dialog.getByLabel('Zoeken in playlists').fill('run');
   assert.equal(await dialog.locator('#remote').getByRole('radio').count(), 1);
   await dialog.getByLabel('Run/Fast · 600 nummers').check();
-  await dialog.getByLabel('Apparaat').selectOption('PLAYER');
+  await dialog.getByLabel('PLAYER').check();
   await dialog.getByText('Dat past niet').waitFor();
   await dialog.getByRole('button', { name: 'Opslaan' }).click();
   await page.waitForFunction(() => window.cfg.playlists.length === 2);
@@ -181,7 +181,7 @@ test('a rule can do without a device, get one later and lose it again', async ()
   const dialog = page.locator('#rule');
   const save = dialog.getByRole('button', { name: 'Opslaan' });
   await dialog.getByLabel('Run/Fast · 600 nummers').check();
-  assert.equal(await dialog.getByLabel('Apparaat').inputValue(), '');
+  assert.equal(await dialog.locator('#rule-devices').getByRole('checkbox', { checked: true }).count(), 0);
   await dialog.getByText('Geschat: 1,5 GB op deze computer.').waitFor();
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
@@ -189,14 +189,15 @@ test('a rule can do without a device, get one later and lose it again', async ()
   const change = page.getByRole('button', { name: 'Wijzigen: Run/Fast' });
   const rule = () => page.evaluate(() => window.cfg.playlists[1]);
   await change.click();
-  await dialog.getByLabel('Apparaat').selectOption('PLAYER');
-  await dialog.getByText('Dat past niet').getByText('Op deze computer: 1,5 GB.').waitFor();
+  await dialog.getByLabel('PLAYER').check();
+  await dialog.getByText('Dat past niet').waitFor();
+  await dialog.getByText('Op deze computer: 1,5 GB.').waitFor();
   assert.equal(await dialog.getByText('blijft staan').isVisible(), false);
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → PLAYER' }).waitFor();
   assert.deepEqual([(await rule()).device, (await rule()).rip_dir], ['mass:U-1', 'Run']);
   await change.click();
-  await dialog.getByLabel('Apparaat').selectOption('');
+  await dialog.getByLabel('PLAYER').uncheck();
   await dialog.getByText('blijft staan').waitFor();
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
@@ -219,13 +220,13 @@ test('a device that is not paired any more is not dropped without asking', async
   await page.close();
 });
 
-test('the same playlist goes to a device only once', async () => {
+test('a playlist has one rule, whatever the devices', async () => {
   const page = await open();
   await page.getByRole('button', { name: 'Regel maken' }).click();
   await page.locator('#rule').getByLabel('<b>Calm</b>').check();
-  await page.locator('#rule-device').selectOption('PLAYER');
+  await page.locator('#rule').getByLabel('Garmin Example').check();
   await page.locator('#rule').getByRole('button', { name: 'Opslaan' }).click();
-  await page.getByText('Er is al een regel').waitFor();
+  await page.getByText('is er al een regel').waitFor();
   assert.equal(await page.evaluate(() => window.cfg.playlists.length), 1);
   await page.close();
 });
@@ -239,13 +240,54 @@ test('a changed rule gets a new folder only for another device', async () => {
   await page.waitForFunction(() => !document.getElementById('rule').open);
   assert.equal(await page.evaluate(() => window.cfg.playlists[0].folder), '<b>Calm</b>');
   await change.click();
-  await page.locator('#rule-device').selectOption('Garmin Example');
+  await page.locator('#rule').getByLabel('PLAYER').uncheck();
+  await page.locator('#rule').getByLabel('Garmin Example').check();
   await page.getByText('blijft staan. Wil je dat weg hebben?').waitFor();
   await page.locator('#rule-room').getByText('vrij op Garmin Example').waitFor();
   await save.click();
   await page.waitForFunction(() => window.cfg.playlists[0].device === 'mtp:1');
   const rule = await page.evaluate(() => window.cfg.playlists[0]);
   assert.deepEqual([rule.folder, rule.rip_dir], ['', '<b>Calm</b>']);
+  await page.close();
+});
+
+test('one rule goes to several devices', async () => {
+  const page = await open();
+  await page.getByRole('button', { name: 'Wijzigen: <b>Calm</b>' }).click();
+  const dialog = page.locator('#rule');
+  await dialog.getByLabel('Garmin Example').check();
+  await dialog.locator('#rule-room').getByText('vrij op PLAYER').waitFor();
+  await dialog.locator('#rule-room').getByText('vrij op Garmin Example').waitFor();
+  assert.equal(await dialog.getByText('blijft staan').isVisible(), false);
+  await dialog.getByRole('button', { name: 'Opslaan' }).click();
+  await page.getByRole('heading', { name: '<b>Calm</b> → PLAYER, Garmin Example' }).waitFor();
+  assert.equal(await page.locator('#rules h3').count(), 1);
+  const parts = await page.evaluate(() => window.cfg.playlists.map((r) => [r.id, r.device, r.folder, r.rip_dir]));
+  assert.deepEqual(parts, [['PL-1', 'mass:U-1', '<b>Calm</b>', '<b>Calm</b>'], ['PL-1', 'mtp:1', '', '<b>Calm</b>']]);
+  // What is wrong at one device says which one, and only that one is tried again.
+  await page.evaluate(() => { window.state.broken = [{ id: 'PL-1', device: 'mtp:1', why: 'Vol.' }]; });
+  await page.locator('#rules').getByText('Garmin Example: Vol.').waitFor();
+  await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
+  const calls = (name) => page.evaluate((n) => window.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+  await page.waitForFunction(() => window.calls.some((c) => c[0] === 'repair_rule'));
+  assert.deepEqual(await calls('repair_rule'), [{ id: 'PL-1', devices: ['mtp:1'] }]);
+  // Clearing can fail, so it goes first; then nothing has changed yet.
+  const remove = page.locator('#remove');
+  await page.getByRole('button', { name: 'Verwijderen: <b>Calm</b>' }).click();
+  await remove.getByLabel('bestanden op Garmin Example').check();
+  await remove.getByLabel('downloads').check();
+  await page.evaluate(() => { window.refuse = true; });
+  await remove.getByRole('button', { name: 'Regel verwijderen' }).click();
+  await remove.getByText('Garmin Example: Sluit het apparaat eerst aan.').waitFor();
+  assert.equal(await page.evaluate(() => window.cfg.playlists.length), 2);
+  await page.evaluate(() => { window.refuse = false; });
+  await remove.getByRole('button', { name: 'Regel verwijderen' }).click();
+  await page.getByText('Nog geen regel.').waitFor();
+  assert.deepEqual((await calls('remove_rule')).slice(1), [
+    { id: 'PL-1', device: 'mtp:1', onDevice: true, downloads: false },
+    { id: 'PL-1', device: 'mass:U-1', onDevice: false, downloads: true },
+  ]);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
@@ -258,7 +300,7 @@ test('removing a rule leaves the files unless a box is ticked', async () => {
   assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'remove_rule')), false);
   await page.evaluate(() => { window.refuse = true; });
   await remove.click();
-  await dialog.getByLabel('Verwijder ook de bestanden op het apparaat').check();
+  await dialog.getByLabel('Verwijder ook de bestanden op PLAYER').check();
   await dialog.getByRole('button', { name: 'Regel verwijderen' }).click();
   await dialog.getByRole('alert').getByText('Sluit het apparaat eerst aan.').waitFor();
   await dialog.getByRole('button', { name: 'Annuleren' }).click();
@@ -277,7 +319,7 @@ test('a broken rule stays, says why and can be tried again', async () => {
   await page.getByText('Deze regel werkt nu niet. De playlist is leeg.').waitFor();
   await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'repair_rule').pop());
-  assert.deepEqual(last[1], { id: 'PL-1', device: 'mass:U-1' });
+  assert.deepEqual(last[1], { id: 'PL-1', devices: ['mass:U-1'] });
   await page.close();
 });
 
@@ -379,10 +421,10 @@ test('a rule can bring a folder of the user to a device', async () => {
   await page.locator('#folder-use').click();
   const path = await page.locator('#source-path').textContent();
   assert.match(path, /\/Sub$/);
-  await page.locator('#rule-device').selectOption('');
+  for (const box of await page.locator('#rule-devices input').all()) await box.uncheck();
   await save.click();
   await dialog.getByText('Kies een apparaat om de map').waitFor();
-  await page.locator('#rule-device').selectOption('mass:U-1');
+  await dialog.getByLabel('PLAYER').check();
   await save.click();
   await dialog.waitFor({ state: 'hidden' });
   const made = await page.evaluate(() => window.calls.filter((c) => c[0] === 'set_config').at(-1)[1].cfg.playlists.at(-1));
