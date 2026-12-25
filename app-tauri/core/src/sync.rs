@@ -397,6 +397,32 @@ mod tests {
     }
 
     #[test]
+    fn taking_the_device_off_a_rule_removes_nothing_and_it_can_come_back() {
+        let w = World::new();
+        w.sign_in();
+        let music = w.downloads("Calm", &["One", "Two"]);
+        let mut cfg = config(vec![rule("Calm", "01/Calm")]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        let both = ["Band - One.m4a", "Band - Two.m4a"];
+        assert_eq!(w.on_disk("01/Calm"), both);
+        let choose = |cfg: &mut Config, device: &str| {
+            cfg.playlists[0].device = device.into();
+            cfg.playlists[0].folder = String::new();
+            cfg.name_folders(|_, _, _| false, |d, p| w.known.folder_of(d, p));
+        };
+        choose(&mut cfg, "");
+        // Also when a song left the playlist meanwhile. No page is asked for.
+        w.to(&cfg, vec![]);
+        assert_eq!((w.on_disk("01/Calm").len(), audio_files(&music).len()), (2, 2));
+        choose(&mut cfg, PLAYER);
+        assert_eq!(cfg.playlists[0].folder, "01/Calm");
+        w.to(&cfg, vec![songs(&["One", "Two"])]);
+        assert_eq!(w.on_disk("01/Calm"), both);
+        assert!(!w.dir.path().join("disk/Calm").exists());
+    }
+
+    #[test]
     fn two_playlists_never_share_a_folder_on_the_player() {
         let w = World::new();
         for name in ["one", "two", "three"] {

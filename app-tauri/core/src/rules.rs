@@ -1,6 +1,6 @@
 //! What the user does with a rule besides syncing it: see how much room it takes, and remove it.
 
-use crate::config::{Config, Device, Rule, Store};
+use crate::config::{Config, Device, Rule, Store, ORIGINAL};
 use crate::files::{file_name, same_name_key};
 use crate::i18n::Msg;
 use crate::known::Known;
@@ -13,7 +13,7 @@ use crate::{mtp, usb};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Bytes of an average song of four minutes, for songs that were not downloaded yet.
 fn guess(bitrate: u32) -> u64 {
@@ -23,6 +23,7 @@ fn guess(bitrate: u32) -> u64 {
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Space {
+    /// Empty for this computer: what the downloads take, each playlist once.
     pub device: String,
     /// What the rules of this device need together.
     pub needs: u64,
@@ -41,14 +42,13 @@ pub struct Rules<'a> {
 }
 
 impl Rules<'_> {
-    fn size(
+    /// The downloads that are there, and how many are still to come.
+    fn songs(
         &self,
         cfg: &Config,
-        device: &Device,
         rule: &Rule,
         counts: &HashMap<String, u32>,
-    ) -> u64 {
-        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+    ) -> (Vec<PathBuf>, u64) {
         let dir = cfg.rule_dir(rule, &self.env.home);
         let index = dir.as_deref().map(Index::load).unwrap_or_default();
         let listed = index.playlists.get(&rule.id).map(Vec::len);
@@ -57,28 +57,54 @@ impl Rules<'_> {
         let mut files =
             dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
         files.truncate(songs);
-        let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
         let missing = (songs - files.len()) as u64;
+        (files, missing)
+    }
+
+    fn size(
+        &self,
+        cfg: &Config,
+        device: &Device,
+        rule: &Rule,
+        counts: &HashMap<String, u32>,
+    ) -> u64 {
+        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let (files, missing) = self.songs(cfg, rule, counts);
+        let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
         ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(device.bitrate)
     }
 
-    /// How much room the rules of these settings take on each device. `counts`: songs in a playlist
-    /// that was not downloaded yet.
+    /// How much room the downloads of all rules take on this computer.
+    fn space_here(&self, cfg: &Config, counts: &HashMap<String, u32>) -> Space {
+        let mut rules: Vec<(String, u64)> = vec![];
+        for rule in cfg.playlists.iter().filter(|r| r.enabled) {
+            let (files, missing) = self.songs(cfg, rule, counts);
+            let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
+            let size = there + missing * guess(ORIGINAL);
+            // Rules for the same playlist share its downloads.
+            match rules.iter_mut().find(|r| r.0 == rule.id) {
+                Some(seen) => seen.1 = seen.1.max(size),
+                None => rules.push((rule.id.clone(), size)),
+            }
+        }
+        Space { device: String::new(), needs: rules.iter().map(|r| r.1).sum(), filled: 0, rules }
+    }
+
+    /// How much room the rules of these settings take, on this computer and on each device. `counts`:
+    /// songs in a playlist that was not downloaded yet.
     pub fn space(&self, cfg: &Config, counts: &HashMap<String, u32>) -> Vec<Space> {
-        cfg.devices
-            .iter()
-            .map(|device| {
-                let key = device.key();
-                let of = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
-                let filled = of.clone().filter_map(|r| {
-                    self.known.filled(&key, &device_folder(device, r)?.to_string_lossy())
-                });
-                let filled = filled.map(|f| f.bytes).sum();
-                let rules: Vec<_> =
-                    of.map(|r| (r.id.clone(), self.size(cfg, device, r, counts))).collect();
-                Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules }
-            })
-            .collect()
+        let on_devices = cfg.devices.iter().map(|device| {
+            let key = device.key();
+            let of = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
+            let filled = of.clone().filter_map(|r| {
+                self.known.filled(&key, &device_folder(device, r)?.to_string_lossy())
+            });
+            let filled = filled.map(|f| f.bytes).sum();
+            let rules: Vec<_> =
+                of.map(|r| (r.id.clone(), self.size(cfg, device, r, counts))).collect();
+            Space { device: key, needs: rules.iter().map(|r| r.1).sum(), filled, rules }
+        });
+        std::iter::once(self.space_here(cfg, counts)).chain(on_devices).collect()
     }
 
     /// Remove a rule. Files go only when the user asked for that, and only those of OffSync. When
@@ -103,7 +129,7 @@ impl Rules<'_> {
         if downloads && cfg.playlists.iter().any(|r| r.id == rule.id) {
             return Err(Msg::new("rule.shared"));
         }
-        if on_device {
+        if on_device && !rule.device.is_empty() {
             self.clear_device(&cfg, &rule)?;
         }
         if downloads {
@@ -199,7 +225,6 @@ fn clear_folder(dir: &Path, playlist: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::known::Room;
-    use std::path::PathBuf;
 
     struct World {
         dir: tempfile::TempDir,
@@ -282,12 +307,42 @@ mod tests {
         w.known.saw("mass:U-1", Room { free: 1, total: 2 });
         let counts = HashMap::from([("PL-new".to_string(), 10)]);
         let song = 128_000 / 8 * 240;
-        let space = &w.rules().space(&cfg, &counts)[0];
+        let space = &w.rules().space(&cfg, &counts)[1];
         assert_eq!((space.needs, space.filled), (15 + 10 * song, 7));
         cfg.playlists[0].limit = 1;
         cfg.playlists[1].limit = 3;
         cfg.devices[0].bitrate = 256;
-        assert_eq!(w.rules().space(&cfg, &counts)[0].needs, 5 + 3 * song * 2);
+        assert_eq!(w.rules().space(&cfg, &counts)[1].needs, 5 + 3 * song * 2);
+    }
+
+    #[test]
+    fn without_a_device_only_the_size_on_this_computer_counts() {
+        let mut cfg = config();
+        cfg.playlists.iter_mut().for_each(|r| r.device = String::new());
+        // The same playlist on a device has the same downloads.
+        cfg.playlists.push(Rule {
+            limit: 1,
+            device: "mass:U-1".into(),
+            ..cfg.playlists[0].clone()
+        });
+        let w = World::new(&cfg);
+        w.downloads();
+        let space = w.rules().space(&cfg, &HashMap::from([("PL-new".to_string(), 10)]));
+        let new = 10 * 256_000 / 8 * 240;
+        assert_eq!((space[0].device.as_str(), space[0].needs), ("", 15 + new));
+        assert_eq!(space[0].rules, [("PL-a".into(), 15), ("PL-new".into(), new)]);
+        assert_eq!((space[1].needs, space[1].rules.len()), (5, 1));
+    }
+
+    #[test]
+    fn a_rule_without_a_device_can_go_with_its_downloads() {
+        let mut cfg = config();
+        cfg.playlists[0].device = String::new();
+        let w = World::new(&cfg);
+        let music = w.downloads();
+        let cfg = w.rules().remove("PL-a", "", true, true).unwrap();
+        assert_eq!(cfg.playlists.len(), 1);
+        assert!(!music.join("a.m4a").exists() && music.join("mine.m4a").exists());
     }
 
     #[test]

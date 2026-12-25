@@ -12,16 +12,16 @@ use std::sync::{Mutex, MutexGuard};
 /// The form of the settings file. Files without a number are from before the sync rules.
 pub const VERSION: u32 = 2;
 
-/// Keep one playlist the same on one device.
+/// Keep one playlist the same on this computer and, when one was chosen, on a device.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Rule {
     pub name: String,
     /// The playlist.
     pub id: String,
-    /// `Device::key` of a paired device; empty when none was chosen yet.
+    /// `Device::key` of a paired device; empty for a rule that only downloads.
     pub device: String,
-    /// Folder on the device. OffSync names it after the playlist.
+    /// Folder on the device. OffSync names it after the playlist, once there is a device.
     pub folder: String,
     /// Folder below the sync folder. `source_dir`, a full path of older settings, wins when set.
     pub rip_dir: String,
@@ -200,18 +200,26 @@ impl Config {
     }
 
     /// Give each new rule its folders. `used(device, folder, playlist)`: music of another playlist
-    /// was put in that folder before, also when its rule is gone.
-    pub fn name_folders(&mut self, used: impl Fn(&str, &str, &str) -> bool) {
+    /// was put in that folder before, also when its rule is gone. `own(device, playlist)`: the folder
+    /// where this playlist was before, so that a device that is chosen again gets no second copy.
+    pub fn name_folders(
+        &mut self,
+        used: impl Fn(&str, &str, &str) -> bool,
+        own: impl Fn(&str, &str) -> Option<String>,
+    ) {
         for i in 0..self.playlists.len() {
             let rule = self.playlists[i].clone();
             let others = || self.playlists.iter().enumerate().filter(|(n, _)| *n != i).map(|x| x.1);
             let mut named = rule.clone();
-            if rule.folder.trim().is_empty() {
-                named.folder = free_name(&rule.name, |name| {
-                    let same = |o: &Rule| {
+            if rule.folder.trim().is_empty() && !rule.device.is_empty() {
+                let taken = |name: &str| {
+                    others().any(|o| {
                         o.device == rule.device && same_name_key(&o.folder) == same_name_key(name)
-                    };
-                    used(&rule.device, name, &rule.id) || others().any(same)
+                    })
+                };
+                let before = own(&rule.device, &rule.id).filter(|name| !taken(name));
+                named.folder = before.unwrap_or_else(|| {
+                    free_name(&rule.name, |name| used(&rule.device, name, &rule.id) || taken(name))
                 });
             }
             let has_downloads = |r: &Rule| !r.rip_dir.trim().is_empty() || !r.source_dir.is_empty();
@@ -427,7 +435,7 @@ mod tests {
             playlists: vec![rule("PL-a", "d1"), rule("PL-b", "d1"), rule("PL-a", "d2")],
             ..Config::default()
         };
-        cfg.name_folders(|device, folder, _| device == "d2" && folder == "Mix-1");
+        cfg.name_folders(|device, folder, _| device == "d2" && folder == "Mix-1", |_, _| None);
         let folders: Vec<_> =
             cfg.playlists.iter().map(|r| (r.folder.as_str(), r.rip_dir.as_str())).collect();
         assert_eq!(
@@ -435,7 +443,56 @@ mod tests {
             [("Mix-1", "Mix-1"), ("Mix-1 (2)", "Mix-1 (2)"), ("Mix-1 (2)", "Mix-1")]
         );
         let before = cfg.clone();
-        cfg.name_folders(|_, _, _| true);
+        cfg.name_folders(|_, _, _| true, |_, _| Some("Other".into()));
+        assert_eq!(cfg, before);
+    }
+
+    #[test]
+    fn a_rule_gets_a_device_later_and_keeps_its_downloads() {
+        let local = Rule { name: "Calm".into(), id: "PL-a".into(), ..Rule::default() };
+        let mut cfg = Config { playlists: vec![local], ..Config::default() };
+        let own = |device: &str, _: &str| (device == "d1").then(|| "01/Calm".to_string());
+        let mut choose = |device: &str| {
+            cfg.playlists[0].device = device.into();
+            cfg.playlists[0].folder = String::new();
+            cfg.name_folders(|_, _, _| false, own);
+            let rule = &cfg.playlists[0];
+            (rule.folder.clone(), rule.rip_dir.clone())
+        };
+        assert_eq!(choose(""), (String::new(), "Calm".into()));
+        assert_eq!(choose("d2"), ("Calm".into(), "Calm".into()));
+        assert_eq!(choose(""), (String::new(), "Calm".into()));
+        // Where the playlist was before on this device.
+        assert_eq!(choose("d1"), ("01/Calm".into(), "Calm".into()));
+        // Unless another rule has that folder now.
+        cfg.playlists.push(Rule {
+            name: "New".into(),
+            id: "PL-b".into(),
+            ..cfg.playlists[0].clone()
+        });
+        cfg.playlists[0].folder = String::new();
+        cfg.name_folders(|_, _, _| false, own);
+        assert_eq!(cfg.playlists[0].folder, "Calm");
+    }
+
+    #[test]
+    fn rules_saved_by_the_version_before_stay_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        fs::create_dir_all(s.path.parent().unwrap()).unwrap();
+        let saved = r#"{"version":2,"revision":7,"rip_base":"~/Music/OffSync","live":true,
+            "devices":[{"kind":"mass","name":"PLAYER","uuid":"U-1","bitrate":192,"auto_sync":true}],
+            "playlists":[
+              {"name":"Calm","id":"PL-a","device":"mass:U-1","folder":"01/Calm","rip_dir":"Calm","enabled":true,"limit":5},
+              {"name":"Run","id":"PL-b","device":"","folder":"Run","rip_dir":"Run","enabled":true,"limit":0}],
+            "links":[]}"#;
+        fs::write(&s.path, saved).unwrap();
+        let mut cfg = s.load();
+        assert_eq!((cfg.revision, cfg.devices.len(), cfg.playlists.len()), (7, 1, 2));
+        assert_eq!((cfg.playlists[0].folder.as_str(), cfg.playlists[0].limit), ("01/Calm", 5));
+        assert!(cfg.playlists[1].device.is_empty() && cfg.playlists[1].enabled);
+        let before = cfg.clone();
+        cfg.name_folders(|_, _, _| true, |_, _| None);
         assert_eq!(cfg, before);
     }
 

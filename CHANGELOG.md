@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A sync rule no longer needs a device: the playlist is then downloaded and kept up to date on the
+  computer only. Choose a device later, or take it off again, without downloading again; nothing is
+  removed. The estimate shows the size on the computer too.
 - Services (macOS): keep a playlist the same between Apple Music and YouTube Music, in one direction for
   each rule. You check the songs before anything is added and choose when a match is not certain.
   Removal is off until you switch it on, and touches only songs that OffSync added.
