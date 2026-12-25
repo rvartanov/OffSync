@@ -32,7 +32,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::Manager;
 
 #[derive(Default)]
@@ -60,6 +60,8 @@ pub struct App {
     updating: AtomicBool,
     /// What the last look for new versions found.
     fresh: Mutex<Fresh>,
+    /// One look or update at a time.
+    versions: Mutex<()>,
 }
 
 pub type Shared = Arc<App>;
@@ -101,6 +103,7 @@ impl App {
             news: AtomicBool::new(false),
             updating: AtomicBool::new(false),
             fresh: Mutex::default(),
+            versions: Mutex::default(),
             env: Env { home, data, bins },
         };
         if app.store.is_older() {
@@ -331,15 +334,24 @@ impl App {
     fn follow_versions(&self) {
         const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
         const AGAIN: Duration = Duration::from_secs(60 * 60);
-        let mut next = Instant::now() + Duration::from_secs(20);
+        // By the clock of the wall: the other one stands still while the computer sleeps.
+        let mut looked: Option<(SystemTime, Duration)> = None;
         loop {
             std::thread::sleep(Duration::from_secs(10));
             let cfg = self.store.load();
-            if cfg.check_updates && !cfg.paused && Instant::now() >= next {
+            // Also when the clock was put back.
+            let due = looked.is_none_or(|(at, wait)| {
+                at.elapsed().is_ok_and(|gone| gone >= wait) || at > SystemTime::now()
+            });
+            if cfg.check_updates && !cfg.paused && due {
                 let known = commands::look(self).known;
-                next = Instant::now() + if known { EVERY } else { AGAIN };
+                looked = Some((SystemTime::now(), if known { EVERY } else { AGAIN }));
             }
         }
+    }
+
+    fn fresh(&self) -> MutexGuard<'_, Fresh> {
+        self.fresh.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Follow the playlists and download what is new, unless automatic sync is paused.

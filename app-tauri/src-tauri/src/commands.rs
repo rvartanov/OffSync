@@ -101,7 +101,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             apple: AppleMusic::default().is_there(),
             links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
             revision: cfg.revision,
-            fresh: app.fresh.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            fresh: app.fresh().clone(),
             view: app.state.view(&cfg.language),
             paired: cfg
                 .devices
@@ -626,28 +626,32 @@ pub struct Fresh {
 
 /// Look for new versions, and keep the answer for the page.
 pub fn look(app: &crate::App) -> Fresh {
-    let (offsync, downloader) = (latest(), latest_downloader());
-    let known = offsync.is_some() && downloader.is_some();
+    // Not while an update changes what is there.
+    let _one = app.versions.lock().unwrap_or_else(|e| e.into_inner());
     let own = semver::Version::parse(env!("CARGO_PKG_VERSION")).ok();
-    let waits = app.updating.load(Ordering::SeqCst);
-    let offsync = offsync.filter(|v| !waits && own.is_some_and(|own| *v > own));
-    let downloader = downloader.filter(|new| {
-        let have = app
-            .env
-            .updatable_downloader()
-            .map(|t| run(&t, &["--version"], Duration::from_secs(60)).out);
-        have.is_some_and(|have| dated(&have).is_some_and(|h| dated(new).is_some_and(|n| n > h)))
+    // For each: `None` without an answer, then what was found before still counts.
+    let offsync = latest().map(|v| own.is_some_and(|own| v > own).then(|| v.to_string()));
+    let have = app.env.tool("yt-dlp").and_then(|t| {
+        // A look changes nothing, so it does not make the copy that can be updated.
+        dated(&run(&t, &["--version"], Duration::from_secs(60)).out)
     });
-    let now = Fresh { offsync: offsync.map(|v| v.to_string()), downloader, known };
-    let mut kept = app.fresh.lock().unwrap_or_else(|e| e.into_inner());
-    // Without an answer, what was found before still counts.
-    if now.known {
-        if let Some(v) = now.offsync.as_ref().filter(|_| kept.offsync != now.offsync) {
+    let downloader = have.and_then(|have| {
+        let new = latest_downloader()?;
+        Some(dated(&new).is_some_and(|n| n > have).then_some(new))
+    });
+    let known = offsync.is_some() && downloader.is_some();
+    let mut kept = app.fresh();
+    if let Some(found) = offsync.filter(|_| !app.updating.load(Ordering::SeqCst)) {
+        if let Some(v) = found.as_ref().filter(|_| kept.offsync != found) {
             app.state.note(Msg::new("update.there").with("version", v));
         }
-        *kept = now.clone();
+        kept.offsync = found;
     }
-    now
+    if let Some(found) = downloader {
+        kept.downloader = found;
+    }
+    kept.known = known;
+    kept.clone()
 }
 
 /// Is there something new? The user decides about installing it.
@@ -692,6 +696,8 @@ fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
                 app.state.write(&format!("update failed: {why}"));
                 app.state.note(Msg::new("update.failed").with("version", &version));
                 app.updating.store(false, Ordering::SeqCst);
+                // It is still there to take.
+                app.fresh().offsync = Some(version.to_string());
             }
         }
     });
@@ -704,6 +710,7 @@ fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
 pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<String>, String> {
     let shared = app.inner().clone();
     background(&app, move |app| {
+        let _one = app.versions.lock().unwrap_or_else(|e| e.into_inner());
         // The downloader checks the checksum of its own release before it replaces itself.
         let updated = app.env.updatable_downloader().and_then(|t| {
             let limit = Duration::from_secs(180);
@@ -720,7 +727,7 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
             None => Msg::new("update.unknown"),
         };
         {
-            let mut fresh = app.fresh.lock().unwrap_or_else(|e| e.into_inner());
+            let mut fresh = app.fresh();
             if updated.is_some() {
                 fresh.downloader = None;
             }
