@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- All your YouTube playlists show, not only the first 25 or so.
 - One sync rule can go to several devices: tick them in the rule. Rules for the same playlist show as one,
   with the size and the problems of each device. Removing a rule asks for each device whether the files go.
 - A sync rule can take a folder on the computer instead of a playlist, and bring it to a device. OffSync

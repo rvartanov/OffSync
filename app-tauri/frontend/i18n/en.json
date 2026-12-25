@@ -54,7 +54,6 @@
   "update.downloader": "Downloader: version {version}.",
   "update.downloader_failed": "The downloader could not be updated.",
   "app.umbrella": "OffSync by MegaVibe · Part of MegaVibe",
-  "app.independent": "Not affiliated with YouTube or Google.",
   "app.ready": "Ready",
   "nav.label": "Sections",
   "nav.playlists": "Playlists",
