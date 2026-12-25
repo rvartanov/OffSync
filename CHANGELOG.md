@@ -4,6 +4,8 @@
 
 ## 0.1.0-beta.4 (25-12-2026)
 
+- "Check for updates" says whether there is a new version, and "Update" is a choice after that. OffSync also looks once
+  a day by itself and says so at the top of the page; Settings can switch that off.
 - A song that the Music app does not take no longer stops the whole rule; that song is named under "Did not work".
 - What went wrong or needs you stands out: a box with a colour and a symbol at the top of the rule, a label for songs
   that did not work, and a mark in the menu that shows on every page.

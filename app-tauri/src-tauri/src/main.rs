@@ -6,6 +6,7 @@ mod keychain;
 mod tray;
 mod window;
 
+use commands::Fresh;
 use offsync_core::apple::AppleMusic;
 use offsync_core::config::{Config, Device, Store};
 use offsync_core::device::{
@@ -57,6 +58,8 @@ pub struct App {
     news: AtomicBool,
     /// A new version is being fetched, or is ready and waits until nothing runs.
     updating: AtomicBool,
+    /// What the last look for new versions found.
+    fresh: Mutex<Fresh>,
 }
 
 pub type Shared = Arc<App>;
@@ -97,6 +100,7 @@ impl App {
             devices: Mutex::default(),
             news: AtomicBool::new(false),
             updating: AtomicBool::new(false),
+            fresh: Mutex::default(),
             env: Env { home, data, bins },
         };
         if app.store.is_older() {
@@ -323,6 +327,21 @@ impl App {
         changed
     }
 
+    /// Once a day, is there a new version? It is only said, never installed by itself.
+    fn follow_versions(&self) {
+        const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+        const AGAIN: Duration = Duration::from_secs(60 * 60);
+        let mut next = Instant::now() + Duration::from_secs(20);
+        loop {
+            std::thread::sleep(Duration::from_secs(10));
+            let cfg = self.store.load();
+            if cfg.check_updates && !cfg.paused && Instant::now() >= next {
+                let known = commands::look(self).known;
+                next = Instant::now() + if known { EVERY } else { AGAIN };
+            }
+        }
+    }
+
     /// Follow the playlists and download what is new, unless automatic sync is paused.
     fn follow_playlists(&self) {
         const EVERY: Duration = Duration::from_secs(15 * 60);
@@ -485,6 +504,8 @@ fn main() {
             tray::follow(handle.clone(), app.clone());
             let devices = app.clone();
             std::thread::spawn(move || devices.follow_devices());
+            let versions = app.clone();
+            std::thread::spawn(move || versions.follow_versions());
             std::thread::spawn(move || {
                 app.tidy_up();
                 app.follow_playlists();
@@ -522,6 +543,7 @@ fn main() {
             commands::import_chrome,
             commands::logout,
             commands::versions,
+            commands::check_update,
             commands::update,
         ])
         .build(tauri::generate_context!())

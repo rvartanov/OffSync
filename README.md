@@ -170,9 +170,12 @@ deno and ffmpeg and the source of libusb and libmtp, each at the exact version a
 
 ## Updates
 
-"Update" in Settings renews everything. The downloader (yt-dlp) goes by itself, because YouTube changes
+Once a day OffSync looks whether there is a new version, and says so at the top of the page. You can switch that
+off in Settings, and "Check for updates" there looks at once. Nothing is installed until you choose "Update".
+
+"Update" renews everything. The downloader (yt-dlp) goes by itself, because YouTube changes
 often. On a Mac a newer OffSync is downloaded and checked, takes the place of this one once nothing
-runs, and starts again. The other programs, such as ffmpeg, come along with it. After that macOS asks once for the
+runs, and starts again. The other programs, such as ffmpeg, come along with it. After that macOS can ask once for the
 password of your keychain. An app that you built without a certificate, and OffSync on Linux, only
 say that there is a new version.
 

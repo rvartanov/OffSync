@@ -58,6 +58,7 @@ pub struct Status {
     signed_in: bool,
     /// Of the settings, so that the page notices a change from elsewhere.
     revision: u64,
+    fresh: Fresh,
     #[serde(flatten)]
     view: View,
     /// The last message that still holds.
@@ -100,6 +101,7 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             apple: AppleMusic::default().is_there(),
             links: cfg.links.iter().map(|l| (l.id.clone(), app.links.count(&l.id))).collect(),
             revision: cfg.revision,
+            fresh: app.fresh.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             view: app.state.view(&cfg.language),
             paired: cfg
                 .devices
@@ -600,6 +602,60 @@ fn latest() -> Option<semver::Version> {
     newest(&github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?)
 }
 
+/// The version of the downloader that its own update would take.
+fn latest_downloader() -> Option<String> {
+    let url = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
+    let answer: serde_json::Value =
+        github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
+    Some(answer.get("tag_name")?.as_str()?.to_string())
+}
+
+/// "2026.12.08" as numbers; `None` for anything else.
+fn dated(version: &str) -> Option<Vec<u32>> {
+    version.trim().split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// New versions that are there to take.
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct Fresh {
+    offsync: Option<String>,
+    downloader: Option<String>,
+    /// GitHub gave an answer about both.
+    pub known: bool,
+}
+
+/// Look for new versions, and keep the answer for the page.
+pub fn look(app: &crate::App) -> Fresh {
+    let (offsync, downloader) = (latest(), latest_downloader());
+    let known = offsync.is_some() && downloader.is_some();
+    let own = semver::Version::parse(env!("CARGO_PKG_VERSION")).ok();
+    let waits = app.updating.load(Ordering::SeqCst);
+    let offsync = offsync.filter(|v| !waits && own.is_some_and(|own| *v > own));
+    let downloader = downloader.filter(|new| {
+        let have = app
+            .env
+            .updatable_downloader()
+            .map(|t| run(&t, &["--version"], Duration::from_secs(60)).out);
+        have.is_some_and(|have| dated(&have).is_some_and(|h| dated(new).is_some_and(|n| n > h)))
+    });
+    let now = Fresh { offsync: offsync.map(|v| v.to_string()), downloader, known };
+    let mut kept = app.fresh.lock().unwrap_or_else(|e| e.into_inner());
+    // Without an answer, what was found before still counts.
+    if now.known {
+        if let Some(v) = now.offsync.as_ref().filter(|_| kept.offsync != now.offsync) {
+            app.state.note(Msg::new("update.there").with("version", v));
+        }
+        *kept = now.clone();
+    }
+    now
+}
+
+/// Is there something new? The user decides about installing it.
+#[tauri::command]
+pub async fn check_update(app: State<'_, Shared>) -> Result<Fresh, String> {
+    background(&app, look).await
+}
+
 /// Get and check the new version. When nothing runs any more it takes the place of this one.
 fn renew(app: &Shared, handle: &AppHandle, version: &semver::Version) -> Msg {
     let fetch = |name: &str, to: &Path| {
@@ -663,6 +719,15 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
             Some(_) => Msg::new("update.current").with("version", own),
             None => Msg::new("update.unknown"),
         };
+        {
+            let mut fresh = app.fresh.lock().unwrap_or_else(|e| e.into_inner());
+            if updated.is_some() {
+                fresh.downloader = None;
+            }
+            if app.updating.load(Ordering::SeqCst) {
+                fresh.offsync = None;
+            }
+        }
         let downloader = match updated {
             Some(v) => Msg::new("update.downloader").with("version", v),
             None => Msg::new("update.downloader_failed"),
@@ -675,8 +740,16 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
 
 #[cfg(test)]
 mod tests {
-    use super::newest;
+    use super::{dated, newest};
     use serde_json::json;
+
+    #[test]
+    fn a_later_date_is_a_newer_downloader() {
+        assert!(dated("2026.12.08") > dated("2026.11.30\n"));
+        assert!(dated("2026.12.08.1") > dated("2026.12.08"));
+        assert_eq!(dated("2026.12.08"), dated("2026.12.8"));
+        assert_eq!(dated("nightly"), None);
+    }
 
     #[test]
     fn the_highest_release_is_the_newest_whatever_the_order() {

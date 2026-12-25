@@ -181,9 +181,12 @@ deno en ffmpeg en de broncode van libusb en libmtp, elk met de exacte versie en 
 
 ## Updates
 
-"Bijwerken" in Instellingen vernieuwt alles. De downloader (yt-dlp) gaat apart, omdat YouTube vaak
+Een keer per dag kijkt OffSync of er een nieuwe versie is, en zegt dat bovenaan de pagina. In Instellingen kun je
+dat uitzetten, en met "Controleren op updates" kijkt het meteen. Er wordt niets geïnstalleerd tot je "Bijwerken" kiest.
+
+"Bijwerken" vernieuwt alles. De downloader (yt-dlp) gaat apart, omdat YouTube vaak
 verandert. Op een Mac wordt een nieuwere OffSync gedownload en gecontroleerd. Die komt in de plaats van deze zodra er niets meer
-loopt, en start dan opnieuw. De andere programma's, zoals ffmpeg, gaan daarmee mee. Daarna vraagt macOS een keer om het
+loopt, en start dan opnieuw. De andere programma's, zoals ffmpeg, gaan daarmee mee. Daarna kan macOS een keer vragen om het
 wachtwoord van je sleutelhanger. Een app die je zonder certificaat bouwde, en OffSync op Linux, zeggen
 alleen dat er een nieuwe versie is.
 

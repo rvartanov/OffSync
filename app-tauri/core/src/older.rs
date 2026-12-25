@@ -136,6 +136,7 @@ impl Config {
             downloads: config::Config::default().downloads,
             language: self.language,
             live: self.daily_rip,
+            check_updates: true,
             told_background: false,
             links: vec![],
             devices,
