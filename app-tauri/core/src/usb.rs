@@ -156,14 +156,14 @@ fn present(dest: &Path) -> Vec<(String, u64)> {
 }
 
 /// Size of what OffSync put in a folder and is still there; `None` when it has no list there.
-pub fn filled_bytes(owner: &Owner, volume: &Path, folder: &Path) -> Option<u64> {
+pub fn filled(owner: &Owner, volume: &Path, folder: &Path) -> Option<(u64, u32)> {
     let dest = volume.join(folder);
     let ours = load_list(&owner.list_to_read(&dest))?;
     let sizes: HashMap<String, u64> =
         ours.iter().map(|(name, made)| (same_name_key(name), made.size)).collect();
     let there = present(&dest);
     let mine = there.iter().filter(|(name, size)| sizes.get(&same_name_key(name)) == Some(size));
-    Some(mine.map(|(_, size)| size).sum())
+    Some(mine.fold((0, 0), |(bytes, songs), (_, size)| (bytes + size, songs + 1)))
 }
 
 /// Remove what OffSync put in this folder, and nothing else. Returns how many files went, or `None`
@@ -266,6 +266,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
                 .with("at", i + 1)
                 .with("of", plan.copy.len())
                 .with("file", &w.name)
+                .with("id", job.rule.0)
                 .with("device", job.rule.1),
         );
         let done = make(job.env, w, &|| job.running.cancelled())
@@ -452,7 +453,7 @@ mod tests {
         assert!(w.sync(&[a.clone(), b], true, "Calm"));
         w.put("disk/Calm/b.m4a", "replaced by hand");
         let disk = w.dir.path().join("disk");
-        assert_eq!(filled_bytes(&w.owner, &disk, Path::new("Calm")), Some(2));
+        assert_eq!(filled(&w.owner, &disk, Path::new("Calm")), Some((2, 1)));
         assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(1));
         assert!(!w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
         // A second time there is no list, so nothing is ours.

@@ -68,7 +68,9 @@ pub struct State {
 pub struct JobView {
     pub running: bool,
     pub progress: String,
-    /// While files go to a device: which one, how many are done and how many there are.
+    /// The playlist or folder it is busy with.
+    pub id: String,
+    /// Songs: which device they go to, if any, how many are done and how many there are.
     pub device: String,
     pub done: usize,
     pub of: usize,
@@ -230,15 +232,19 @@ impl State {
                 args.iter().find(|(key, _)| *key == name).map(|(_, v)| v.clone())
             };
             let device = value("device").unwrap_or_default();
-            let number = |name: &str| match device.is_empty() {
-                true => 0,
-                false => value(name).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0),
+            let number = |name: &str| value(name).and_then(|v| v.parse::<usize>().ok());
+            // A download says how much of the whole playlist is there, not only of this time.
+            let (done, of) = match (number("have"), number("at")) {
+                (Some(have), _) => (have, number("all")),
+                (_, Some(at)) if !device.is_empty() => (at.saturating_sub(1), number("of")),
+                _ => (0, None),
             };
             JobView {
                 running: j.running,
                 progress: j.progress.as_ref().map(|m| m.text(lang)).unwrap_or_default(),
-                done: number("at").saturating_sub(1),
-                of: number("of"),
+                id: value("id").unwrap_or_default(),
+                done,
+                of: of.unwrap_or(0),
                 device,
             }
         };
@@ -527,5 +533,11 @@ mod tests {
         running.progress(copying.with("file", "x").with("device", "mass:U-1"));
         let sync = s.view("en").sync;
         assert_eq!((sync.device.as_str(), sync.done, sync.of), ("mass:U-1", 2, 12));
+        // A download counts the whole playlist.
+        let load = s.start(Task::Download).unwrap();
+        let msg = Msg::new("rip.progress").with("at", 1).with("of", 2).with("id", "PL-a");
+        load.progress(msg.with("have", 8).with("all", 10));
+        let load = s.view("en").download;
+        assert_eq!((load.id.as_str(), load.done, load.of), ("PL-a", 8, 10));
     }
 }

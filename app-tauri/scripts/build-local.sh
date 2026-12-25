@@ -77,8 +77,8 @@ for arch in $archs; do
     [ "$(basename "$program")" = yt-dlp ] || codesign --force --sign - "$program"
   done
 done
-# With a certificate of your own (make-signing-key.sh) the signature stays the same for each build, and
-# macOS keeps the permission for the keychain.
+# With a certificate of your own (make-signing-key.sh) the signature stays the same for each build. The
+# keychain still asks once for each: without a developer account it also remembers the exact build.
 signing=${OFFSYNC_SIGNING:-$HOME/.config/offsync-signing}
 if [ -e "$signing/identity" ]; then
   security unlock-keychain -p "$(cat "$signing/password")" "$signing/signing.keychain-db"

@@ -37,6 +37,8 @@ After that:
   files: delete them or leave them. It deletes only what it put there itself.
 - "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
   keep working.
+- Every rule shows how many songs are downloaded and how many are on each device, with a bar while OffSync
+  works on it.
 - Changing the bitrate of a device asks whether to convert the music that is there, or to use it for
   new tracks only.
 - A folder of your own is followed as well: what you add goes along with the next sync, and what you take
@@ -134,7 +136,7 @@ compiler, `make`, and the development packages of WebKitGTK 4.1, librsvg and D-B
 system tray needs `libayatana-appindicator3` when OffSync runs; without it everything else works.
 
 ```bash
-app-tauri/scripts/make-signing-key.sh                 # macOS, once: a fixed signature, so that the keychain asks only once
+app-tauri/scripts/make-signing-key.sh                 # macOS, once: a fixed signature; the keychain still asks once for each new version
 app-tauri/scripts/build-local.sh --native --install   # macOS: for this Mac, into ~/Applications
 app-tauri/scripts/build-local.sh                      # macOS: app and dmg for every Mac; Linux: dist/offsync
 ```

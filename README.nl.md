@@ -39,6 +39,8 @@ Daarna:
   oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.
+- Bij elke regel staat hoeveel nummers er gedownload zijn en hoeveel er op elk apparaat staan, met een balk
+  als OffSync ermee bezig is.
 - Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet
   omzetten, of alleen nieuwe nummers.
 - Een eigen map wordt ook gevolgd: wat je erbij zet gaat mee met de volgende sync, en wat je eruit haalt
@@ -145,7 +147,7 @@ C-compiler, `make` en de ontwikkelpakketten van WebKitGTK 4.1, librsvg en D-Bus.
 het icoon in het systeemvak is `libayatana-appindicator3` nodig als OffSync draait; zonder werkt de rest.
 
 ```bash
-app-tauri/scripts/make-signing-key.sh                 # macOS, eenmalig: vaste handtekening, dan vraagt de sleutelhanger maar één keer
+app-tauri/scripts/make-signing-key.sh                 # macOS, eenmalig: vaste handtekening; de sleutelhanger vraagt nog wel één keer per nieuwe versie
 app-tauri/scripts/build-local.sh --native --install   # macOS: voor deze Mac, in ~/Applications
 app-tauri/scripts/build-local.sh                      # macOS: app en dmg voor elke Mac; Linux: dist/offsync
 ```

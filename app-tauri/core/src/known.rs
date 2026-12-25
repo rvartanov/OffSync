@@ -18,6 +18,8 @@ pub struct Filled {
     pub folder: String,
     /// Size of what OffSync put there.
     pub bytes: u64,
+    /// How many songs those are. 0 with a size is from an earlier version: then it is not known.
+    pub songs: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -109,18 +111,18 @@ impl Known {
         found.map(|(_, f)| f.folder.clone())
     }
 
-    pub fn fill(&self, device: &str, folder: &str, playlist: &str, bytes: u64) {
-        let filled = Filled { playlist: playlist.into(), folder: folder.into(), bytes };
+    pub fn fill(&self, device: &str, folder: &str, playlist: &str, (bytes, songs): (u64, u32)) {
+        let filled = Filled { playlist: playlist.into(), folder: folder.into(), bytes, songs };
         self.change(|d| {
             d.folders.insert(key(device, folder), filled);
         });
     }
 
     /// Only another size: what is there of OffSync now, after the user took something off.
-    pub fn resize(&self, device: &str, folder: &str, bytes: u64) {
+    pub fn resize(&self, device: &str, folder: &str, (bytes, songs): (u64, u32)) {
         self.change(|d| {
             if let Some(filled) = d.folders.get_mut(&key(device, folder)) {
-                filled.bytes = bytes;
+                (filled.bytes, filled.songs) = (bytes, songs);
             }
         });
     }
@@ -151,7 +153,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("known.json");
         let known = Known::load(path.clone());
-        known.fill("d1", "Étude", "PL-a", 5);
+        known.fill("d1", "Étude", "PL-a", (5, 1));
         known.saw("d1", Room { free: 1, total: 2 });
         let again = Known::load(path.clone());
         assert_eq!(again.owner().install, known.owner().install);

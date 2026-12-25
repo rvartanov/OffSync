@@ -15,7 +15,8 @@ differs.
   cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
 - **Signature (macOS).** Without a certificate each build is another app to macOS. `make-signing-key.sh`
   makes one that stays on this Mac, in a folder that only you can read. Who has that folder can make an app
-  that macOS takes for OffSync, so do not share it or put it in a backup that others can read.
+  that macOS takes for OffSync, so do not share it or put it in a backup that others can read. The
+  keychain asks once for each new version, because it also remembers the exact build.
 - **Traffic.** OffSync talks to YouTube, and for an update check to GitHub. For a rule between Apple
   Music and YouTube Music it searches YouTube for the titles and artists of that playlist, without
   your sign-in unless that finds nothing, and changes the playlist that you chose there. "Search in
