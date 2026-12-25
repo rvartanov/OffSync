@@ -130,9 +130,11 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
   eigen bestanden op het apparaat of zijn eigen downloads verwijdert.
 - Er wordt niets weggehaald als een playlist niet helemaal gelezen kan worden, of nog nooit naar deze
   map gedownload is. Een nummer dat nog in de playlist staat blijft, ook als de download weg is.
-- Op de computer blijft alles staan, tenzij je in Instellingen kiest om op te ruimen. Dan haalt
-  OffSync alleen bestanden weg die het zelf downloadde, niet muziek die al in de map stond of die een
-  eerdere versie downloadde.
+- Op de computer blijft alles staan, tenzij "Downloadmap schoon houden" aan staat. Dan beheert OffSync
+  de mappen van je playlists in `~/Music/OffSync` helemaal zelf: muziek die niet (meer) in de playlist staat, wordt
+  meteen gewist, niet via de prullenmand, ook als je die er zelf in zette. Bewaar daar dus niets wat je nergens
+  anders hebt. In een downloadmap die je ergens anders koos, of een map die twee regels delen, wist
+  OffSync alleen wat het zelf downloadde.
 - Past een playlist niet, dan verandert er niets op het apparaat en zegt OffSync hoeveel er mist.
 
 ## Waar staat wat
