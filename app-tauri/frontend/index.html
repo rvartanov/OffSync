@@ -158,9 +158,12 @@
       <ul id="remote" class="plain"></ul>
     </fieldset>
     </div>
-    <label class="ds-field"><span class="ds-label" data-t="rule.device"></span>
-      <select class="ds-select" id="rule-device"></select></label>
-    <p id="rule-room" role="status"></p>
+    <fieldset class="choices">
+      <legend class="ds-label" data-t="rule.devices"></legend>
+      <div id="rule-devices" class="line"></div>
+      <p id="rule-devices-how" class="ds-hint" data-t="rule.devices_how"></p>
+    </fieldset>
+    <div id="rule-room" role="status"></div>
     <p id="rule-moves" class="ds-hint" data-t="rule.moves" hidden></p>
     <p id="rule-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
     <div class="line">
@@ -174,7 +177,7 @@
   <form id="remove-form">
     <h2 id="remove-title"></h2>
     <p id="remove-text"></p>
-    <label class="ds-check"><input type="checkbox" id="remove-device"><span data-t="remove.device"></span></label>
+    <div id="remove-devices"></div>
     <label class="ds-check"><input type="checkbox" id="remove-downloads"><span data-t="remove.downloads"></span></label>
     <p class="ds-hint" data-t="remove.only_own"></p>
     <p id="remove-problem" class="ds-banner ds-banner--bad" role="alert" hidden></p>
@@ -197,7 +200,7 @@
 <dialog id="rate" class="ds-card" aria-labelledby="rate-title">
   <h2 id="rate-title"></h2>
   <p data-t="rate.text"></p>
-  <p id="rate-room" role="status"></p>
+  <div id="rate-room" role="status"></div>
   <div class="line">
     <button type="button" class="ds-btn" id="rate-all" data-t="rate.all"></button>
     <button type="button" class="ds-btn" id="rate-new" data-t="rate.new"></button>

@@ -346,15 +346,17 @@ pub async fn remove_rule(
 
 /// Try a broken rule again. A folder that disappeared from the device is then made again.
 #[tauri::command]
-pub fn repair_rule(app: State<Shared>, id: String, device: String) {
+pub fn repair_rule(app: State<Shared>, id: String, devices: Vec<String>) {
     let app = app.inner().clone();
     std::thread::spawn(move || {
-        if app.state.broken(&id, &device) == Some("rule.folder_gone") {
-            app.rules().start_again(&id, &device);
+        for device in &devices {
+            if app.state.broken(&id, device) == Some("rule.folder_gone") {
+                app.rules().start_again(&id, device);
+            }
         }
         app.download(false);
-        if !device.is_empty() {
-            app.sync(How::Only(&[device]));
+        if !devices.is_empty() {
+            app.sync(How::Only(&devices));
         }
     });
 }

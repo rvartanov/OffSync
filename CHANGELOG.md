@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- One sync rule can go to several devices: tick them in the rule. Rules for the same playlist show as one,
+  with the size and the problems of each device. Removing a rule asks for each device whether the files go.
 - A sync rule can take a folder on the computer instead of a playlist, and bring it to a device. OffSync
   only reads that folder. Songs with the same name in different folders get the name of their folder too.
 - Devices: the room is kept up to date while a device is connected, also when you change something on it
