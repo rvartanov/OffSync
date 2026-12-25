@@ -6,6 +6,7 @@ use crate::files::{audio_files, relative_folder, same_name_key, sanitize};
 use crate::i18n::Msg;
 use crate::known::Known;
 use crate::library::{in_order, match_existing, Index};
+use crate::local;
 use crate::mirror::{May, Wanted};
 use crate::mtp::{self, Watch};
 use crate::session::Session;
@@ -124,6 +125,20 @@ impl Sync<'_> {
         })
     }
 
+    /// The music in a folder of the user, or why it cannot be used now.
+    fn folder(&self, dir: &Path, target: &Target) -> Result<Music, Msg> {
+        if let At::Disk(volume) = &target.at {
+            if dir.is_dir() && local::overlaps(dir, &volume.path) {
+                return Err(Msg::new("folder.on_device"));
+            }
+        }
+        let files = local::songs(dir).ok_or_else(|| Msg::new("folder.gone"))?;
+        if files.is_empty() {
+            return Err(Msg::new("folder.empty"));
+        }
+        Ok(Music { files, keep: vec![], certain: true })
+    }
+
     fn music(&self, dir: &Path, rule: &Rule, web: &mut dyn Browse) -> Music {
         let index = Index::load(dir);
         let listed = if self.session.signed_in() {
@@ -237,7 +252,17 @@ impl Sync<'_> {
             return false;
         }
         running.progress(Msg::new("sync.reading").with("name", &rule.name));
-        let music = self.music(&dir, rule, web);
+        let mut music = if rule.is_folder() {
+            match self.folder(&dir, target) {
+                Ok(music) => music,
+                Err(why) => {
+                    self.state.set_broken(&rule.id, &key, Some(why));
+                    return refuse("rule.broken");
+                }
+            }
+        } else {
+            self.music(&dir, rule, web)
+        };
         let filled = self.known.filled(&key, &shown);
         let owner = self.known.owner();
         // A folder that this rule did not fill before, for example from before an update: look
@@ -252,8 +277,13 @@ impl Sync<'_> {
                 .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
         });
         let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
-        let wanted: Vec<Wanted> =
+        let mut wanted: Vec<Wanted> =
             prepare(self.env, self.rates, &music.files, device.bitrate, plays);
+        if rule.is_folder() {
+            // A song that cannot go now can be there under another name: then nothing is removed.
+            music.certain &= wanted.len() == music.files.len();
+            local::name(&mut wanted);
+        }
         // What cannot be made playable now stays as it is on the player.
         let left = music.files.iter().filter(|f| wanted.iter().all(|w| w.source != **f));
         let stems = left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned()));
@@ -612,5 +642,77 @@ mod tests {
         assert!(!asked.exists());
         w.sync().targets(&cfg, How::All);
         assert!(asked.exists());
+    }
+
+    #[test]
+    fn a_folder_of_the_user_goes_to_a_player_without_a_playlist_and_is_only_read() {
+        let w = World::new();
+        let own = w.dir.path().join("own");
+        let put = |name: &str, text: &str| {
+            let path = own.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        put("A/01 Intro.mp3", "a");
+        put("B/01 Intro.mp3", "bb");
+        put("song.mp3", "c");
+        let source = own.to_string_lossy().into_owned();
+        let calm = Rule {
+            name: "Calm".into(),
+            id: format!("folder:{source}"),
+            device: PLAYER.into(),
+            folder: "Calm".into(),
+            source_dir: source,
+            ..Rule::default()
+        };
+        let cfg = config(vec![calm]);
+        w.store.save(&cfg).unwrap();
+        let mine = w.dir.path().join("disk/Calm/mine.mp3");
+        fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        fs::write(&mine, "mine").unwrap();
+        // Nobody signed in, and YouTube is not asked.
+        let all = ["A - 01 Intro.mp3", "B - 01 Intro.mp3", "mine.mp3", "song.mp3"];
+        w.to(&cfg, vec![]);
+        w.to(&cfg, vec![]);
+        assert_eq!(w.on_disk("Calm"), all);
+
+        // Empty, gone, or on the player itself: nothing goes, and the rule says why.
+        let away = w.dir.path().join("away");
+        fs::rename(&own, &away).unwrap();
+        let why = |cfg: &Config| {
+            w.to(cfg, vec![]);
+            assert_eq!(w.on_disk("Calm"), all);
+            w.state.broken(&cfg.playlists[0].id, PLAYER)
+        };
+        assert_eq!(why(&cfg), Some("folder.gone"));
+        fs::create_dir(&own).unwrap();
+        assert_eq!(why(&cfg), Some("folder.empty"));
+        let mut inside = cfg.clone();
+        inside.playlists[0].source_dir = w.dir.path().join("disk").to_string_lossy().into();
+        assert_eq!(why(&inside), Some("folder.on_device"));
+        fs::remove_dir(&own).unwrap();
+        fs::rename(&away, &own).unwrap();
+
+        // A song that the user takes out goes from the player too, but never what is not of OffSync.
+        fs::remove_file(own.join("song.mp3")).unwrap();
+        w.to(&cfg, vec![]);
+        assert_eq!(w.state.broken(&cfg.playlists[0].id, PLAYER), None);
+        assert_eq!(w.on_disk("Calm"), &all[..3]);
+
+        // The folder of the user stays as it is, also when the rule goes with its files.
+        let rules = crate::rules::Rules {
+            env: &w.env,
+            state: &w.state,
+            store: &w.store,
+            rates: &w.rates,
+            known: &w.known,
+        };
+        assert_eq!(rules.space(&cfg, &Default::default())[0].needs, 0);
+        let left = rules.remove(&cfg.playlists[0].id, PLAYER, false, true).unwrap();
+        assert!(left.playlists.is_empty());
+        let mut here: Vec<_> = crate::local::songs(&own).unwrap();
+        here.retain(|p| p.is_file());
+        assert_eq!(here.len(), 2);
+        assert_eq!(fs::read_dir(&own).unwrap().count(), 2);
     }
 }

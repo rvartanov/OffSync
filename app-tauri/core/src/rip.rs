@@ -210,7 +210,8 @@ impl Rip<'_> {
     /// `None` when nothing was started; otherwise, is there something new for the devices?
     pub fn run(&self, web: &mut dyn Browse) -> Option<bool> {
         let cfg = self.store.load();
-        let rules: Vec<&Rule> = cfg.playlists.iter().filter(|r| r.enabled).collect();
+        let rules: Vec<&Rule> =
+            cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()).collect();
         if !self.session.signed_in() {
             let why = Msg::new("yt.signed_out");
             let mut news = false;

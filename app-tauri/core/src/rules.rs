@@ -10,7 +10,7 @@ use crate::state::{Running, State, Task};
 use crate::sync::{connected, device_folder, At, Target};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
-use crate::{mtp, usb};
+use crate::{local, mtp, usb};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -51,6 +51,10 @@ impl Rules<'_> {
         rule: &Rule,
         counts: &HashMap<String, u32>,
     ) -> (Vec<PathBuf>, u64) {
+        if rule.is_folder() {
+            let dir = cfg.rule_dir(rule, &self.env.home);
+            return (dir.and_then(|d| local::songs(&d)).unwrap_or_default(), 0);
+        }
         let dir = cfg.rule_dir(rule, &self.env.home);
         let index = dir.as_deref().map(Index::load).unwrap_or_default();
         let listed = index.playlists.get(&rule.id).map(Vec::len);
@@ -71,6 +75,9 @@ impl Rules<'_> {
     ) -> u64 {
         let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
         let (files, missing) = self.songs(cfg, rule, counts);
+        if rule.is_folder() {
+            return local::estimate(&files, device.bitrate, plays);
+        }
         let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
         ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(device.bitrate)
     }
@@ -78,7 +85,7 @@ impl Rules<'_> {
     /// How much room the downloads of all rules take on this computer.
     fn space_here(&self, cfg: &Config, counts: &HashMap<String, u32>) -> Space {
         let mut rules: Vec<(String, u64)> = vec![];
-        for rule in cfg.playlists.iter().filter(|r| r.enabled) {
+        for rule in cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()) {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
             let size = there + missing * guess(ORIGINAL);
@@ -176,6 +183,8 @@ impl Rules<'_> {
             return Ok(cfg);
         };
         let rule = cfg.playlists.remove(at);
+        // The music of such a rule is of the user.
+        let downloads = downloads && !rule.is_folder();
         // Another device can still need the downloads. Say so before anything is removed.
         if downloads && cfg.playlists.iter().any(|r| r.id == rule.id) {
             return Err(Msg::new("rule.shared"));

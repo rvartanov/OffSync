@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod known;
 pub mod library;
 pub mod links;
+pub mod local;
 pub mod mirror;
 pub mod mtp;
 pub mod older;
