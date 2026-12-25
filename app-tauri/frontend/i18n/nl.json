@@ -13,6 +13,7 @@
   "missed.failed": "downloaden lukt nu niet",
   "missed.count": "Niet gelukt na 3 keer proberen: {count}",
   "missed.how": "OffSync blijft het af en toe zelf proberen.",
+  "missed.again": "Nummers opnieuw proberen",
   "missed.busy": "Wordt opnieuw geprobeerd",
   "rip.skipped": "{name} is overgeslagen. {why}",
   "rip.stopped": "Downloaden gestopt. De rest volgt de volgende keer.",

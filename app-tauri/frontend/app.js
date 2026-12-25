@@ -247,16 +247,16 @@ function whyBroken({ id, parts }) {
 const opened = new Set();
 function missedSongs(rule, { asked, songs }) {
   const count = t('missed.count', { count: songs.length });
-  const again = button(t(asked ? 'missed.busy' : 'act.again'), async () => {
+  const again = button(t(asked ? 'missed.busy' : 'missed.again'), async () => {
     await ask('retry_songs', { id: rule.id });
     await refresh();
-  }, { disabled: asked, 'aria-label': `${t(asked ? 'missed.busy' : 'act.again')}: ${rule.name}, ${count}` });
+  }, { disabled: asked, 'aria-label': `${t(asked ? 'missed.busy' : 'missed.again')}: ${rule.name}, ${count}` });
   const node = el('details', { className: 'missed', open: opened.has(rule.id) },
     el('summary', { textContent: count }),
     el('ul', {}, ...songs.map((s) => el('li', { textContent: `${s.name}: ${s.why}` }))),
     el('p', { className: 'ds-hint', textContent: t('missed.how') }));
   node.ontoggle = () => (node.open ? opened.add(rule.id) : opened.delete(rule.id));
-  return el('div', {}, node, el('div', { className: 'line' }, again));
+  return [node, again];
 }
 function ruleCard(rule) {
   const on = (key, place) => {
@@ -296,7 +296,11 @@ function ruleCard(rule) {
   }));
   if (wrong.length) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('rule.why', { why: wrong.map((w) => w.why).join(' ') }) }));
   const missed = status && (status.missed || []).find((m) => m.id === rule.id);
-  if (missed) card.append(missedSongs(rule, missed));
+  if (missed) {
+    const [list, again] = missedSongs(rule, missed);
+    card.append(list);
+    buttons.unshift(again);
+  }
   card.append(el('div', { className: 'line' }, ...buttons));
   return card;
 }

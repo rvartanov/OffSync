@@ -13,6 +13,7 @@
   "missed.failed": "downloading does not work now",
   "missed.count": "Did not work after 3 tries: {count}",
   "missed.how": "OffSync keeps trying now and then by itself.",
+  "missed.again": "Try songs again",
   "missed.busy": "Trying again",
   "rip.skipped": "{name} was skipped. {why}",
   "rip.stopped": "Download stopped. The rest follows next time.",

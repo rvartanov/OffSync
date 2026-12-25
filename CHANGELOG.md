@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A song that does not come in gets three tries. Then the rule names it and says why: not available on YouTube, or
-  downloading does not work now. "Try again" does so at once, and OffSync keeps trying now and then by itself.
+  downloading does not work now. "Try songs again" does so at once, and OffSync keeps trying now and then by itself.
 
 ## 0.1.0-beta.1 (25-12-2026)
 

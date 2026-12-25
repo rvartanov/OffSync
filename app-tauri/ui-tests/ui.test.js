@@ -360,7 +360,7 @@ test('songs that did not come in are named and can be tried again', async () => 
   await page.evaluate(() => { window.state.missed = [{ id: 'PL-1', asked: false, songs: [{ name: '<i>Band</i> - One', why: 'niet beschikbaar op YouTube' }] }]; });
   await page.getByText('Niet gelukt na 3 keer proberen: 1').click();
   await page.getByText('<i>Band</i> - One: niet beschikbaar op YouTube').waitFor();
-  await page.getByRole('button', { name: 'Opnieuw proberen: <b>Calm</b>' }).click();
+  await page.getByRole('button', { name: 'Nummers opnieuw proberen: <b>Calm</b>' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'retry_songs').pop());
   assert.deepEqual(last[1], { id: 'PL-1' });
   await page.evaluate(() => { window.state.missed[0].asked = true; });

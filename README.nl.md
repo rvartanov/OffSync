@@ -64,7 +64,7 @@ Daarna:
   helemaal te lezen, je bent uitgelogd, het apparaat is vol, of de map is van het apparaat verdwenen. Dan wordt er niets
   verwijderd. Probeer het opnieuw, wijzig de regel of verwijder hem.
 - Lukt het downloaden van een nummer niet, dan probeert OffSync het drie keer. Daarna staat het nummer bij de
-  regel, met de reden en de knop "Opnieuw proberen". OffSync blijft het ook zelf proberen: elk uur, of een keer
+  regel, met de reden en de knop "Nummers opnieuw proberen". OffSync blijft het ook zelf proberen: elk uur, of een keer
   per dag als YouTube zegt dat het nummer niet beschikbaar is.
 - "OffSync starten als ik inlog" (Instellingen) staat uit totdat je het aanzet. OffSync start dan zonder
   venster en toont een icoon in de menubalk of het systeemvak. Dat zegt wat er gebeurt, opent het
