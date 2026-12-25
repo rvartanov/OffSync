@@ -183,10 +183,12 @@ pub async fn link_choose(
     .await?
 }
 
+/// `automatic`: OffSync goes on by itself after a choice, so a pause holds.
 #[tauri::command]
-pub fn link_run(app: State<Shared>, id: String) {
+pub fn link_run(app: State<Shared>, id: String, automatic: bool) {
     let app = app.inner().clone();
-    std::thread::spawn(move || app.link(&id, Start::Now));
+    let start = if automatic { Start::Automatic } else { Start::Now };
+    std::thread::spawn(move || app.link(&id, start));
 }
 
 /// Look for a song in Apple Music, so that the user can add it to the library.

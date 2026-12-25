@@ -54,8 +54,8 @@ function linkCard(link) {
 const unfolded = new Set(); // the rules whose list is open
 let waiting = {}; // for each rule the songs that did not work
 const failedOf = (list) => list.filter((m) => ['open', 'missing'].includes(kindOf(m)));
-async function runLink(id) {
-  await ask('link_run', { id });
+async function runLink(id, automatic = false) {
+  await ask('link_run', { id, automatic });
   await refresh();
 }
 /** After a choice OffSync goes on by itself; a few choices in a row go together. */
@@ -64,7 +64,7 @@ function runSoon(id) {
   clearTimeout(later[id]);
   later[id] = setTimeout(() => {
     if (status && status.link.running) runSoon(id);
-    else if (linkOf(id)) runLink(id);
+    else if (linkOf(id)) runLink(id, true);
   }, 3000);
 }
 async function choose(id, m, pick) {
@@ -208,7 +208,7 @@ async function saveLink(e) {
   } catch (error) { say($('link-problem'), t(String(error))); return; }
   $('link').close();
   const made = cfg.links.find((l) => !before.has(l.id));
-  if (made && !cfg.paused) await runLink(made.id);
+  if (made) await runLink(made.id, true);
   else renderLinks();
   $('link-new').focus();
 }
