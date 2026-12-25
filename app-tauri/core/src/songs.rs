@@ -22,7 +22,10 @@ pub enum Sure {
     Certain,
     /// Goes by itself too: the same song, perhaps of another release.
     Probable,
-    /// Another recording, or perhaps another song.
+    /// The same song by the same artist, but another recording. Better than nothing, so it goes
+    /// too, and the rule shows it.
+    Recording,
+    /// Another artist, or perhaps another song.
     Doubtful,
 }
 
@@ -502,7 +505,13 @@ pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> 
     // Two remixes with other names are two remixes.
     let two = !full && a.kinds.iter().any(|k| *k != "live");
     if !kind || two || a.live != b.live || a.part != b.part || !name && !near {
-        return Some(Sure::Doubtful);
+        // Not a part of a song, a fan edit or somebody else singing.
+        let known = |k: &&str| {
+            ["live", "remix", "acoustic", "piano", "strings", "session", "again"].contains(k)
+        };
+        let other = who == Who::Same && name && a.part == b.part;
+        let other = other && a.kinds.symmetric_difference(&b.kinds).all(known);
+        return Some(if other { Sure::Recording } else { Sure::Doubtful });
     }
     let longest = song.seconds.max(other.seconds).unwrap_or(0);
     Some(match who {
@@ -512,6 +521,7 @@ pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> 
         // An addition that says nothing known, or another spelling.
         Who::Same if within(2) => Sure::Probable,
         Who::Close if (full || side) && within(3) => Sure::Probable,
+        Who::Same if full => Sure::Recording,
         _ => Sure::Doubtful,
     })
 }
@@ -613,7 +623,7 @@ pub mod tests {
     }
 
     #[test]
-    fn another_recording_waits_for_the_user() {
+    fn another_recording_is_never_taken_for_the_same() {
         let studio = ("Example", "Band A", 200);
         for other in [
             ("Example (Live)", "Band A", 200),
@@ -650,16 +660,26 @@ pub mod tests {
             ("Examples", "Band A", 200),
         ] {
             for (a, b) in [(studio, other), (other, studio)] {
-                assert!(matches!(sure(a, b), None | Some(Sure::Doubtful)), "{a:?} {b:?}");
+                assert!(sure(a, b).is_none_or(|s| s >= Sure::Recording), "{a:?} {b:?}");
             }
         }
-        for (a, b) in [
-            ("Example (Band B Remix)", "Example (Band C Remix)"),
-            ("Example (Part 1)", "Example (Part 2)"),
-            ("Example Part II", "Example Part III"),
-        ] {
+        for (a, b) in
+            [("Example (Part 1)", "Example (Part 2)"), ("Example Part II", "Example Part III")]
+        {
             let found = sure((a, "Band A", 200), (b, "Band A", 200));
             assert!(matches!(found, None | Some(Sure::Doubtful)), "{a}");
+        }
+        // Better than nothing: another recording by the artist. Not somebody else, or a fan edit.
+        for (other, artist, want) in [
+            ("Example (Live)", "Band A", Sure::Recording),
+            ("Example - Remix", "Band A", Sure::Recording),
+            ("Example", "Band A", Sure::Recording),
+            ("Example (Karaoke Version)", "Band A", Sure::Doubtful),
+            ("Example (Sped Up)", "Band A", Sure::Doubtful),
+            ("Example (Part 2)", "Band A", Sure::Doubtful),
+            ("Example (Live)", "Band B", Sure::Doubtful),
+        ] {
+            assert_eq!(sure(studio, (other, artist, 400)), Some(want), "{other}");
         }
         assert_eq!(sure(studio, ("Something", "Band A", 200)), None);
         for (a, b) in [("Example A", "Example B"), ("Love Example", "Live Example")] {
@@ -668,7 +688,7 @@ pub mod tests {
         for album in ["Live in Exampletown", "Live 1975", "Live and Loud", "MTV Unplugged in X"] {
             let mut live = song("2", "Example", "Band A", 201);
             live.album = album.into();
-            assert_eq!(judge(&song("1", "Example", "Band A", 200), &live), Some(Sure::Doubtful));
+            assert_eq!(judge(&song("1", "Example", "Band A", 200), &live), Some(Sure::Recording));
         }
         // The same collection, but someone else.
         let mut two = [song("1", "Example", "Band A", 200), song("2", "Example", "Band B", 200)];

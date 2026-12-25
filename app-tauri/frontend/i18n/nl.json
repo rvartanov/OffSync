@@ -251,13 +251,13 @@
   "pick.need": "Kies een nummer.",
   "sure.certain": "zeker",
   "sure.probable": "waarschijnlijk",
-  "sure.doubtful": "twijfel",
+  "sure.doubtful": "andere artiest of ander nummer",
   "job.link": "Muziekdiensten: {text}",
   "act.stop_link": "Stoppen",
   "link.many": "Er zijn ineens {count} nummers uit de bron verdwenen. Klopt dat, druk dan op Nu bijwerken.",
   "link.paused": "Automatisch syncen staat uit of op pauze. Nu bijwerken werkt wel.",
   "fail.title": "Niet gelukt ({count})",
-  "fail.other": "Alleen een andere versie gevonden: {offer}",
+  "fail.other": "Alleen iets anders gevonden: {offer}",
   "fail.missing": "Niet gevonden bij {service}. Zoek met andere woorden.",
   "fail.library": "Staat niet in je bibliotheek van Apple Music. Voeg het daar toe, dan neemt OffSync het vanzelf mee.",
   "fail.refused": "{service} nam dit nummer niet aan. OffSync probeert het opnieuw. Of kies een andere versie.",
@@ -277,5 +277,8 @@
   "eject.go_on": "Doorgaan met syncen",
   "eject.stop": "Stoppen en uitwerpen",
   "eject.stopping": "Stoppen…",
-  "eject.watch": "Een horloge hoef je niet uit te werpen. Haal het van de kabel als er geen sync loopt."
+  "eject.watch": "Een horloge hoef je niet uit te werpen. Haal het van de kabel als er geen sync loopt.",
+  "other.title": "Andere opname gebruikt ({count})",
+  "other.used": "Overgebracht als {offer}",
+  "sure.recording": "andere opname"
 }

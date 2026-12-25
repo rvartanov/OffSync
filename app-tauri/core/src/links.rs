@@ -136,6 +136,8 @@ pub struct Match {
     pub skip: bool,
     /// The user chose it, so OffSync does not change it.
     chosen: bool,
+    /// The pick is another recording of the song. OffSync found nothing better.
+    pub other: bool,
     /// What it can be, when that is not certain. For the user to choose.
     pub offers: Vec<Offer>,
     /// How often the target would not take it.
@@ -173,6 +175,8 @@ impl Kept {
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Count {
     pub found: usize,
+    /// Of those, the ones that are another recording.
+    pub other: usize,
     /// Waiting for a choice of the user.
     pub open: usize,
     pub missing: usize,
@@ -231,6 +235,7 @@ impl Memory {
         let mut n = Count::default();
         if let Some(kept) = self.lock().get(link) {
             for m in kept.songs.values() {
+                n.other += usize::from(m.other && m.pick.is_some() && !m.skip && m.refused == 0);
                 *(match m {
                     Match { skip: true, .. } => &mut n.skipped,
                     Match { pick: Some(_), refused: 0, .. } => &mut n.found,
@@ -265,7 +270,7 @@ impl Memory {
         let m = kept.songs.get_mut(song).ok_or_else(|| Msg::new("link.song_gone"))?;
         let before = std::mem::replace(&mut m.pick, pick.clone());
         m.skip = pick.is_none();
-        (m.refused, m.chosen) = (0, true);
+        (m.refused, m.chosen, m.other) = (0, true, false);
         let wanted = kept.wanted();
         kept.wrong.extend(before.map(|s| s.id).filter(|id| kept.added.contains(id)));
         kept.wrong.retain(|id| !wanted.contains(id));
@@ -295,7 +300,7 @@ struct Pass<'a> {
 }
 
 /// Goes up when OffSync gets better at finding songs. Then it looks again for what is missing.
-const WAY: u32 = 2;
+const WAY: u32 = 3;
 
 /// How many songs go to a service at once.
 const BATCH: usize = 25;
@@ -304,10 +309,10 @@ fn unsaved(_: io::Error) -> Msg {
     Msg::new("save.failed")
 }
 
-/// The one that goes by itself, if any.
+/// The same song, if it is there.
 fn best(song: &Song, found: Vec<Song>) -> Option<Song> {
     let first = offers(song, found).into_iter().next()?;
-    (first.sure != Sure::Doubtful).then_some(first.song)
+    (first.sure <= Sure::Probable).then_some(first.song)
 }
 
 impl Runner<'_> {
@@ -444,13 +449,16 @@ impl Runner<'_> {
                 }
             };
             m.looked = now;
-            if found.first().is_some_and(|o| o.sure != Sure::Doubtful) {
-                m.pick = Some(found.swap_remove(0).song);
-                m.offers.clear();
-            } else {
-                found.truncate(5);
-                m.offers = found;
+            found.truncate(5);
+            m.other = false;
+            if let Some(first) = found.first().filter(|o| o.sure != Sure::Doubtful) {
+                m.pick = Some(first.song.clone());
+                m.other = first.sure == Sure::Recording;
             }
+            if m.pick.is_some() && !m.other {
+                found.clear();
+            }
+            m.offers = found;
             if at % 20 == 19 {
                 self.memory.put(&link.id, kept).map_err(unsaved)?;
             }
@@ -729,8 +737,8 @@ mod tests {
             let to = Made {
                 shop: vec![
                     song("y1", "One", "Band", 101),
-                    song("y2", "Two (Live)", "Band", 100),
-                    song("y2b", "Two", "Band", 180),
+                    song("y2", "Two (Karaoke)", "Band", 100),
+                    song("y2b", "Two", "Somebody", 180),
                 ],
                 ..Made::default()
             };
@@ -781,6 +789,22 @@ mod tests {
         w.from.list.retain(|s| s.id != "a1");
         w.run(Start::Automatic);
         assert_eq!(w.ids(), ["own"]);
+    }
+
+    #[test]
+    fn another_recording_goes_too_and_can_be_changed_afterwards() {
+        let mut w = World::new(false, "T");
+        w.to.shop.push(song("y3", "Three (Live)", "Band", 150));
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y1", "y3"]);
+        let n = w.memory.count("l1");
+        assert_eq!((n.found, n.other), (2, 1));
+        // It is a choice of OffSync until the user makes one: then the first one goes out again.
+        let better = song("y9", "Three", "Band", 100);
+        w.memory.choose(&w.state, "l1", "a3", Some(better.clone())).unwrap();
+        w.to.shop.push(better);
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.memory.count("l1").other), (vec!["y1", "y9"], 0));
     }
 
     #[test]

@@ -46,7 +46,7 @@ function core() {
   const song = (id, title, artist, seconds) => ({ id, title, artist, album: '', seconds });
   w.matches = [
     { song: song('a1', 'One', 'Band', 100), at: 0, pick: song('y1', 'One', 'Band', 101), skip: false, offers: [] },
-    { song: song('a2', '<b>Two</b>', 'Band', 100), at: 1, pick: null, skip: false, offers: [{ song: song('y2', 'Two (Live)', 'Band', 180), sure: 'doubtful' }] },
+    { song: song('a2', '<b>Two</b>', 'Band', 100), at: 1, pick: null, skip: false, offers: [{ song: song('y2', 'Two (Karaoke)', 'Band', 180), sure: 'doubtful' }] },
     { song: song('a3', 'Three', 'Band', 100), at: 2, pick: null, skip: false, offers: [] },
   ];
   w.state = {
@@ -409,6 +409,23 @@ test('closing the window explains once that OffSync goes on', async () => {
   await page.close();
 });
 
+test('another recording that was used is in the rule and can be changed', async () => {
+  const page = await open();
+  await page.evaluate(() => {
+    window.state.links.l1 = { found: 2, other: 1, open: 0, missing: 1, skipped: 0 };
+    const m = window.matches[1];
+    Object.assign(m, { other: true, pick: { ...m.offers[0].song, title: 'Two (Live)' }, offers: [] });
+  });
+  await go(page, 'services');
+  const card = page.locator('#links > .ds-card');
+  await card.getByText('Andere opname gebruikt (1)').click();
+  await card.getByText('Overgebracht als Two (Live) – Band · 3:00').waitFor();
+  await card.getByRole('button', { name: 'Wijzigen: <b>Two</b> – Band' }).click();
+  await page.getByRole('dialog', { name: 'Welk nummer is dit?' }).getByLabel(/Two \(Live\)/).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('what did not work is in the rule, with a way out', async () => {
   const page = await open();
   await go(page, 'services');
@@ -416,7 +433,7 @@ test('what did not work is in the rule, with a way out', async () => {
   assert.match(await card.textContent(), /Apple Music: <i>Run<\/i> → YouTube Music/);
   assert.match(await card.textContent(), /1 gelukt · 2 niet gelukt/);
   await card.getByText('Niet gelukt (2)').click();
-  await card.getByText('Alleen een andere versie gevonden: Two (Live) – Band · 3:00').waitFor();
+  await card.getByText('Alleen iets anders gevonden: Two (Karaoke) – Band · 3:00').waitFor();
   await card.getByText('Niet gevonden bij YouTube Music.').waitFor();
   // One press takes the other version, and the rule goes on by itself.
   await page.evaluate(() => { window.state.links.l1 = { found: 2, open: 0, missing: 1, skipped: 0 }; });

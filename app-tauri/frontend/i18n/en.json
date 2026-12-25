@@ -251,13 +251,13 @@
   "pick.need": "Choose a song.",
   "sure.certain": "certain",
   "sure.probable": "probable",
-  "sure.doubtful": "doubtful",
+  "sure.doubtful": "another artist or song",
   "job.link": "Music services: {text}",
   "act.stop_link": "Stop",
   "link.many": "{count} songs left the source at once. If that is right, choose Update now.",
   "link.paused": "Automatic sync is off or paused. Update now still works.",
   "fail.title": "Did not work ({count})",
-  "fail.other": "Only another version was found: {offer}",
+  "fail.other": "Only something else was found: {offer}",
   "fail.missing": "Not found at {service}. Search with other words.",
   "fail.library": "Not in your Apple Music library. Add it there and OffSync takes it along by itself.",
   "fail.refused": "{service} did not take this song. OffSync tries again. Or choose another version.",
@@ -277,5 +277,8 @@
   "eject.go_on": "Go on syncing",
   "eject.stop": "Stop and eject",
   "eject.stopping": "Stopping…",
-  "eject.watch": "A watch does not have to be ejected. Take it off the cable when no sync is busy."
+  "eject.watch": "A watch does not have to be ejected. Take it off the cable when no sync is busy.",
+  "other.title": "Another recording used ({count})",
+  "other.used": "Brought over as {offer}",
+  "sure.recording": "another recording"
 }

@@ -65,12 +65,14 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
 2. **Klaar.** OffSync zoekt elk nummer op titel, artiest en lengte en voegt het toe. Daarna volgt het
    vanzelf, elk kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf.
    "Automatisch syncen pauzeren" stopt dit ook.
-3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem de andere versie die gevonden is,
+3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem wat er wel gevonden is,
    zoek zelf, of sla het nummer over. Bij "Alle nummers" zie je wat er gekozen is en kun je dat wijzigen.
 
 - Kleine verschillen maken niet uit: gastartiesten, "remastered" of "radio edit", accenten, haakjes,
-  spelling, een ander schrift of een andere lengte van hetzelfde nummer. Een live-versie, remix,
-  karaokeversie of versie in een andere taal is een andere opname; die laat OffSync zien en dan kies jij.
+  spelling, een ander schrift of een andere lengte van hetzelfde nummer. Is er alleen
+  een andere opname van dezelfde artiest, zoals een live-versie, dan neemt OffSync die en staat dat in de
+  regel, zodat je het kunt wijzigen. Een karaokeversie, een cover of een nummer van iemand anders gaat
+  alleen mee als jij het kiest.
 - Een nummer dat al in de tweede playlist staat, komt er niet nog een keer bij.
 - Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
   tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.

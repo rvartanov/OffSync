@@ -5,7 +5,7 @@
 const serviceName = (service) => t(`service.${service}`);
 const otherService = (service) => (service === 'apple' ? 'youtube' : 'apple');
 const linkOf = (id) => cfg.links.find((l) => l.id === id);
-const countOf = (id) => (status && status.links[id]) || { found: 0, open: 0, missing: 0, skipped: 0 };
+const countOf = (id) => (status && status.links[id]) || { found: 0, other: 0, open: 0, missing: 0, skipped: 0 };
 const songText = (s) => [s.title, s.artist].filter(Boolean).join(' – ');
 function songDetail(s) {
   const time = s.seconds ? `${Math.floor(s.seconds / 60)}:${String(s.seconds % 60).padStart(2, '0')}` : '';
@@ -40,7 +40,8 @@ function linkCard(link) {
     el('p', { className: 'ds-hint', textContent: t('link.counts', { ...count, failed }) }));
   if (cfg.paused || !cfg.live) card.append(el('p', { className: 'ds-hint', textContent: t('link.paused') }));
   if (broken) card.append(el('p', { className: 'ds-banner ds-banner--warn', textContent: t('link.why', { why: broken.why }) }));
-  if (failed) card.append(failures(link, failed));
+  if (failed) card.append(failures(link, failed, 'fail'));
+  if (count.other) card.append(failures(link, count.other, 'other'));
   card.append(check('enabled', 'link.on'), check('remove', 'link.remove'));
   card.append(el('div', { className: 'line' },
     button(t('link.songs'), () => openSongs(link.id), label('link.songs')),
@@ -53,7 +54,8 @@ function linkCard(link) {
 
 const unfolded = new Set(); // the rules whose list is open
 let waiting = {}; // for each rule the songs that did not work
-const failedOf = (list) => list.filter((m) => ['open', 'missing'].includes(kindOf(m)));
+const isOther = (m) => Boolean(m.other) && kindOf(m) === 'found';
+const failedOf = (list) => list.filter((m) => isOther(m) || ['open', 'missing'].includes(kindOf(m)));
 async function runLink(id, automatic = false) {
   await ask('link_run', { id, automatic });
   await refresh();
@@ -76,6 +78,12 @@ function failure(link, m) {
   const [offer] = m.offers;
   const apple = link.target.service === 'apple';
   const values = { offer: offer ? [songText(offer.song), songDetail(offer.song)].filter(Boolean).join(' · ') : '', service: serviceName(link.target.service) };
+  if (isOther(m)) {
+    const pick = [songText(m.pick), songDetail(m.pick)].filter(Boolean).join(' · ');
+    return el('li', { className: 'ds-card' }, el('div', { className: 'name', textContent: songText(m.song) }),
+      el('p', { className: 'ds-hint', textContent: t('other.used', { offer: pick }) }),
+      el('div', { className: 'line' }, button(t('act.change'), () => { shownLink = link.id; openPick(m); }, label('act.change'))));
+  }
   const why = m.pick ? 'fail.refused' : offer ? 'fail.other' : apple ? 'fail.library' : 'fail.missing';
   const buttons = [];
   if (!m.pick && offer) {
@@ -91,12 +99,13 @@ function failure(link, m) {
   return el('li', { className: 'ds-card' }, el('div', { className: 'name', textContent: songText(m.song) }),
     el('p', { className: 'ds-hint', textContent: t(why, values) }), el('div', { className: 'line' }, ...buttons));
 }
-function failures(link, count) {
-  const list = el('ul', { className: 'plain stack' }, ...(waiting[link.id] || []).map((m) => failure(link, m)));
-  const box = el('details', { open: unfolded.has(link.id) },
-    el('summary', { textContent: t('fail.title', { count }) }), list);
-  box.dataset.link = link.id;
-  box.ontoggle = () => { if (box.open) unfolded.add(link.id); else unfolded.delete(link.id); };
+function failures(link, count, kind) {
+  const other = kind === 'other';
+  const list = el('ul', { className: 'plain stack' }, ...(waiting[link.id] || []).filter((m) => isOther(m) === other).map((m) => failure(link, m)));
+  const box = el('details', { open: unfolded.has(kind + link.id) },
+    el('summary', { textContent: t(`${kind}.title`, { count }) }), list);
+  if (!other) box.dataset.link = link.id;
+  box.ontoggle = () => { if (box.open) unfolded.add(kind + link.id); else unfolded.delete(kind + link.id); };
   return box;
 }
 let reading = 0;
@@ -104,8 +113,8 @@ async function readFailures() {
   const mine = ++reading;
   const now = {};
   for (const { id } of cfg.links) {
-    const { open, missing } = countOf(id);
-    if (open + missing) {
+    const { open, missing, other } = countOf(id);
+    if (open + missing + other) {
       try { now[id] = failedOf(await invoke('link_matches', { id })); } catch { now[id] = waiting[id] || []; }
     }
   }
