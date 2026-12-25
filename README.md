@@ -33,6 +33,8 @@ After that:
 - A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
   downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
+- When you give a rule another playlist or take a device off it, OffSync asks what to do with the old
+  files: delete them or leave them. It deletes only what it put there itself.
 - "Pause automatic sync" stops everything that OffSync does by itself, downloads too. The buttons
   keep working.
 - Changing the bitrate of a device asks whether to convert the music that is there, or to use it for

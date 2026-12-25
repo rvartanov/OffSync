@@ -291,16 +291,19 @@ function draft(now = cfg) {
   const before = editing ? next.playlists.filter((r) => r.id === editing.id) : [];
   const parts = (chosen.length ? chosen : ['']).map((device) => {
     const same = before.find((r) => r.device === device);
-    const part = { ...(same || { ...(before[0] || { enabled: true }), folder: '' }), name: picked.title, id: picked.id, device };
+    const part = { ...(same || { ...(before[0] || (editing ? editing.parts[0] : { enabled: true })), folder: '' }), name: picked.title, id: picked.id, device };
     // The core gives new folders. A playlist never takes over the folder of another one.
-    if (!before.length || editing.id !== part.id) Object.assign(part, { folder: '', rip_dir: '', source_dir: picked.path || '' });
+    if (!editing || editing.id !== part.id) Object.assign(part, { folder: '', rip_dir: '', source_dir: picked.path || '' });
     return part;
   });
-  const at = before.length ? next.playlists.indexOf(before[0]) : next.playlists.length;
+  const at = before.length ? next.playlists.indexOf(before[0]) : editing ? editing.at : next.playlists.length;
   next.playlists.splice(at, 0, ...parts);
   next.playlists = next.playlists.filter((r) => !before.includes(r));
   return { next, id: picked.id, parts };
 }
+/** What a changed rule no longer has: everything with another playlist, or the devices taken off. */
+const leaves = (made) => (editing ? editing.parts : []).filter((p) => editing.id !== made.id
+  || p.device && !made.parts.some((x) => x.device === p.device));
 function ruleProblem(message) {
   $('rule-problem').textContent = message;
   $('rule-problem').hidden = !message;
@@ -308,8 +311,7 @@ function ruleProblem(message) {
 function ruleChanged() {
   ruleProblem('');
   const made = draft();
-  const left = (p) => p.device && !made.parts.some((x) => x.device === p.device);
-  $('rule-moves').hidden = !(editing && made && (editing.id !== made.id || editing.parts.some(left)));
+  $('rule-moves').hidden = !made || leaves(made).length === 0;
   if (!made) { measuring++; $('rule-room').textContent = ''; return; }
   showRoom($('rule-room'), made.next, made.parts.map((p) => p.device), made.id);
 }
@@ -349,7 +351,7 @@ function renderSource() {
 }
 function openRule(rule) {
   pickedBefore = null;
-  editing = rule || null;
+  editing = rule ? { ...rule, at: cfg.playlists.findIndex((r) => r.id === rule.id) } : null;
   picked = rule ? { id: rule.id, title: rule.name, ...(isFolder(rule) ? { path: rule.source_dir } : {}) } : null;
   $(rule && isFolder(rule) ? 'from-folder' : 'from-list').checked = true;
   $('rule-title').textContent = t(rule ? 'rule.change' : 'rules.new');
@@ -367,11 +369,20 @@ function openRule(rule) {
   ruleChanged();
   $('rule').showModal();
 }
-async function saveRule(e) {
+function saveRule(e) {
   e.preventDefault();
   const folder = $('from-folder').checked;
   if (!draft()) { ruleProblem(t(folder ? 'rule.need_folder' : 'rule.need_playlist')); return; }
   if (folder && !chosenDevices().length) { ruleProblem(t('rule.need_device')); return; }
+  const made = draft();
+  // Before anything of the old one goes, the new one has to be possible.
+  if (cfg.playlists.some((r) => r.id === made.id) && (!editing || editing.id !== made.id)) { ruleProblem(t('rule.exists')); return; }
+  const old = leaves(made);
+  const places = old.some((p) => deviceOf(p.device)) || editing && editing.id !== made.id && !isFolder(editing);
+  if (places) openRemove({ ...editing, parts: old }, editing.id !== made.id);
+  else storeRule();
+}
+async function storeRule() {
   try {
     await store((now) => {
       const { next, id, parts } = draft(now);
@@ -389,20 +400,27 @@ async function saveRule(e) {
 }
 
 let removing = null;
-function openRemove(rule) {
+let changing = false; // not removed, but changed: the question is what happens to the old files
+/** `other`: only for a change, whether the rule gets another playlist. */
+function openRemove(rule, other) {
   removing = rule;
-  $('remove-title').textContent = t('remove.title', { name: rule.name });
-  $('remove-devices').replaceChildren(...rule.parts.filter((p) => p.device).map((p) => el('label', { className: 'ds-check' },
-    el('input', { type: 'checkbox', value: p.device }), el('span', { textContent: t('remove.device', { name: placeName(p.device) }) }))));
-  $('remove-downloads').checked = false;
-  $('remove-downloads').closest('label').hidden = isFolder(rule);
-  $('remove-text').textContent = t(isFolder(rule) ? 'remove.folder' : 'remove.text');
+  changing = other !== undefined;
+  $('remove-title').textContent = t(changing ? 'change.title' : 'remove.title', { name: rule.name });
+  $('remove-go').textContent = t(changing ? 'change.clear' : 'remove.go');
+  $('remove-keep').hidden = !changing;
+  $('remove-devices').replaceChildren(...rule.parts.filter((p) => (changing ? deviceOf(p.device) : p.device)).map((p) => el('label', { className: 'ds-check' },
+    el('input', { type: 'checkbox', value: p.device, checked: changing && isOn(deviceOf(p.device)) }), el('span', { textContent: t('remove.device', { name: placeName(p.device) }) }))));
+  const downloads = !isFolder(rule) && other !== false;
+  $('remove-downloads').checked = changing && downloads;
+  $('remove-downloads').closest('label').hidden = !downloads;
+  $('remove-text').textContent = t(changing ? 'change.text' : isFolder(rule) ? 'remove.folder' : 'remove.text');
   $('remove-problem').hidden = true;
   $('remove').showModal();
 }
 function removeRule(e) {
   e.preventDefault();
   return busy($('remove-go'), 'remove.busy', async () => {
+    if (changing && !document.querySelector('#remove input:checked')) { await keepFiles(); return; }
     const clear = [...document.querySelectorAll('#remove-devices input:checked')].map((i) => i.value);
     // Clearing a device can fail, for example when it is not connected. So that comes first.
     const all = removing.parts.map((p) => p.device).sort((a, b) => clear.includes(b) - clear.includes(a));
@@ -422,10 +440,15 @@ function removeRule(e) {
       }
     }
     $('remove').close();
+    if (changing) await storeRule();
     renderRules();
     await refresh();
-    $('rule-new').focus();
+    if (!$('rule').open) $('rule-new').focus();
   });
+}
+function keepFiles() {
+  $('remove').close();
+  return storeRule();
 }
 
 async function fetchPlaylists() {
@@ -710,6 +733,7 @@ $('source-browse').onclick = () => chooseFolder(picked && picked.path ? picked.p
 $('rule-cancel').onclick = () => $('rule').close();
 $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();
+$('remove-keep').onclick = keepFiles;
 $('eject-cancel').onclick = () => $('eject').close();
 $('eject-stop').onclick = () => busy($('eject-stop'), 'eject.stopping', async () => {
   $('eject-cancel').disabled = true;

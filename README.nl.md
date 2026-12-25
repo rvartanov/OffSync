@@ -35,6 +35,8 @@ Daarna:
 - Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
   gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
+- Geef je een regel een andere playlist of haal je er een apparaat af, dan vraagt OffSync wat er met de
+  oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.
 - "Automatisch syncen pauzeren" stopt alles wat OffSync vanzelf doet, ook downloaden. De knoppen
   blijven werken.
 - Verander je de bitrate van een apparaat, dan vraagt OffSync of het de muziek die er al staat moet

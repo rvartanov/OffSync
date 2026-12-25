@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When a rule gets another playlist or loses a device, OffSync asks whether the old files are deleted or stay.
 - A rule can be removed or changed at any moment, also during a download or a sync. A removal
   stops only the work for that rule; the rest goes on. A changed rule is synced again as it is now. Removing files from a device interrupts a sync, which then goes on by itself.
 - A player is ejected only when the download is done and all songs are on it. Before, connecting it during a

@@ -192,14 +192,15 @@ test('a rule can do without a device, get one later and lose it again', async ()
   await dialog.getByLabel('PLAYER').check();
   await dialog.getByText('Dat past niet').waitFor();
   await dialog.getByText('Op deze computer: 1,5 GB.').waitFor();
-  assert.equal(await dialog.getByText('blijft staan').isVisible(), false);
+  assert.equal(await dialog.getByText('vraagt OffSync').isVisible(), false);
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → PLAYER' }).waitFor();
   assert.deepEqual([(await rule()).device, (await rule()).rip_dir], ['mass:U-1', 'Run']);
   await change.click();
   await dialog.getByLabel('PLAYER').uncheck();
-  await dialog.getByText('blijft staan').waitFor();
+  await dialog.getByText('vraagt OffSync').waitFor();
   await save.click();
+  await page.locator('#remove').getByRole('button', { name: 'Laten staan' }).click();
   await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
   assert.deepEqual([(await rule()).device, (await rule()).rip_dir], ['', 'Run']);
   assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'remove_rule')), false);
@@ -242,9 +243,9 @@ test('a changed rule gets a new folder only for another device', async () => {
   await change.click();
   await page.locator('#rule').getByLabel('PLAYER').uncheck();
   await page.locator('#rule').getByLabel('Garmin Example').check();
-  await page.getByText('blijft staan. Wil je dat weg hebben?').waitFor();
   await page.locator('#rule-room').getByText('vrij op Garmin Example').waitFor();
   await save.click();
+  await page.locator('#remove').getByRole('button', { name: 'Laten staan' }).click();
   await page.waitForFunction(() => window.cfg.playlists[0].device === 'mtp:1');
   const rule = await page.evaluate(() => window.cfg.playlists[0]);
   assert.deepEqual([rule.folder, rule.rip_dir], ['', '<b>Calm</b>']);
@@ -258,7 +259,7 @@ test('one rule goes to several devices', async () => {
   await dialog.getByLabel('Garmin Example').check();
   await dialog.locator('#rule-room').getByText('vrij op PLAYER').waitFor();
   await dialog.locator('#rule-room').getByText('vrij op Garmin Example').waitFor();
-  assert.equal(await dialog.getByText('blijft staan').isVisible(), false);
+  assert.equal(await dialog.getByText('vraagt OffSync').isVisible(), false);
   await dialog.getByRole('button', { name: 'Opslaan' }).click();
   await page.getByRole('heading', { name: '<b>Calm</b> → PLAYER, Garmin Example' }).waitFor();
   assert.equal(await page.locator('#rules h3').count(), 1);
@@ -287,6 +288,37 @@ test('one rule goes to several devices', async () => {
     { id: 'PL-1', device: 'mtp:1', onDevice: true, downloads: false },
     { id: 'PL-1', device: 'mass:U-1', onDevice: false, downloads: true },
   ]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('another playlist asks what happens to the old files', async () => {
+  const page = await open();
+  const dialog = page.locator('#rule');
+  const ask = page.getByRole('dialog', { name: 'Oude bestanden van <b>Calm</b> wissen?' });
+  const pick = async () => {
+    await page.getByRole('button', { name: 'Wijzigen: <b>Calm</b>' }).click();
+    await dialog.getByLabel('Run/Fast').check();
+    await dialog.getByRole('button', { name: 'Opslaan' }).click();
+    await ask.waitFor();
+  };
+  const now = () => page.evaluate(() => [window.cfg.playlists.map((r) => [r.id, r.device]), window.calls.filter((c) => c[0] === 'remove_rule').map((c) => c[1])]);
+  await pick();
+  assert.equal(await ask.getByRole('checkbox', { checked: true }).count(), 2);
+  // Nothing happens without an answer.
+  await ask.getByRole('button', { name: 'Annuleren' }).click();
+  assert.deepEqual(await now(), [[['PL-1', 'mass:U-1']], []]);
+  await dialog.getByRole('button', { name: 'Annuleren' }).click();
+  // When the files cannot go, the rule stays as it was.
+  await page.evaluate(() => { window.refuse = true; });
+  await pick();
+  await ask.getByRole('button', { name: 'Wissen' }).click();
+  await ask.getByText('Sluit het apparaat eerst aan.').waitFor();
+  assert.deepEqual((await now())[0], [['PL-1', 'mass:U-1']]);
+  await page.evaluate(() => { window.refuse = false; window.calls = []; });
+  await ask.getByRole('button', { name: 'Wissen' }).click();
+  await page.getByRole('heading', { name: 'Run/Fast → PLAYER' }).waitFor();
+  assert.deepEqual(await now(), [[['PL-2', 'mass:U-1']], [{ id: 'PL-1', device: 'mass:U-1', onDevice: true, downloads: true }]]);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
