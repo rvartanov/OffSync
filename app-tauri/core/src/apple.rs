@@ -71,23 +71,27 @@ set theTracks to rest of argv
 set p to first user playlist whose persistent ID is theId
 if smart of p or special kind of p is not none then error \"not a plain playlist\" number 1001
 set added to {}
-set missing to {}
+set absent to {}
 set problem to 0
 repeat with t in theTracks
 set trackId to contents of t
 try
 if (count of (every track of library playlist 1 whose persistent ID is trackId)) is 0 then
-set end of missing to trackId
+set end of absent to trackId
 else
 duplicate (first track of library playlist 1 whose persistent ID is trackId) to p
 set end of added to trackId
 end if
 on error number n
+if n is -1728 then
+set end of absent to trackId
+else
 set problem to n
 exit repeat
+end if
 end try
 end repeat
-set fields to {added, missing, {problem}}"
+set fields to {added, absent, {problem}}"
 );
 const REMOVE: &str = script!(
     "set theId to item 1 of argv
