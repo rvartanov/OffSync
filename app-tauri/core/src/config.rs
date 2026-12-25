@@ -9,6 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+/// Where downloads go, unless the user chose another place.
+const SYNC_FOLDER: &str = "~/Music/OffSync";
+
 /// The form of the settings file. Files without a number are from before the sync rules.
 pub const VERSION: u32 = 2;
 
@@ -157,7 +160,7 @@ impl Default for Config {
         Config {
             version: VERSION,
             revision: 0,
-            rip_base: "~/Music/OffSync".into(),
+            rip_base: SYNC_FOLDER.into(),
             paused: false,
             prune_rip: false,
             language: "nl".into(),
@@ -258,6 +261,28 @@ impl Config {
             }
             self.playlists[i] = named;
         }
+    }
+
+    /// Is `dir`, the folder of this rule, one that OffSync manages alone? Then everything in it is
+    /// of OffSync. A folder that the user chose, or that another rule uses, can have other music.
+    pub fn owns_folder(&self, rule: &Rule, dir: &Path, home: &Path) -> bool {
+        let real = |p: &Path| p.canonicalize().ok();
+        let base = expand_home(SYNC_FOLDER, home);
+        let (Some(at), Some(inside), Ok(below)) = (real(dir), real(&base), dir.strip_prefix(&base))
+        else {
+            return false;
+        };
+        // A folder rule takes along what is in the folders below it.
+        let uses = |r: &Rule, d: &Path| d == at || r.is_folder() && at.starts_with(d);
+        let others = self.playlists.iter().filter(|r| r.id != rule.id);
+        rule.source_dir.is_empty()
+            && expand_home(&self.rip_base, home) == base
+            // Not by way of a link to another folder.
+            && at != inside
+            && at == inside.join(below)
+            && !others
+                .filter_map(|r| Some((r, real(&self.rule_dir(r, home)?)?)))
+                .any(|(r, d)| uses(r, &d))
     }
 
     /// Where the downloads of a playlist live, or nothing for a folder outside the sync folder.

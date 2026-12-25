@@ -1,7 +1,7 @@
 //! Download what is missing.
 
 use crate::config::{Config, Rule, Store};
-use crate::files::{file_name, same_name_key, sanitize};
+use crate::files::{audio_files, file_name, normalize, same_name_key, sanitize};
 use crate::i18n::Msg;
 use crate::library::{is_song, match_existing, Index};
 use crate::proc::run_until;
@@ -190,16 +190,37 @@ impl Rip<'_> {
         };
         let mut index = Index::load(&dir);
         let found = match_existing(&songs, &dir, &index);
+        // The settings as they are now: a download of many songs takes long.
+        let cfg = &self.store.load();
+        let owned = cfg.prune_rip && cfg.owns_folder(rule, &dir, &self.env.home);
         for (id, path) in &found {
             index.files.insert(id.clone(), file_name(path));
+            // A song that somebody else put there counts as downloaded.
+            if owned {
+                index.made.insert(file_name(path));
+            }
         }
         let before = index.playlists.get(&rule.id).cloned();
         let mut gone = index.update(&rule.id, &songs);
         let changed = before.as_ref() != index.playlists.get(&rule.id);
-        // YouTube does not play these now, so they could not be downloaded again.
+        // OffSync keeps its own folder clean: what is of no song in the playlist goes too. With another
+        // playlist in this folder it cannot tell what is loose.
+        let alone = index.playlists.len() == 1;
+        if owned && alone {
+            let used: HashSet<String> =
+                found.values().map(|p| same_name_key(&file_name(p))).collect();
+            let loose = audio_files(&dir).iter().map(|p| file_name(p)).collect::<Vec<_>>();
+            gone.extend(loose.into_iter().filter(|n| !used.contains(&same_name_key(n))));
+            gone.sort();
+            gone.dedup();
+        }
+        // These could not be downloaded again now, or this file may well be the song.
+        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
         let stays = |stem: &str| {
-            listed.unplayable.iter().any(|t| {
-                is_song(stem, t) || same_name_key(stem) == same_name_key(&sanitize(&t.display()))
+            listed.unplayable.iter().chain(missing.clone()).any(|t| {
+                is_song(stem, t)
+                    || normalize(stem) == normalize(&t.display())
+                    || same_name_key(stem) == same_name_key(&sanitize(&t.display()))
             })
         };
         gone.retain(|n| !stays(&Path::new(n).file_stem().unwrap_or_default().to_string_lossy()));
@@ -215,7 +236,6 @@ impl Rip<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         }
-        let missing = songs.iter().filter(|t| !found.contains_key(&t.video_id));
         let ids: HashSet<&str> = missing.clone().map(|t| &t.video_id[..]).collect();
         self.state.keep_missed(&rule.id, &|song| ids.contains(song));
         let mut todo: Vec<&Track> = missing
@@ -464,6 +484,88 @@ mod tests {
     }
 
     #[test]
+    fn offsync_manages_its_own_folder_and_no_other() {
+        for how in ["own", "chosen", "other base", "shared", "above", "link", "off"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (env, state, store, session) = world(dir.path(), how != "off");
+            let mut cfg = store.load();
+            let music = dir.path().join(match how {
+                "chosen" => "mine",
+                "other base" => "all/Calm",
+                "link" => "Music/OffSync/Other",
+                _ => "Music/OffSync/Calm",
+            });
+            fs::create_dir_all(&music).unwrap();
+            match how {
+                "chosen" => cfg.playlists[0].source_dir = music.to_string_lossy().into_owned(),
+                "other base" => cfg.rip_base = "~/all".into(),
+                "above" => cfg.playlists.push(Rule {
+                    id: "folder:above".into(),
+                    source_dir: "~/Music".into(),
+                    ..Rule::default()
+                }),
+                "link" => std::os::unix::fs::symlink(&music, music.with_file_name("Calm")).unwrap(),
+                "shared" => {
+                    let also =
+                        Rule { id: "PL-also".into(), enabled: false, ..cfg.playlists[0].clone() };
+                    cfg.playlists.push(also);
+                }
+                _ => {}
+            }
+            store.save(&cfg).unwrap();
+            for name in ["Band - By hand.m4a", "Band - Loose.m4a", "Band - Grey.m4a", "notes.txt"] {
+                fs::write(music.join(name), "x").unwrap();
+            }
+            let rip = Rip {
+                env: &env,
+                state: &state,
+                store: &store,
+                session: &session,
+                pause: Duration::ZERO,
+                quiet: false,
+                only: None,
+            };
+            let new = || item("video-0001", "New", "Band");
+            let grey = || item("", "Grey", "Band");
+            let with = first(vec![new(), item("video-hand", "By hand", "Band"), grey()]);
+            rip.run(&mut Pages(vec![Ok(with)]));
+            assert!(music.join("Band - By hand.m4a").exists());
+            assert_eq!(music.join("Band - Loose.m4a").exists(), how != "own", "{how}");
+            rip.run(&mut Pages(vec![Ok(first(vec![new(), grey()]))]));
+            assert_eq!(music.join("Band - By hand.m4a").exists(), how != "own", "{how}");
+            // YouTube does not play it now, so it could not come back.
+            assert!(music.join("Band - Grey.m4a").exists() && music.join("notes.txt").exists());
+            assert!(music.join("Band - New.m4a").exists());
+        }
+    }
+
+    #[test]
+    fn a_song_that_got_another_number_keeps_its_file_until_the_new_one_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, state, store, session) = world(dir.path(), true);
+        let music = dir.path().join("Music/OffSync/Calm");
+        fs::create_dir_all(&music).unwrap();
+        fs::write(music.join("Band, Guest - Broken.m4a"), "x").unwrap();
+        fs::write(
+            music.join(".shokz-sync-index.json"),
+            r#"{"files":{"video-left":"Band, Guest - Broken.m4a"},
+                "playlists":{"PL-made-up":["video-left"]},"made":["Band, Guest - Broken.m4a"]}"#,
+        )
+        .unwrap();
+        let rip = Rip {
+            env: &env,
+            state: &state,
+            store: &store,
+            session: &session,
+            pause: Duration::ZERO,
+            quiet: false,
+            only: None,
+        };
+        rip.run(&mut Pages(vec![Ok(first(vec![item("video-fail", "Broken", "Band")]))]));
+        assert!(music.join("Band, Guest - Broken.m4a").exists());
+    }
+
+    #[test]
     fn downloads_what_is_missing_and_cleans_up() {
         let dir = tempfile::tempdir().unwrap();
         let (env, state, store, session) = world(dir.path(), true);
@@ -506,15 +608,7 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            [
-                ".shokz-sync-index.json",
-                "Band - Dead.m4a",
-                "Band - Mine.m4a",
-                "Band - New-.m4a",
-                "Band - Old.m4a",
-                "Own.m4a",
-                "Somebody - I New.m4a"
-            ]
+            [".shokz-sync-index.json", "Band - Dead.m4a", "Band - New-.m4a", "Band - Old.m4a",]
         );
         assert_eq!(state.keys(), ["rip.done"]);
         // Paused: nothing by itself.

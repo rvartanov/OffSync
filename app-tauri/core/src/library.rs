@@ -18,8 +18,8 @@ pub struct Index {
     pub files: BTreeMap<String, String>,
     /// Playlist id to its songs, in order, as last seen.
     pub playlists: BTreeMap<String, Vec<String>>,
-    /// Files that OffSync downloaded itself. Only these are ever removed: `files` also has music
-    /// that was there already.
+    /// Files that count as made by OffSync: what it downloaded, and in its own folder also songs of
+    /// a playlist that were there already. Only these are ever removed.
     pub made: BTreeSet<String>,
 }
 
@@ -42,7 +42,7 @@ impl Index {
     }
 
     /// Record the playlist as it is now and forget songs that no playlist here has any more.
-    /// Returns the files of those songs that OffSync downloaded.
+    /// Returns the files of those songs that are in `made`.
     pub fn update(&mut self, playlist: &str, tracks: &[Track]) -> Vec<String> {
         let now: Vec<String> = tracks.iter().map(|t| t.video_id.clone()).collect();
         let before = self.playlists.insert(playlist.into(), now).unwrap_or_default();

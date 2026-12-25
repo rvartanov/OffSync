@@ -120,9 +120,11 @@ the Mac for this, so it needs no extra account. On Linux this part does not work
   device or its own downloads.
 - Nothing is removed when a playlist cannot be read completely, or was never downloaded to this
   folder. A track that is still in the playlist stays, also when its download is gone.
-- On the computer everything stays, unless "Remove downloads of tracks that left a playlist" is on.
-  Then OffSync removes only files that it downloaded itself, not music that was already in the folder
-  or that an earlier version downloaded.
+- On the computer everything stays, unless "Keep the download folder clean" is on. Then OffSync manages
+  the folders of your playlists in `~/Music/OffSync` alone: music that is not, or no longer, in the playlist
+  is deleted at once, not by way of the Trash, also when you put it there yourself. So keep nothing there that you have nowhere
+  else. In a download folder that you chose elsewhere, or a folder that two rules share, OffSync
+  deletes only what it downloaded itself.
 - When a playlist does not fit, nothing changes on the device and OffSync says how much is missing.
 
 ## Where things are
