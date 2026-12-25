@@ -41,8 +41,7 @@ differs.
 ## Reporting a vulnerability
 
 Report security problems privately, not in an issue: use "Report a vulnerability" on the Security tab
-of this repository, or, while the repository is private, tell the maintainer directly. Describe the
-problem, how to reproduce it and what an attacker gains.
+of this repository. Describe the problem, how to reproduce it and what an attacker gains.
 
 Never put real cookies, tokens, passwords, playlists or account details in a report, issue or pull
 request.

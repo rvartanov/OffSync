@@ -6,7 +6,21 @@ OffSync downloadt playlists van YouTube Music en zet ze op een speler zonder int
 USB-koptelefoon (zoals een Shokz) of een Garmin-horloge dat muziek afspeelt. Het is een app voor
 macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
 
-**Stand:** in ontwikkeling. Er is nog geen uitgave; bouw de app zelf (zie onder).
+**Stand:** beta. Het werkt met de apparaten hierboven, maar er kunnen nog oneffenheden in zitten.
+
+**Eigen verantwoordelijkheid.** OffSync is bedoeld voor muziek waarvan je voor jezelf een kopie mag
+bewaren. Volgens de [voorwaarden van YouTube](https://www.youtube.com/t/terms) mag downloaden alleen als YouTube of
+de rechthebbende dat toestaat. Of je OffSync voor een playlist mag gebruiken, moet je zelf nagaan.
+
+## Installeren
+
+**macOS 11 of nieuwer:** download `OffSync.dmg` bij
+[Releases](https://github.com/rvartanov/OffSync/releases), open het bestand en sleep OffSync naar je map
+Apps. OffSync heeft geen ontwikkelaarscertificaat van Apple, dus macOS houdt het de eerste keer tegen.
+Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na elke nieuwe versie vraagt macOS
+één keer of OffSync de sleutelhanger mag gebruiken; vul het wachtwoord van je Mac in en kies "Sta altijd toe".
+
+**Linux:** bouw de app zelf (zie [Bouwen](#bouwen)).
 
 ## Gebruik
 
@@ -108,7 +122,7 @@ via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel 
   eerste sync van een regel naar een map die OffSync eerder vulde, bijvoorbeeld met een oudere versie,
   haalt niets weg.
 - Met Wijzigen geef je een regel later meer apparaten, of haal je er een af. OffSync downloadt dan
-  niets opnieuw en verwijdert niets, op het apparaat en op de computer. De volgende sync vult een nieuw apparaat.
+  niets opnieuw en verwijdert alleen iets als jij dat kiest. De volgende sync vult een nieuw apparaat.
 - Verwijder je een regel, dan blijven alle bestanden staan, tenzij je aanvinkt dat OffSync ook zijn
   eigen bestanden op het apparaat of zijn eigen downloads verwijdert.
 - Er wordt niets weggehaald als een playlist niet helemaal gelezen kan worden, of nog nooit naar deze
@@ -164,5 +178,10 @@ verandert, en zegt of er een nieuwere OffSync is. De andere programma's gaan mee
 ## Ontwikkelen
 
 [AGENTS.md](AGENTS.md) heeft de werkregels en alle controles, [CHANGELOG.md](CHANGELOG.md) wat er
-veranderde. Meld een beveiligingsprobleem zoals in [SECURITY.md](SECURITY.md) staat. Beeldmerk en
+veranderde. Ideeën en problemen zijn welkom als issue. Meld een beveiligingsprobleem zoals in [SECURITY.md](SECURITY.md) staat. Beeldmerk en
 iconen: [brand/](brand/README.md).
+
+## Licentie
+
+[MIT](LICENSE). De programma's die met OffSync meekomen hebben hun eigen licentie:
+[THIRD-PARTY.md](THIRD-PARTY.md).

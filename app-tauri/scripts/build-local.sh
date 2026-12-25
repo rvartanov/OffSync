@@ -47,7 +47,11 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin"
 lipo -create "${programs[@]}" -output "$app/Contents/MacOS/OffSync"
 for arch in $archs; do cp -R "bin/$arch" "$app/Contents/Resources/bin/$arch"; done
-mkdir "$work/icon.iconset"
+mkdir "$app/Contents/Resources/licenses" "$work/icon.iconset"
+cp ../LICENSE ../THIRD-PARTY.md ../licenses/*.txt "$app/Contents/Resources/licenses/"
+targets=()
+for arch in $archs; do case "$arch" in arm64) targets+=(aarch64-apple-darwin) ;; *) targets+=(x86_64-apple-darwin) ;; esac; done
+python3 scripts/licenses.py "$app/Contents/Resources/licenses/rust-packages.txt" "${targets[@]}"
 for size in 16 32 128 256 512; do
   sips -z $size $size ../brand/icons/offsync-1024.png --out "$work/icon.iconset/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) ../brand/icons/offsync-1024.png --out "$work/icon.iconset/icon_${size}x${size}@2x.png" >/dev/null

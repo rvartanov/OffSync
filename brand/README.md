@@ -1,17 +1,12 @@
 # Brand
 
-**OffSync (by MegaVibe)** — eigen merkteken: donkere vectortegel
-(inkt → teal, design-system tokens) met de MegaVibe-paraplu als
-basis (buitenboog cyaan-blauw-magenta, binnenboog lime, witte stip)
-en daaronder witte/teal sync-pijlen: muziek die offline meegaat.
-Bron: `offsync-icon.svg` in deze map, zelf getekend voor dit
-project, geen externe rechten.
+**OffSync (by MegaVibe)** has its own mark: a dark vector tile (ink to teal, from the tokens of the design
+system) with the MegaVibe umbrella (outer arc cyan, blue and magenta, inner arc lime, a white dot) and below it
+sync arrows in white and teal: music that goes along offline. The source is `offsync-icon.svg` in this folder,
+drawn for this project, without rights of others.
 
-Alle maten in `icons/offsync-*.png` (16 t/m 1024) en
-`icons/offsync-favicon.ico` komen uit dat ene ontwerp; gebruik dit,
-teken nooit een nieuw logo. Het icoon staat zichtbaar in de app
-(kop) en als app-icoon/favicon in alle maten.
+All sizes in `icons/offsync-*.png` (16 to 1024) and `icons/offsync-favicon.ico` come from that one design. Use
+those and never draw a new logo. The icon is in the header of the app and is the icon of the app itself.
 
-MegaVibe is de paraplu: "OffSync by MegaVibe · Onderdeel van
-MegaVibe" staat in de voettekst van de app (interfaceregel 46,
-vectorstijl, geen pixelstijl).
+The [licence](../LICENSE) covers the code and these files. It gives no right to present your own app as OffSync
+or MegaVibe: use another name and icon for a changed version.
