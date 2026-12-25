@@ -77,7 +77,16 @@ for arch in $archs; do
     [ "$(basename "$program")" = yt-dlp ] || codesign --force --sign - "$program"
   done
 done
-codesign --force --sign - "$app"
+# With a certificate of your own (make-signing-key.sh) the signature stays the same for each build, and
+# macOS keeps the permission for the keychain.
+signing=${OFFSYNC_SIGNING:-$HOME/.config/offsync-signing}
+if [ -e "$signing/identity" ]; then
+  security unlock-keychain -p "$(cat "$signing/password")" "$signing/signing.keychain-db"
+  codesign --force --keychain "$signing/signing.keychain-db" --sign "$(cat "$signing/identity")" "$app"
+  security lock-keychain "$signing/signing.keychain-db"
+else
+  codesign --force --sign - "$app"
+fi
 hdiutil create -volname OffSync -srcfolder "$app" -ov -format UDZO dist/OffSync.dmg >/dev/null
 echo "Built: $app ($version) and dist/OffSync.dmg"
 

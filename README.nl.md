@@ -142,6 +142,7 @@ C-compiler, `make` en de ontwikkelpakketten van WebKitGTK 4.1, librsvg en D-Bus.
 het icoon in het systeemvak is `libayatana-appindicator3` nodig als OffSync draait; zonder werkt de rest.
 
 ```bash
+app-tauri/scripts/make-signing-key.sh                 # macOS, eenmalig: vaste handtekening, dan vraagt de sleutelhanger maar één keer
 app-tauri/scripts/build-local.sh --native --install   # macOS: voor deze Mac, in ~/Applications
 app-tauri/scripts/build-local.sh                      # macOS: app en dmg voor elke Mac; Linux: dist/offsync
 ```
