@@ -192,6 +192,20 @@ impl Config {
         self
     }
 
+    /// Why a sync has nothing to do, whatever is connected.
+    pub fn no_target(&self) -> Option<&'static str> {
+        let mut on = self.devices.iter().filter(|d| d.enabled);
+        if self.devices.is_empty() {
+            Some("sync.no_device")
+        } else if on.clone().next().is_none() {
+            Some("sync.all_off")
+        } else if !on.any(|d| self.playlists.iter().any(|r| r.enabled && r.device == d.key())) {
+            Some("sync.no_rule")
+        } else {
+            None
+        }
+    }
+
     /// Give each new rule between services its number.
     pub fn number_links(&mut self) {
         for link in self.links.iter_mut().filter(|l| l.id.is_empty()) {

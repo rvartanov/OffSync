@@ -176,6 +176,10 @@ impl Sync<'_> {
         if automatic && cfg.paused {
             return true;
         }
+        if let (How::All | How::Preview, Some(why)) = (how, cfg.no_target()) {
+            self.state.note(Msg::new(why));
+            return true;
+        }
         running.progress(Msg::new("sync.looking"));
         let targets = self.targets(&cfg, how);
         self.to(&cfg, &targets, web, how == How::Preview, &running);
@@ -190,9 +194,6 @@ impl Sync<'_> {
         preview: bool,
         running: &Running,
     ) {
-        if targets.is_empty() && cfg.devices.iter().all(|d| !d.enabled) {
-            self.state.note(Msg::new("sync.no_device"));
-        }
         for target in targets {
             let device = &target.device;
             let key = device.key();
@@ -540,6 +541,22 @@ mod tests {
             w.to(&cfg, vec![songs(&["One"])]);
         }
         assert_eq!(w.on_disk("Mix"), ["Band - One.m4a", "Band - Two.m4a"]);
+    }
+
+    #[test]
+    fn a_sync_without_anything_to_do_says_why() {
+        let w = World::new();
+        let says = |cfg: &Config| {
+            w.store.save(cfg).unwrap();
+            w.sync().run(&mut Pages(vec![]), How::All);
+            *w.state.keys().last().unwrap()
+        };
+        assert_eq!(says(&Config::default()), "sync.no_device");
+        let mut cfg = config(vec![]);
+        assert_eq!(says(&cfg), "sync.no_rule");
+        cfg.devices[0].enabled = false;
+        assert_eq!(says(&cfg), "sync.all_off");
+        assert_eq!(says(&config(vec![rule("Calm", "Calm")])), "sync.not_connected");
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The playlists tab says how many playlists were fetched and when. The line at the top no longer shows
+  a message that is not true any more, such as "no device is paired" after pairing one, and "Sync now"
+  says why it has nothing to do.
 - On a Mac only external and removable disks count as a player. Recovery, Preboot and other volumes of
   macOS, the start disk, disk images and read-only volumes are no longer offered, and OffSync never
   writes or removes anything there, also when an earlier setting names one.
