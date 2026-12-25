@@ -384,6 +384,8 @@ test('a rule opens to show all its songs', async () => {
   await page.getByText('Band - Two: made up').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.songs li').length === 2);
   assert.deepEqual(await rows.allTextContents(), ['Band - Two: made up', '<i>Band</i> - One']);
+  const size = (n) => getComputedStyle(n).fontSize;
+  assert.equal(await rows.nth(0).evaluate(size), await rows.nth(1).evaluate(size));
   const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('.songs', { runOnly: ['wcag2a', 'wcag2aa'] }); }, AXE);
   assert.deepEqual(found.violations.map((v) => v.id), []);
   await page.close();
@@ -704,7 +706,11 @@ test('what did not work is in the rule, with a way out', async () => {
   assert.match(await card.textContent(), /1 gelukt · 2 niet gelukt/);
   await card.getByText('Niet gelukt (2)').click();
   assert.equal(await card.locator('.failed .ds-i').count(), 2);
-  assert.notEqual(await card.locator('.failed').first().evaluate((n) => getComputedStyle(n).backgroundColor), await card.evaluate((n) => getComputedStyle(n).backgroundColor));
+  // The symbol has a colour; the row is as quiet as the others.
+  const look = (node) => node.evaluate((n) => [getComputedStyle(n).backgroundColor, getComputedStyle(n).fontSize]);
+  assert.deepEqual(await look(card.locator('.failed').first()), await look(card));
+  const colour = (n) => getComputedStyle(n).color;
+  assert.notEqual(await card.locator('.failed .ds-i').first().evaluate(colour), await card.evaluate(colour));
   if (process.env.SHOT2) await card.screenshot({ path: process.env.SHOT2 });
   await card.getByText('Alleen iets anders gevonden: Two (Karaoke) – Band · 3:00').waitFor();
   await card.getByText('Niet gevonden bij YouTube Music.').waitFor();
