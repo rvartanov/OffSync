@@ -186,7 +186,7 @@ test('a rule can do without a device, get one later and lose it again', async ()
   await dialog.getByText('Geschat: 1,5 GB op deze computer.').waitFor();
   await save.click();
   await page.getByRole('heading', { name: 'Run/Fast → alleen op deze computer' }).waitFor();
-  assert.equal(await page.locator('#rules .ds-banner').count(), 0);
+  assert.equal(await page.locator('#rules .ds-callout').count(), 0);
   const change = page.getByRole('button', { name: 'Wijzigen: Run/Fast' });
   const rule = () => page.evaluate(() => window.cfg.playlists[1]);
   await change.click();
@@ -349,7 +349,14 @@ test('removing a rule leaves the files unless a box is ticked', async () => {
 test('a broken rule stays, says why and can be tried again', async () => {
   const page = await open();
   await page.evaluate(() => { window.state.broken = [{ id: 'PL-1', device: '', why: 'De playlist is leeg.' }]; });
-  await page.getByText('Deze regel werkt nu niet. De playlist is leeg.').waitFor();
+  const said = page.locator('#rules .ds-callout--danger');
+  await said.getByText('De playlist is leeg. Er wordt niets verwijderd.').waitFor();
+  assert.equal(await said.getByText('Deze regel werkt nu niet').isVisible(), true);
+  // A symbol too, never colour alone.
+  assert.equal(await said.locator('svg').count(), 1);
+  // It is to be seen from the other pages as well.
+  const nav = page.getByRole('link', { name: 'Playlists (heeft je aandacht nodig)' });
+  assert.equal(await nav.locator('svg').count(), 1);
   await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
   const last = await page.evaluate(() => window.calls.filter((c) => c[0] === 'repair_rule').pop());
   assert.deepEqual(last[1], { id: 'PL-1', devices: ['mass:U-1'] });
