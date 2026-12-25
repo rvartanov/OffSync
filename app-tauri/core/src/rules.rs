@@ -151,7 +151,7 @@ impl Rules<'_> {
             return Err(Msg::new("rule.shared"));
         }
         let removed = match &target.at {
-            At::Disk(path) => usb::clear(&self.known.owner(), path, &folder)
+            At::Disk(volume) => usb::clear(&self.known.owner(), &target.disk(volume)?, &folder)
                 .ok_or_else(|| Msg::new("rule.not_cleared"))?,
             At::Watch(watch) => mtp::clear(self.env, watch, &shown)?,
         };

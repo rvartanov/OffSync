@@ -15,7 +15,8 @@ macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
    toe". Weigert Google het venster? Gebruik dan in Instellingen de knop om de login uit Chrome over
    te nemen.
 2. **Apparaat koppelen** (Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
-   schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Elk apparaat heeft een
+   schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Op een Mac tellen alleen
+   externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
    ontkoppelen".
 3. **Regel maken** (Playlists): kies een playlist en een apparaat, en als je wilt alleen de eerste

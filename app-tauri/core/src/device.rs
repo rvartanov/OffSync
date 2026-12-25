@@ -3,8 +3,9 @@
 use crate::config::Device;
 use crate::mtp::Watch;
 use crate::proc::run;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -47,16 +48,81 @@ pub fn mount_points() -> Vec<PathBuf> {
     found
 }
 
+/// What `diskutil info -plist` says of a volume.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "PascalCase")]
+struct Info {
+    #[serde(rename = "VolumeUUID")]
+    uuid: String,
+    device_identifier: String,
+    filesystem_type: String,
+    content: String,
+    bus_protocol: String,
+    mount_point: String,
+    internal: Option<bool>,
+    removable_media: bool,
+    writable_volume: Option<bool>,
+    system_image: bool,
+}
+
+/// What `diskutil apfs list -plist` says.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "PascalCase")]
+struct Apfs {
+    containers: Vec<Container>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "PascalCase")]
+struct Container {
+    volumes: Vec<ApfsVolume>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ApfsVolume {
+    device_identifier: String,
+    roles: Vec<String>,
+}
+
+/// The number of a volume of a Mac, or nothing when music does not belong there: a disk inside the
+/// Mac, a part of macOS on any disk, a disk image, or a volume that cannot be written. Names do not
+/// count, because they differ for each language. What is not certain is refused.
+fn storage_id(info: &[u8], apfs: impl FnOnce() -> Vec<u8>) -> Option<String> {
+    let info: Info = plist::from_bytes(info).ok()?;
+    // A card in the reader of a Mac is internal, but can be taken out.
+    let outside = info.internal == Some(false) || info.removable_media;
+    let of_the_system = info.system_image
+        || info.mount_point == "/"
+        || ["EFI", "Apple_Boot"].contains(&info.content.as_str());
+    let image = info.bus_protocol == "Disk Image";
+    if !outside || of_the_system || image || info.writable_volume == Some(false) {
+        return None;
+    }
+    if info.filesystem_type == "apfs" {
+        // An external disk with macOS has these too: System, Data, Recovery, Preboot, VM, Update.
+        let list: Apfs = plist::from_bytes(&apfs()).ok()?;
+        let mut all = list.containers.iter().flat_map(|c| &c.volumes);
+        let volume = all.find(|v| v.device_identifier == info.device_identifier)?;
+        if !volume.roles.is_empty() {
+            return None;
+        }
+    }
+    Some(info.uuid)
+}
+
+/// The number of the volume at this place, when OffSync may use it.
 fn volume_id(path: &Path) -> Option<String> {
     let p = path.to_string_lossy();
     if cfg!(target_os = "macos") {
-        let r = run(Path::new("/usr/sbin/diskutil"), &["info", &p], SHORT);
-        let uuid = r
-            .out
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("Volume UUID:"))
-            .map(|v| v.trim().to_string());
-        r.ok.then(|| uuid.unwrap_or_default())
+        // A folder that a disk left behind is on the start disk.
+        let disk = |p: &Path| fs::metadata(p).ok().map(|m| m.dev());
+        if disk(path)? == disk(path.parent()?)? || path.join("System/Library/CoreServices").exists()
+        {
+            return None;
+        }
+        let ask = |args: &[&str]| run(Path::new("/usr/sbin/diskutil"), args, SHORT);
+        let info = ask(&["info", "-plist", &p]);
+        let apfs = || ask(&["apfs", "list", "-plist"]).out.into_bytes();
+        info.ok.then(|| storage_id(info.out.as_bytes(), apfs))?
     } else {
         // Without an answer it is an ordinary folder and no disk.
         let r = run(Path::new("/usr/bin/findmnt"), &["-no", "UUID", "-M", &p], SHORT);
@@ -75,6 +141,11 @@ pub fn volumes() -> Vec<Volume> {
             Some(Volume { name: crate::files::file_name(&path), uuid, path, free, total })
         })
         .collect()
+}
+
+/// Is this still the same disk, and one that OffSync may use? Asked right before each change.
+pub fn may_write(volume: &Volume) -> bool {
+    volume_id(&volume.path).is_some_and(|uuid| uuid == volume.uuid)
 }
 
 /// The disk that was paired. A disk has a number; the name decides only when it was paired without
@@ -153,6 +224,87 @@ mod tests {
         d.uuid.clear();
         assert!(find_volume(&d, &[volume("PLAYER", "U-2")]).is_some());
         assert!(find_volume(&d, &[volume("PLAYER", "U-2"), volume("PLAYER", "U-3")]).is_none());
+    }
+
+    /// Made-up output of a Mac. `keys`: what differs from a USB player.
+    fn info(keys: &[(&str, &str)]) -> Vec<u8> {
+        let mut all = std::collections::BTreeMap::from([
+            ("VolumeUUID", "<string>U-1</string>"),
+            ("VolumeName", "<string>PLAYER</string>"),
+            ("DeviceIdentifier", "<string>disk4s1</string>"),
+            ("FilesystemType", "<string>msdos</string>"),
+            ("Content", "<string>DOS_FAT_32</string>"),
+            ("BusProtocol", "<string>USB</string>"),
+            ("MountPoint", "<string>/Volumes/PLAYER</string>"),
+            ("Internal", "<false/>"),
+            ("RemovableMedia", "<true/>"),
+            ("WritableVolume", "<true/>"),
+            ("SystemImage", "<false/>"),
+            ("Size", "<integer>4000000000</integer>"),
+        ]);
+        all.extend(keys.iter().copied());
+        all.retain(|_, v| !v.is_empty());
+        let all: String = all.iter().map(|(k, v)| format!("<key>{k}</key>{v}")).collect();
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{all}</dict></plist>")
+            .into_bytes()
+    }
+    fn apfs(role: &str) -> Vec<u8> {
+        let roles = if role.is_empty() { "".into() } else { format!("<string>{role}</string>") };
+        format!(
+            "<plist version=\"1.0\"><dict><key>Containers</key><array><dict>\
+             <key>ContainerReference</key><string>disk5</string><key>Volumes</key><array>\
+             <dict><key>DeviceIdentifier</key><string>disk5s9</string><key>Roles</key><array/></dict>\
+             <dict><key>DeviceIdentifier</key><string>disk5s1</string><key>Name</key><string>x</string>\
+             <key>Roles</key><array>{roles}</array></dict></array></dict></array></dict></plist>"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_player_a_card_and_an_external_disk_are_storage() {
+        let none = || panic!("not asked for");
+        let ok = Some("U-1".to_string());
+        assert_eq!(storage_id(&info(&[]), none), ok);
+        // A card in the reader of the Mac, and a USB disk that is not removable.
+        assert_eq!(storage_id(&info(&[("Internal", "<true/>")]), none), ok);
+        assert_eq!(storage_id(&info(&[("RemovableMedia", "<false/>")]), none), ok);
+        // The name says nothing.
+        assert_eq!(storage_id(&info(&[("VolumeName", "<string>Recovery</string>")]), none), ok);
+        assert_eq!(storage_id(&info(&[("VolumeUUID", "")]), none), Some(String::new()));
+        let disk = [
+            ("FilesystemType", "<string>apfs</string>"),
+            ("DeviceIdentifier", "<string>disk5s1</string>"),
+        ];
+        assert_eq!(storage_id(&info(&disk), || apfs("")), ok);
+    }
+
+    #[test]
+    fn a_volume_of_the_system_is_never_storage() {
+        let inside = [("Internal", "<true/>"), ("RemovableMedia", "<false/>")];
+        let none = || panic!("not asked for");
+        assert_eq!(storage_id(&info(&inside), none), None);
+        for (key, value) in [
+            ("WritableVolume", "<false/>"),
+            ("BusProtocol", "<string>Disk Image</string>"),
+            ("MountPoint", "<string>/</string>"),
+            ("SystemImage", "<true/>"),
+            ("Content", "<string>EFI</string>"),
+        ] {
+            assert_eq!(storage_id(&info(&[(key, value)]), none), None, "{key}");
+        }
+        // The same on an external disk with macOS.
+        let disk = [
+            ("FilesystemType", "<string>apfs</string>"),
+            ("DeviceIdentifier", "<string>disk5s1</string>"),
+        ];
+        for role in ["System", "Data", "Recovery", "Preboot", "VM", "Update", "Backup"] {
+            assert_eq!(storage_id(&info(&disk), || apfs(role)), None, "{role}");
+        }
+        // Without a clear answer: no.
+        assert_eq!(storage_id(&info(&disk), Vec::new), None);
+        let unknown = [("Internal", ""), ("RemovableMedia", "")];
+        assert_eq!(storage_id(&info(&unknown), none), None);
+        assert_eq!(storage_id(b"not a list", none), None);
     }
 
     #[test]

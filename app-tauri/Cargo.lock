@@ -2496,6 +2496,7 @@ name = "offsync-core"
 version = "0.0.1-alpha.1"
 dependencies = [
  "jiff",
+ "plist",
  "reqwest 0.12.28",
  "rustix",
  "serde",
