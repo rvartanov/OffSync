@@ -6,12 +6,12 @@ mod keychain;
 mod tray;
 mod window;
 
+use offsync_core::apple::AppleMusic;
 use offsync_core::config::Config;
 use offsync_core::config::Store;
 use offsync_core::device::{
     find_volume, is_paired_watch, mount_points, volumes, watch_on_usb, Volume,
 };
-use offsync_core::apple::AppleMusic;
 use offsync_core::i18n::Msg;
 use offsync_core::known::{Known, Room};
 use offsync_core::links::{Memory, Runner, Service, Start, YouTube};

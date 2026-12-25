@@ -404,8 +404,9 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(wide <= 0, `${view} is ${wide} px too wide`);
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${width}-${view}.png`), fullPage: !dialogs.includes(view) });
+      // Escape in a search field empties that field first.
+      if (view === 'pick') await page.locator('#pick-cancel').click();
       if (dialogs.includes(view)) await page.keyboard.press('Escape');
-      if (view === 'pick') await page.keyboard.press('Escape');
     }
     assert.deepEqual(page.errors, []);
     await page.close();

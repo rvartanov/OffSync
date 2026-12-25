@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Services (macOS): keep a playlist the same between Apple Music and YouTube Music, in one direction for
+  each rule. You check the songs before anything is added and choose when a match is not certain.
+  Removal is off until you switch it on, and touches only songs that OffSync added.
 - "Start OffSync when I sign in": OffSync starts without a window and stays available through an icon in
   the menu bar or system tray, also after closing the window. The icon says when a rule does not work
   or you are signed out. Off until you switch it on. Starting OffSync twice opens the window of the first.

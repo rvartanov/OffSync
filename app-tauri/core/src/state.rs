@@ -197,7 +197,7 @@ impl State {
     /// One line for the icon of the app, and whether the user has to look at something.
     pub fn summary(&self, cfg: &Config, signed_in: bool) -> (Msg, bool) {
         let rules: Vec<_> = cfg.playlists.iter().filter(|r| r.enabled).collect();
-        let links: Vec<_> = cfg.links.iter().filter(|l| l.enabled).collect();
+        let links: Vec<_> = cfg.links.iter().filter(|l| l.enabled && l.approved).collect();
         if !signed_in && !(rules.is_empty() && links.is_empty()) {
             return (Msg::new("yt.signed_out"), true);
         }

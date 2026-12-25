@@ -1,10 +1,10 @@
 //! What the page can ask. Everything that can take time runs outside the window's own thread.
 
 use crate::{tray, Shared};
+use offsync_core::apple::AppleMusic;
 use offsync_core::config::{expand_home, Config};
 use offsync_core::device::{find_volume, is_paired_watch, Volume};
 use offsync_core::files::{audio_files, write_private};
-use offsync_core::apple::AppleMusic;
 use offsync_core::i18n::Msg;
 use offsync_core::known::Room;
 use offsync_core::links::{Count, Match, Playlist, Service, Start};

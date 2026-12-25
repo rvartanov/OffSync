@@ -45,6 +45,29 @@ Daarna:
   "OffSync stoppen" staat ook in Instellingen.
 - Sluit Garmin Express voordat je een horloge synct: maar één programma tegelijk kan erbij.
 
+## Tussen Apple Music en YouTube Music
+
+Op een Mac houdt OffSync bij Diensten een playlist van de ene muziekdienst gelijk op de andere. Dat gaat
+via de Muziek-app van de Mac, dus zonder extra account. Op Linux werkt dit deel niet; dat staat er dan ook.
+
+1. **Regel maken:** kies de playlist die leidend is en de playlist die volgt, of laat OffSync een nieuwe
+   maken (op YouTube alleen voor jou zichtbaar). macOS vraagt één keer of OffSync de Muziek-app mag gebruiken.
+2. **Nummers nakijken.** OffSync zoekt elk nummer op titel, artiest en lengte. Een zekere treffer vult het
+   in; bij twijfel laat het zien wat het kan zijn, en kies jij, zoek je zelf of sla je het over. Je kunt elke
+   keuze later wijzigen. Nummers die niet gevonden zijn, blijven zichtbaar.
+3. **Akkoord en toevoegen.** Pas nu wijzigt OffSync de andere playlist. Daarna volgt het vanzelf, elk
+   kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf. "Automatisch syncen
+   pauzeren" stopt dit ook.
+
+- Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
+  tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.
+- Vervang je een treffer, dan haalt OffSync het nummer dat het eerder toevoegde weer uit de playlist.
+- Nummers die je zelf uit de tweede playlist haalt, zet OffSync niet terug.
+- Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en
+  zegt de regel waarom.
+- Naar Apple Music kan OffSync alleen nummers toevoegen die al in je bibliotheek staan: de Muziek-app
+  biedt geen manier voor andere. Voeg een nummer toe aan je bibliotheek en OffSync vindt het de volgende keer.
+
 ## Wat OffSync weghaalt en wat niet
 
 - Op een apparaat verwijdert of vervangt OffSync alleen muziek die het er zelf op zette. Andere
@@ -70,6 +93,7 @@ Daarna:
 |---|---|---|
 | Muziek | `~/Music/OffSync` (Instellingen) | hetzelfde |
 | Instellingen (`config.json`) | `~/Library/Application Support/OffSync` | `~/.local/share/offsync` |
+| Nummers van regels tussen diensten | `links.json` in dezelfde map | hetzelfde |
 | Log | `~/Library/Logs/offsync.log` | `~/.local/share/offsync/offsync.log` |
 | Starten bij inloggen | `~/Library/LaunchAgents/nl.megavibe.offsync.start.plist` | `~/.config/autostart/offsync.desktop` |
 | Login | Sleutelhanger, `nl.megavibe.offsync` | de sleutelbos van het bureaublad |
