@@ -45,7 +45,8 @@ once whether OffSync may use the keychain; enter the password of your Mac and ch
 **Podcasts** (their own tab): choose "Add podcast" and search by name, or paste an RSS address or a link of Apple
 Podcasts. Choose how many episodes to keep, from only the latest up to 20, and the devices. You do not have to
 sign in for this. OffSync searches the open list of Apple Podcasts; what is only on Spotify is not in it and cannot be
-followed. You follow a podcast on YouTube as a playlist.
+followed. You follow a podcast on YouTube as a playlist. Open "Episodes" at a podcast to see which are downloaded and what did not work;
+"Show notes" opens the page of the episode in your browser.
 
 After that:
 

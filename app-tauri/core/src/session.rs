@@ -52,6 +52,30 @@ pub fn apple_sign_in(cookies: &[Cookie]) -> Option<Cookie> {
     cookies.iter().filter(of_apple).find(|c| fine(&c.value)).cloned()
 }
 
+/// Look in a sign-in window until it holds the sign-in, is `gone`, or was open too long. A busy
+/// window does not always give its cookies: that look does not count, and the next one goes on.
+/// Gives how often there was no answer, when it ended without a sign-in.
+pub fn wait_for_sign_in(
+    looks: usize,
+    pause: Duration,
+    gone: impl Fn() -> bool,
+    mut look: impl FnMut() -> Option<bool>,
+) -> Result<(), usize> {
+    let mut unread = 0;
+    for _ in 0..looks {
+        std::thread::sleep(pause);
+        if gone() {
+            break;
+        }
+        match look() {
+            Some(true) => return Ok(()),
+            Some(false) => {}
+            None => unread += 1,
+        }
+    }
+    Err(unread)
+}
+
 fn keep(cookies: Vec<Cookie>) -> Vec<Cookie> {
     cookies
         .into_iter()
@@ -375,6 +399,25 @@ mod tests {
         s.wait = Duration::ZERO;
         (0..9).for_each(|_| assert!(!s.signed_in()));
         assert_eq!(*store.0.lock().unwrap(), 4);
+    }
+
+    #[test]
+    fn a_window_that_gives_no_cookies_for_a_while_is_looked_at_again() {
+        let wait = |answers: &[Option<bool>], open: usize| {
+            let (mut n, looks) = (0, std::cell::Cell::new(0));
+            let gone = || {
+                looks.set(looks.get() + 1);
+                looks.get() > open
+            };
+            let result = wait_for_sign_in(answers.len(), Duration::ZERO, gone, || {
+                n += 1;
+                answers[n - 1]
+            });
+            (result, n)
+        };
+        assert_eq!(wait(&[Some(false), None, None, Some(true), None], 9), (Ok(()), 4));
+        assert_eq!(wait(&[None, Some(false), None], 9), (Err(2), 3));
+        assert_eq!(wait(&[None, Some(false), Some(true)], 2), (Err(1), 2));
     }
 
     #[test]

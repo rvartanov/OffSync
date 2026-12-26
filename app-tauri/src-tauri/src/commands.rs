@@ -22,7 +22,8 @@ use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -385,6 +386,20 @@ pub async fn rule_songs(app: State<'_, Shared>, id: String) -> Result<Vec<Listed
     background(&app, move |app| songs_of(&app.store.load(), &id, &app.env.home)).await
 }
 
+/// The page of an episode, with its show notes, in the browser of the user.
+#[tauri::command]
+pub async fn open_episode(app: State<'_, Shared>, id: String, name: String) -> Result<(), String> {
+    background(&app, move |app| {
+        let cfg = app.store.load();
+        let rule = cfg.playlists.iter().find(|r| r.id == id && r.is_podcast());
+        let page = rule
+            .ok_or_else(|| Msg::new("error.generic"))
+            .and_then(|r| app.feeds.page(&offsync_core::podcast::Web, &r.feed, &name));
+        page.and_then(|p| offsync_core::podcast::open(&p)).map_err(|m| m.text(&cfg.language))
+    })
+    .await?
+}
+
 /// Another try for the songs of a playlist that did not come in. After a download that is busy.
 #[tauri::command]
 pub fn retry_songs(app: State<Shared>, id: String) {
@@ -467,7 +482,8 @@ fn keep_sign_in(app: &crate::App, cookies: Vec<Cookie>, done: Msg) -> bool {
     true
 }
 
-/// A window to sign in at a service. `keep` gets its cookies until it says that it has the sign-in.
+/// A window to sign in at a service. `keep` gets its cookies until it says that it has the sign-in;
+/// it says nothing when the window did not give them.
 fn sign_in_window(
     handle: &AppHandle,
     app: &Shared,
@@ -488,7 +504,14 @@ fn sign_in_window(
         .user_agent(offsync_core::ytm::USER_AGENT)
         .build()
         .map_err(|e| e.to_string())?;
-    let app = app.clone();
+    let gone = Arc::new(AtomicBool::new(false));
+    let closed = gone.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            closed.store(true, Ordering::Relaxed);
+        }
+    });
+    let (app, name) = (app.clone(), label.to_string());
     std::thread::spawn(move || {
         let read = || -> Option<Vec<Cookie>> {
             let cookies = window.cookies().ok()?;
@@ -506,16 +529,15 @@ fn sign_in_window(
             )
         };
         // Until the window closes, or half an hour.
-        for _ in 0..900 {
-            std::thread::sleep(Duration::from_secs(2));
-            match keep(&app, &read) {
-                None => return,
-                Some(true) => {
-                    let _ = window.close();
-                    return;
-                }
-                Some(false) => {}
+        let pause = Duration::from_secs(2);
+        let gone = || gone.load(Ordering::Relaxed);
+        match offsync_core::session::wait_for_sign_in(900, pause, gone, || keep(&app, &read)) {
+            Ok(()) => {
+                let _ = window.close();
             }
+            Err(unread) => app.state.write(&format!(
+                "{name}: no sign-in found in the window; it gave no answer {unread} times"
+            )),
         }
     });
     Ok(())

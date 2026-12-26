@@ -391,6 +391,8 @@
   "podcast.no_feed": "There is no complete podcast feed at this address.",
   "podcast.empty": "There are no episodes with sound in this feed.",
   "podcast.done": "{name}: {new} new episodes, {removed} old ones deleted, {failed} failed.",
+  "podcast.notes": "Show notes",
+  "podcast.no_page": "The feed gives no page for this episode.",
   "podcast.list": "Episodes",
   "podcast.list_count": "Episodes: {count}",
   "podcast.list_none": "No episodes known yet. They are here once OffSync has read the podcast.",
@@ -402,6 +404,6 @@
   "dev.alias": "Your own name",
   "dev.alias_how": "{kind}, calls itself {name}",
   "faq.podcast": "How do I follow a podcast?",
-  "faq.podcast_a": "Under Podcasts, choose \"Add podcast\", search by name and choose how many episodes to keep. You can also paste an RSS address, for example of a podcast that you pay for. You do not have to sign in anywhere. Podcasts that are only on Spotify are not possible. You follow a podcast on YouTube as a playlist, under Playlists.",
+  "faq.podcast_a": "Under Podcasts, choose \"Add podcast\", search by name and choose how many episodes to keep. You can also paste an RSS address, for example of a podcast that you pay for. You do not have to sign in anywhere. Podcasts that are only on Spotify are not possible. You follow a podcast on YouTube as a playlist, under Playlists. Open \"Episodes\" to see what is here; Show notes opens the page of the episode.",
   "faq.podcast_goes": "Music and podcasts go along in one sync. A player is ejected only when everything is on it. When OffSync cannot read the feed, it deletes nothing."
 }

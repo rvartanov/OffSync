@@ -107,6 +107,7 @@ function core() {
       if (text.startsWith('bad')) throw 'Op dit adres staat geen volledige podcastfeed.';
       return w.podcasts || [];
     },
+    open_episode: () => null,
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
     check_update: () => { w.state.fresh = w.found || { offsync: null, downloader: null, known: true }; return w.state.fresh; },
@@ -195,6 +196,43 @@ test('a podcast is found, chosen and followed, with a number of episodes to keep
   await page.getByRole('button', { name: 'Regel maken' }).click();
   assert.equal(await page.locator('#source-podcast').isVisible(), false);
   assert.equal(await page.locator('#source-list').isVisible(), true);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the episodes of a podcast are listed as songs are, with a link to the show notes', async () => {
+  const page = await open();
+  await page.evaluate(() => {
+    window.podcasts = [{ id: 'feed:1', title: 'Show', author: '', feed: 'https://example.test/1' }];
+    window.list = [{ name: '2030-01-03 <b>New</b>', here: true }, { name: '2030-01-02 Next', here: false }, { name: '2030-01-01 Bad', here: false }];
+    window.state.missed = [{ id: 'feed:1', asked: false, songs: [{ name: '2030-01-01 Bad', why: 'made up' }] }];
+  });
+  await go(page, 'podcasts');
+  await page.getByRole('button', { name: 'Podcast toevoegen' }).click();
+  await page.locator('#podcast-text').fill('show');
+  await page.locator('#podcast-text').press('Enter');
+  // The only one that is found is the choice.
+  await page.locator('#podcast-offers input:checked').waitFor();
+  await page.locator('#rule').getByRole('button', { name: 'Opslaan' }).click();
+  const card = page.locator('#podcast-rules');
+  await card.locator('summary').click();
+  const rows = card.locator('.songs li');
+  await card.locator('.songs li.failed').waitFor();
+  await rows.nth(2).waitFor();
+  assert.deepEqual(await rows.allTextContents(), ['2030-01-01 Bad: made up Shownotes', '2030-01-03 <b>New</b> Shownotes',
+    '2030-01-02 Next (nog niet gedownload) Shownotes']);
+  await card.getByRole('button', { name: 'Afleveringen opnieuw proberen' }).waitFor();
+  await card.getByRole('button', { name: 'Shownotes: 2030-01-03 <b>New</b>' }).click();
+  const asked = await page.evaluate(() => window.calls.filter((c) => c[0] === 'open_episode').pop());
+  assert.deepEqual(asked[1], { id: 'feed:1', name: '2030-01-03 <b>New</b>' });
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#podcasts', { runOnly: ['wcag2a', 'wcag2aa', 'wcag22aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  if (process.env.SHOT_POD) await page.screenshot({ path: `${process.env.SHOT_POD}-list.png` });
+  // Songs of a playlist have no such link.
+  await go(page, 'playlists');
+  await page.locator('#rules .songs summary').click();
+  await page.locator('#rules .songs li').first().waitFor();
+  assert.equal(await page.locator('#rules .link').count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

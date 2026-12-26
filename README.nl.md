@@ -46,7 +46,8 @@ Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na e
 **Podcasts** (eigen tabblad): kies "Podcast toevoegen" en zoek op naam, of plak een RSS-adres of een link van Apple
 Podcasts. Kies hoeveel afleveringen je wilt bewaren, van alleen de laatste tot 20, en de apparaten. Je hoeft hiervoor niet in
 te loggen. OffSync zoekt in de open lijst van Apple Podcasts; wat alleen bij Spotify staat, zit daar niet in en kun je niet
-volgen. Een podcast op YouTube volg je als playlist.
+volgen. Een podcast op YouTube volg je als playlist. Klap "Afleveringen" bij een podcast open om te zien wat er gedownload is en wat niet lukte;
+"Shownotes" opent de pagina van de aflevering in je browser.
 
 Daarna:
 

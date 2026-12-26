@@ -391,6 +391,8 @@
   "podcast.no_feed": "Op dit adres staat geen volledige podcastfeed.",
   "podcast.empty": "In deze feed staan geen afleveringen met geluid.",
   "podcast.done": "{name}: {new} nieuwe afleveringen, {removed} oude gewist, {failed} niet gelukt.",
+  "podcast.notes": "Shownotes",
+  "podcast.no_page": "De feed geeft geen pagina bij deze aflevering.",
   "podcast.list": "Afleveringen",
   "podcast.list_count": "Afleveringen: {count}",
   "podcast.list_none": "Nog geen afleveringen bekend. Ze staan hier zodra OffSync de podcast heeft gelezen.",
@@ -402,6 +404,6 @@
   "dev.alias": "Eigen naam",
   "dev.alias_how": "{kind}, heet zelf {name}",
   "faq.podcast": "Hoe volg ik een podcast?",
-  "faq.podcast_a": "Kies bij Podcasts \"Podcast toevoegen\", zoek op naam en kies hoeveel afleveringen je wilt bewaren. Je kunt ook een RSS-adres plakken, bijvoorbeeld van een podcast waar je voor betaalt. Je hoeft nergens in te loggen. Podcasts die alleen bij Spotify te horen zijn, kunnen niet. Een podcast op YouTube volg je als playlist, bij Playlists.",
+  "faq.podcast_a": "Kies bij Podcasts \"Podcast toevoegen\", zoek op naam en kies hoeveel afleveringen je wilt bewaren. Je kunt ook een RSS-adres plakken, bijvoorbeeld van een podcast waar je voor betaalt. Je hoeft nergens in te loggen. Podcasts die alleen bij Spotify te horen zijn, kunnen niet. Een podcast op YouTube volg je als playlist, bij Playlists. Klap \"Afleveringen\" open om te zien wat er binnen is; Shownotes opent de pagina van de aflevering.",
   "faq.podcast_goes": "Muziek en podcasts gaan in één sync mee. Een speler wordt pas uitgeworpen als alles erop staat. Kan OffSync de feed niet lezen, dan wist het niets."
 }

@@ -292,11 +292,13 @@ function songList(rule, missed) {
   const wrong = new Set(missed.map((s) => s.name));
   const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${tOf(rule, 'list.title', 'podcast.list')}: ${rule.name}` });
   const none = el('p', { className: 'ds-hint', role: 'status' });
+  const about = (name) => (isPodcast(rule) ? [' ', button(t('podcast.notes'), () => ask('open_episode', { id: rule.id, name }),
+    { className: 'link', 'aria-label': `${t('podcast.notes')}: ${name}` })] : []);
   const show = (songs) => {
     const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning failed' },
-      icon('triangle-alert'), el('span', {}, s.name, el('span', { className: 'why', textContent: `: ${s.why}` })))),
+      icon('triangle-alert'), el('span', {}, s.name, el('span', { className: 'why', textContent: `: ${s.why}` }), ...about(s.name)))),
       ...songs.filter((s) => s.here || !wrong.has(s.name))
-        .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
+        .map((s) => el('li', {}, s.here ? s.name : `${s.name} (${t('list.not_here')})`, ...about(s.name)))];
     list.hidden = !rows.length;
     list.replaceChildren(...rows);
     none.textContent = rows.length ? '' : tOf(rule, 'list.none', 'podcast.list_none');

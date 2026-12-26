@@ -5,10 +5,13 @@
 ## 0.1.0-beta.7 (26-12-2026)
 
 - Podcasts, on a tab of their own: search by name or paste an RSS address, choose how many episodes to keep and which
-  devices get them. Old episodes leave by themselves. No sign-in is needed.
+  devices get them. Old episodes leave by themselves. The list of episodes shows how each one is doing,
+  with a link to its show notes. No sign-in is needed.
 - Music and podcasts go along in one sync. When you connect a device, OffSync first looks for what is new, and it ejects a
   player only when that is on it too.
 - A device can have a name of your own.
+- A sign-in window that was slow to answer once was no longer followed: you were signed in at Apple Music or YouTube, and
+  OffSync did not notice it. It keeps looking now.
 - The frequently asked questions explain why you would sign in to Apple Music.
 
 ## 0.1.0-beta.6 (26-12-2026)

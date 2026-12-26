@@ -5,6 +5,7 @@ use crate::config::{Config, Rule, Store, FEED};
 use crate::files::{extension, same_name_key, sanitize, AUDIO_EXTS};
 use crate::i18n::Msg;
 use crate::library::Index;
+use crate::proc::run;
 use crate::rip::download_part;
 use crate::state::{Running, State};
 use crate::tools::Env;
@@ -35,6 +36,8 @@ pub struct Episode {
     pub title: String,
     /// The day it came out, such as 2030-01-31; empty when the feed does not say.
     pub day: String,
+    /// Its page with the show notes; empty when the feed does not give one.
+    page: String,
     url: String,
     kind: &'static str,
 }
@@ -50,6 +53,7 @@ impl Episode {
 pub struct Feed {
     pub title: String,
     pub author: String,
+    page: String,
     /// The newest first.
     pub episodes: Vec<Episode>,
 }
@@ -202,6 +206,7 @@ pub fn read(text: &str) -> Option<Feed> {
         guid: String,
         title: String,
         day: String,
+        page: String,
         file: Option<(String, String)>,
     }
     let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}').trim_start());
@@ -259,6 +264,8 @@ pub fn read(text: &str) -> Option<Feed> {
                     ("title", "item", Some(item)) => item.title = said,
                     ("guid", "item", Some(item)) => item.guid = said,
                     ("pubDate", "item", Some(item)) => item.day = said,
+                    ("link", "item", Some(item)) => item.page = address(&said).unwrap_or_default(),
+                    ("link", "channel", _) => feed.page = address(&said).unwrap_or_default(),
                     ("title", "channel", _) => feed.title = said,
                     ("itunes:author", "channel", _) => feed.author = said,
                     ("rss" | "rdf:RDF", _, _) => complete = true,
@@ -282,7 +289,8 @@ pub fn read(text: &str) -> Option<Feed> {
                         let title = Some(item.title).filter(|t| !t.is_empty());
                         let title = title.unwrap_or_else(|| feed.title.clone());
                         let since = date.map(|d| d.timestamp().as_second());
-                        episodes.push((since, Episode { id, title, day, url, kind }));
+                        episodes
+                            .push((since, Episode { id, title, day, page: item.page, url, kind }));
                     }
                     _ => {}
                 }
@@ -356,6 +364,15 @@ impl Feeds {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The page about an episode, by the name that OffSync shows. Without one, that of the podcast.
+    pub fn page(&self, web: &dyn Fetch, url: &str, name: &str) -> Result<String, Msg> {
+        let known = self.all().get(url).map(|f| f.1.clone());
+        let feed = known.map_or_else(|| self.get(web, url, false), Ok)?;
+        let own = feed.episodes.iter().find(|e| e.name() == name).map(|e| e.page.clone());
+        let page = own.filter(|p| !p.is_empty()).unwrap_or(feed.page);
+        (!page.is_empty()).then_some(page).ok_or_else(|| Msg::new("podcast.no_page"))
+    }
+
     fn get(&self, web: &dyn Fetch, url: &str, quiet: bool) -> Result<Feed, Msg> {
         let before = self.all().get(url).cloned();
         let (seen, feed, at) = match before {
@@ -383,6 +400,15 @@ impl Feeds {
         self.all().insert(url.into(), (seen, feed.clone(), Instant::now()));
         Ok(feed)
     }
+}
+
+/// Open a page in the browser of the user. Only a web address: it comes from a feed.
+pub fn open(page: &str) -> Result<(), Msg> {
+    let page = address(page).and_then(|p| reqwest::Url::parse(&p).ok());
+    let page = page.ok_or_else(|| Msg::new("podcast.no_page"))?;
+    let exe = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "/usr/bin/xdg-open" };
+    let r = run(Path::new(exe), &[page.as_str()], Duration::from_secs(20));
+    r.ok.then_some(()).ok_or_else(|| Msg::new("error.generic"))
 }
 
 pub struct Podcasts<'a> {
@@ -750,6 +776,27 @@ mod tests {
         w.run(false);
         assert_eq!(w.here(), names(&[2]));
         assert!(!w.state.missed_lately("feed:1", &mark("g2")));
+    }
+
+    #[test]
+    fn an_episode_has_a_page_or_else_that_of_the_podcast() {
+        let web = Made::default();
+        let text = feed(&[3, 2, 1])
+            .replace("<title>Show</title>", "<title>Show</title><link>https://example.test/</link>")
+            .replace("<guid>g3", "<link>https://example.test/3?a=1&amp;b=2</link><guid>g3")
+            .replace("<guid>g2", "<link>file:///etc/passwd</link><guid>g2");
+        web.say(Some(text));
+        let feeds = Feeds::default();
+        let page = |n: &str| feeds.page(&web, "https://example.test/feed", n);
+        assert_eq!(page("2030-01-03 Part 3").unwrap(), "https://example.test/3?a=1&b=2");
+        for other in ["2030-01-02 Part 2", "2030-01-01 Part 1", "gone"] {
+            assert_eq!(page(other).unwrap(), "https://example.test/");
+        }
+        assert_eq!(web.asked.lock().unwrap().len(), 1);
+        web.say(Some(feed(&[1])));
+        let none = Feeds::default().page(&web, "https://example.test/feed", "x");
+        assert_eq!(none.unwrap_err().key, "podcast.no_page");
+        assert_eq!(open("file:///etc/passwd").unwrap_err().key, "podcast.no_page");
     }
 
     #[test]
