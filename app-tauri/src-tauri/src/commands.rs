@@ -864,6 +864,18 @@ mod tests {
     }
 
     #[test]
+    fn nothing_that_breaks_a_sign_in_page_is_in_every_window() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        // Tauri would put it in the page of Apple too, which then never shows its sign-in button.
+        assert_ne!(conf["app"]["security"]["freezePrototype"], true);
+        // The own page does it itself, before its other scripts.
+        let page = include_str!("../../frontend/index.html");
+        let first = page.find("<script").unwrap();
+        assert!(page[first..].starts_with("<script src=\"first.js\">"));
+    }
+
+    #[test]
     fn the_highest_release_is_the_newest_whatever_the_order() {
         let of = |tags: &[&str]| {
             let list: Vec<_> = tags.iter().map(|t| json!({ "tag_name": t })).collect();

@@ -135,6 +135,8 @@ const go = (page, view) => page.evaluate((v) => { location.hash = v; }, view);
 
 test('titles from outside stay text', async () => {
   const page = await open();
+  // Before the other scripts, so that they work with it.
+  assert.ok(await page.evaluate(() => Object.isFrozen(Object.prototype)));
   assert.equal(await page.locator('main b, main i, #latest i').count(), 0);
   assert.equal(await page.locator('#rules h3').textContent(), '<b>Calm</b> → PLAYER');
   assert.deepEqual(page.errors, []);
