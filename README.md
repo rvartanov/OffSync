@@ -122,6 +122,11 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
 - Each rule goes one way. Songs that leave the first playlist stay in the second, unless you switch
   removal on for that rule. Then OffSync takes out only songs that it added itself.
 - If most of those songs leave the first playlist at once, OffSync asks you first.
+- When OffSync brought over something close to a song, for example another length from your library, and finds the song itself
+  at Apple Music later, that one takes its place. The first goes out only when the other is there, and only if OffSync added it.
+- Classical music: the same composer is not enough, the people who play have to be the same too.
+- The rule shows what it is doing and how far it is. "Update now" goes before what OffSync does by itself, and waits for its turn
+  when another rule that you started is busy.
 - If you replace a match, OffSync takes the song that it added before out of the playlist again.
 - Songs that you take out of the second playlist yourself are not put back.
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and

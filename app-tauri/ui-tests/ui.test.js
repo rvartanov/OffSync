@@ -993,6 +993,41 @@ test('what did not work is in the rule, with a way out', async () => {
   await page.close();
 });
 
+test('a rule between services shows at once that it is busy, how far it is and how it ended', async () => {
+  const page = await open();
+  await go(page, 'services');
+  const card = page.locator('#links .ds-card').first();
+  const bar = card.locator('progress');
+  assert.equal(await bar.isVisible(), false);
+  const update = card.getByRole('button', { name: /^Nu bijwerken/ });
+  await update.focus();
+  await page.evaluate(() => { window.state.links_asked = ['l1']; });
+  await update.click();
+  const busy = card.getByRole('button', { name: /^Bezig…/ });
+  await busy.waitFor();
+  await card.getByText('Begint zo…').waitFor();
+  assert.equal(await busy.getAttribute('aria-disabled'), 'true');
+  assert.equal(await busy.evaluate((b) => b === document.activeElement), true);
+  // A second press asks nothing more.
+  await busy.click({ force: true });
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c[0] === 'link_run').length), 1);
+  await page.evaluate(() => {
+    window.state.links_asked = [];
+    window.state.link = { running: true, id: 'l1', progress: 'nummer 12 van 48 opzoeken', done: 12, of: 48 };
+  });
+  await card.getByText('nummer 12 van 48 opzoeken').waitFor();
+  assert.deepEqual(await bar.evaluate((b) => [b.value, b.max]), [12, 48]);
+  await page.evaluate(() => {
+    window.state.link = { running: false, id: '', progress: '' };
+    window.state.links_last = { l1: '01-01-2030 10:00  Laatst bijgewerkt: 3 toegevoegd, 0 weggehaald.' };
+  });
+  await card.getByText('Laatst bijgewerkt: 3 toegevoegd').waitFor();
+  await update.waitFor();
+  assert.equal(await bar.isVisible(), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('a song that is not in the library of Apple Music can be looked up there', async () => {
   const page = await open();
   await page.evaluate(() => { Object.assign(window.cfg.links[0], { source: window.cfg.links[0].target, target: window.cfg.links[0].source }); window.cfg.revision += 1; });

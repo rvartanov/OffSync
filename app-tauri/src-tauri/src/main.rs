@@ -339,13 +339,28 @@ impl App {
     }
 
     /// Bring the target of a rule between music services up to date.
-    pub fn link(&self, id: &str, start: Start) {
+    /// False when something else was busy.
+    pub fn link(&self, id: &str, start: Start) -> bool {
         let cfg = self.store.load();
-        let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return };
+        let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return true };
         let runner = Runner { state: &self.state, store: &self.store, memory: &self.links };
         self.with_service(&link.source.service, |source| {
             self.with_service(&link.target.service, |target| runner.run(id, start, source, target))
-        });
+        })
+        .flatten()
+        .unwrap_or(true)
+    }
+
+    /// The same for a rule that the user asked for, as soon as it is its turn.
+    pub fn link_in_turn(&self, id: &str) {
+        while let Some(now) = self.state.link_turn(id) {
+            if now && self.link(id, Start::Now) {
+                // Also when the rule is gone.
+                self.state.link_had_turn(id);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 
     /// Only while the Music app is open: OffSync does not start it by itself.

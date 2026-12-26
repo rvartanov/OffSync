@@ -103,6 +103,10 @@ struct Shared {
     podcast: Job,
     sync: Job,
     link: Job,
+    /// Rules between music services that the user wants to be brought up to date, in this order.
+    links_asked: Vec<String>,
+    /// How the last time of such a rule ended, and when.
+    links_last: BTreeMap<String, (String, Msg)>,
     /// Per device how its ejecting goes, and since when.
     leaving: BTreeMap<String, (Stand, Instant)>,
     /// Folders that a download works in; their list of songs is for one at a time.
@@ -194,6 +198,9 @@ pub struct View {
     pub podcast: JobView,
     pub sync: JobView,
     pub link: JobView,
+    /// Rules between music services that wait for their turn, and how the last time of a rule ended.
+    pub links_asked: Vec<String>,
+    pub links_last: BTreeMap<String, String>,
     pub log: Vec<String>,
 }
 
@@ -250,6 +257,10 @@ impl State {
     /// The same for what OffSync starts itself. Look at `paused` after this and not before: from here
     /// on `pause` stops it.
     pub fn start_automatic(&self, task: Task) -> Option<Running<'_>> {
+        // What the user asks for goes first.
+        if task == Task::Link && !self.lock().links_asked.is_empty() {
+            return None;
+        }
         let running = self.start(task)?;
         self.lock().job(task).automatic = true;
         Some(running)
@@ -266,8 +277,62 @@ impl State {
 
     pub fn cancel(&self, task: Task) {
         let mut s = self.lock();
+        if task == Task::Link {
+            s.links_asked.clear();
+        }
         let job = s.job(task);
         job.cancel = job.running;
+    }
+
+    /// The user wants this rule between music services to be brought up to date. False when it waits
+    /// already. What OffSync does by itself makes way: it goes on later.
+    pub fn ask_link(&self, id: &str) -> bool {
+        let mut s = self.lock();
+        if s.links_asked.iter().any(|l| l == id) {
+            return false;
+        }
+        s.links_asked.push(id.into());
+        true
+    }
+
+    /// Is it the turn of this rule? `None` when the user stopped it.
+    pub fn link_turn(&self, id: &str) -> Option<bool> {
+        let mut s = self.lock();
+        let first = s.links_asked.iter().position(|l| l == id)? == 0;
+        s.link.cancel |= s.link.running && s.link.automatic;
+        Some(first && !s.link.running)
+    }
+
+    /// Begin with a rule that waits. `None` when something is busy, or the user stopped it meanwhile.
+    pub fn start_link(&self, id: &str) -> Option<Running<'_>> {
+        let mut s = self.lock();
+        let at = s.links_asked.iter().position(|l| l == id)?;
+        if s.link.running {
+            return None;
+        }
+        s.links_asked.remove(at);
+        s.link = Job { running: true, ..Job::default() };
+        Some(Running { state: self, task: Task::Link })
+    }
+
+    /// This rule had its turn.
+    pub fn link_had_turn(&self, id: &str) {
+        self.lock().links_asked.retain(|l| l != id);
+    }
+
+    /// Does the user wait for a rule between music services?
+    pub fn link_waits(&self) -> bool {
+        !self.lock().links_asked.is_empty()
+    }
+
+    /// How it went with this rule. Nothing when it did not work: then the rule says why.
+    pub fn link_ended(&self, id: &str, how: Option<Msg>) {
+        let at = jiff::Zoned::now().strftime("%d-%m-%Y %H:%M").to_string();
+        let mut s = self.lock();
+        match how {
+            Some(how) => _ = s.links_last.insert(id.into(), (at, how)),
+            None => _ = s.links_last.remove(id),
+        }
     }
 
     /// Stop a job to do something else first. The job itself sees to it that it goes on later.
@@ -367,7 +432,7 @@ impl State {
             let (done, of) = match (number("have"), number("at")) {
                 (Some(have), _) => (have, number("all")),
                 (_, Some(at)) if !device.is_empty() => (at.saturating_sub(1), number("of")),
-                _ => (0, None),
+                _ => (number("n").unwrap_or(0), number("total")),
             };
             JobView {
                 running: j.running,
@@ -414,6 +479,12 @@ impl State {
             podcast: job(&s.podcast),
             sync: job(&s.sync),
             link: job(&s.link),
+            links_asked: s.links_asked.clone(),
+            links_last: s
+                .links_last
+                .iter()
+                .map(|(id, (at, m))| (id.clone(), format!("{at}  {}", m.text(lang))))
+                .collect(),
             log: s.log.iter().map(|(t, m)| format!("{t}  {}", m.text(lang))).collect(),
         }
     }

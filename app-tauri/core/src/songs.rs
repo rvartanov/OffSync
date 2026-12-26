@@ -158,6 +158,81 @@ const SHORT: [&str; 14] = [
 /// Who plays along. YouTube writes "feat." in the language of the user: "met" in Dutch.
 const GUESTS: [&str; 6] = ["feat", "ft", "featuring", "with", "met", "prod"];
 
+/// Who wrote classical music. YouTube Music and Apple Music name them between the artists, while others
+/// play it: the same composer does not make it the same recording. By the last word of the name.
+const COMPOSERS: &[&str] = &[
+    "albeniz",
+    "albinoni",
+    "bach",
+    "barber",
+    "bartok",
+    "beethoven",
+    "bellini",
+    "berlioz",
+    "bizet",
+    "borodin",
+    "brahms",
+    "britten",
+    "bruch",
+    "bruckner",
+    "chopin",
+    "copland",
+    "corelli",
+    "couperin",
+    "debussy",
+    "delibes",
+    "donizetti",
+    "dvorak",
+    "elgar",
+    "falla",
+    "faure",
+    "gershwin",
+    "glinka",
+    "gounod",
+    "granados",
+    "grieg",
+    "handel",
+    "haydn",
+    "holst",
+    "liszt",
+    "mahler",
+    "mascagni",
+    "massenet",
+    "mendelssohn",
+    "monteverdi",
+    "mozart",
+    "mussorgsky",
+    "offenbach",
+    "orff",
+    "pachelbel",
+    "paganini",
+    "part",
+    "pergolesi",
+    "prokofiev",
+    "puccini",
+    "purcell",
+    "rachmaninoff",
+    "rachmaninov",
+    "rameau",
+    "ravel",
+    "rossini",
+    "satie",
+    "scarlatti",
+    "schubert",
+    "schumann",
+    "scriabin",
+    "shostakovich",
+    "sibelius",
+    "stravinsky",
+    "tchaikovsky",
+    "verdi",
+    "vivaldi",
+];
+
+fn is_composer(name: &str) -> bool {
+    name.split(' ').next_back().is_some_and(|last| COMPOSERS.contains(&last))
+}
+
 fn words(text: &str) -> Vec<String> {
     let text = text.replace(['\'', '’', '`', '´'], "").replace('&', " and ");
     // "Ke$ha" and "P!nk": a sign between two letters stands for a letter.
@@ -232,6 +307,46 @@ pub struct Title {
     /// "Part 2".
     part: String,
     live: bool,
+    /// Made shorter for the radio or a single, so the length says less.
+    cut: bool,
+}
+
+/// Does the name of an album say that it is live? Not in "Where You Live".
+fn is_live(album: &[String]) -> bool {
+    let does = ["i", "you", "we", "they", "to", "who"];
+    let before = |i: usize| i.checked_sub(1).map_or("", |i| album[i].as_str());
+    album.iter().enumerate().any(|(i, w)| match w.as_str() {
+        "live" => !does.contains(&before(i)),
+        w => ["unplugged", "concert"].contains(&w),
+    })
+}
+
+/// Of the same album and as long, while one title says more than the other: "Suite: I. (Arranged)"
+/// and "Suite (Arranged): Movement I".
+fn in_album(song: &Song, a: &Title, other: &Song, b: &Title) -> bool {
+    let album = key(&song.album);
+    let near = song.seconds.zip(other.seconds).is_some_and(|(x, y)| x.abs_diff(y) <= 1);
+    if album.is_empty() || album != key(&other.album) || !near {
+        return false;
+    }
+    // "HWV76" and "HWV 76".
+    let pieces = |t: &Title| -> BTreeSet<String> {
+        let mut text = String::new();
+        for c in t.full.chars() {
+            let last = text.chars().next_back().unwrap_or(' ');
+            if last != ' ' && c != ' ' && last.is_ascii_digit() != c.is_ascii_digit() {
+                text.push(' ');
+            }
+            text.push(c);
+        }
+        text.split(' ').map(String::from).collect()
+    };
+    let (x, y) = (pieces(a), pieces(b));
+    let (short, long) = if x.len() < y.len() { (x, y) } else { (y, x) };
+    // "Main Theme" and "Main Theme 2" are two songs.
+    let counts = |w: &String| number(w).is_some() || w.bytes().all(|b| b.is_ascii_digit());
+    let more = long.difference(&short).any(counts);
+    short.is_subset(&long) && (short.len() >= 5 || short.len() >= 2 && !more)
 }
 
 /// The title without its additions, and those additions.
@@ -293,7 +408,15 @@ fn additions(title: &str) -> (String, Vec<String>) {
 
 pub fn take_apart(song: &Song) -> Title {
     let title = song.title.replace(['–', '—'], "-");
-    let (main, found) = additions(&title);
+    let (mut main, found) = additions(&title);
+    // "Tchaikovsky: Romances", as some albums write it: the title begins with who made it.
+    if let Some((by, rest)) = main.split_once(": ") {
+        let by = key(by);
+        let made = |n: &String| *n == by || n.split(' ').next_back() == Some(&by);
+        if !key(rest).is_empty() && (is_composer(&by) || names(&song.artist).iter().any(made)) {
+            main = rest.to_string();
+        }
+    }
     let mut out = Title::default();
     let mut full = main.clone();
     for a in &found {
@@ -317,6 +440,7 @@ pub fn take_apart(song: &Song) -> Title {
         if kinds.is_empty() && w.iter().any(version) && !w.iter().all(short) {
             out.kinds.insert("version");
         }
+        out.cut |= w.iter().any(|x| ["radio", "edit", "single"].contains(&x.as_str()));
         if w.iter().all(release) || kinds.is_empty() && first == "from" {
             continue;
         }
@@ -351,14 +475,21 @@ pub fn take_apart(song: &Song) -> Title {
     let artist = words(&song.artist);
     let kinds = KINDS.iter().filter(|k| ["karaoke", "cover"].contains(&k.1));
     out.kinds.extend(kinds.filter(|k| artist.iter().any(|w| w == k.0)).map(|k| k.1));
-    let live = |w: &String| ["live", "unplugged", "concert"].contains(&w.as_str());
-    out.live = out.kinds.contains("live") || words(&song.album).iter().any(live);
+    out.live = out.kinds.contains("live") || is_live(&words(&song.album));
     out
 }
 
 fn artists(text: &str) -> BTreeSet<String> {
+    let mut all = names(text);
     // "AC/DC" and "ACDC" are the same name.
-    let mut all = BTreeSet::from([key(text).replace(' ', "")]);
+    all.insert(key(text).replace(' ', ""));
+    all.retain(|a| !a.is_empty());
+    all
+}
+
+/// Each of the artists.
+fn names(text: &str) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
     let mut text = text.to_lowercase();
     for word in [
         " feat. ",
@@ -379,7 +510,10 @@ fn artists(text: &str) -> BTreeSet<String> {
     // "Name (the same name in another script)": both count.
     for part in text.split([',', '(', ')', '（', '）', '、']) {
         let name = key(part);
-        all.insert(name.strip_prefix("the ").map(String::from).unwrap_or(name));
+        let name = name.strip_prefix("the ").unwrap_or(&name);
+        // "Chopin" and "Frédéric Chopin".
+        let last = name.split(' ').next_back().filter(|_| is_composer(name));
+        all.insert(last.unwrap_or(name).to_string());
     }
     all.retain(|a| !a.is_empty());
     all
@@ -401,6 +535,7 @@ fn nearly(a: &str, b: &str) -> bool {
 
 /// The sounds of a name that stay the same when it is written in another script.
 fn sounds(name: &str) -> String {
+    let name = name.replace("dzh", "j").replace("zh", "j").replace("dj", "j");
     let mut out = String::new();
     for c in name.chars() {
         let c = match c {
@@ -422,6 +557,12 @@ fn sounds(name: &str) -> String {
 #[derive(Clone, Copy, PartialEq)]
 enum Who {
     Same,
+    /// Some of them are the same, and each side has somebody that the other does not have.
+    Partly,
+    /// Only one side has somebody that the other does not have.
+    More,
+    /// Only the composer is the same, and for one of them it is not known who plays.
+    Work,
     /// The title says it, as in "Artist - Title", or the name sounds the same in another script.
     Close,
     Other,
@@ -433,7 +574,7 @@ fn who(song: &Song, a: &Title, other: &Song, b: &Title) -> Who {
     all.0.extend(artists(&a.guests));
     all.1.extend(artists(&b.guests));
     if !main.0.is_disjoint(&all.1) || !main.1.is_disjoint(&all.0) {
-        return Who::Same;
+        return who_of(song, a, other, b);
     }
     let in_title =
         a.sides.iter().any(|x| main.1.contains(x)) || b.sides.iter().any(|x| main.0.contains(x));
@@ -447,6 +588,32 @@ fn who(song: &Song, a: &Title, other: &Song, b: &Title) -> Who {
         Who::Close
     } else {
         Who::Other
+    }
+}
+
+/// How far the artists are the same, when at least one name is.
+fn who_of(song: &Song, a: &Title, other: &Song, b: &Title) -> Who {
+    let all = |song: &Song, title: &Title| {
+        let mut all = names(&song.artist);
+        all.extend(names(&title.guests));
+        all.into_iter().partition::<BTreeSet<String>, _>(|n| is_composer(n))
+    };
+    let ((made, plays), (made_too, plays_too)) = (all(song, a), all(other, b));
+    let is_in = |n: &String, all: &BTreeSet<String>| all.iter().any(|x| x == n || nearly(x, n));
+    let whole = |text: &str| key(text).replace(' ', "");
+    let together = plays.iter().any(|n| is_in(n, &plays_too))
+        || !plays.is_empty() && whole(&song.artist) == whole(&other.artist);
+    if !together && !made.is_disjoint(&made_too) {
+        let known = !plays.is_empty() && !plays_too.is_empty();
+        return if known { Who::Other } else { Who::Work };
+    }
+    let more = plays.iter().any(|n| !is_in(n, &plays_too));
+    let more_too = plays_too.iter().any(|n| !is_in(n, &plays));
+    match (more, more_too) {
+        _ if whole(&song.artist) == whole(&other.artist) => Who::Same,
+        (true, true) => Who::Partly,
+        (false, false) => Who::Same,
+        _ => Who::More,
     }
 }
 
@@ -490,7 +657,8 @@ pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> 
     let name = full || side || !a.names.is_disjoint(&b.names);
     let near = !name && nearly(&a.full, &b.full);
     let part = |a: &str, b: &str| a.split(' ').all(|w| b.split(' ').any(|x| x == w));
-    if !name && !near && !part(&a.full, &b.full) && !part(&b.full, &a.full) {
+    let album = in_album(song, a, other, b);
+    if !name && !near && !album && !part(&a.full, &b.full) && !part(&b.full, &a.full) {
         return None;
     }
     let who = who(song, a, other, b);
@@ -502,6 +670,9 @@ pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> 
     // The album can say that it is live when the title does not: then the length has to agree.
     let only_live = a.kinds.symmetric_difference(&b.kinds).all(|k| *k == "live");
     let kind = a.kinds == b.kinds || only_live && within(5);
+    if album && a.kinds == b.kinds && matches!(who, Who::Same | Who::More | Who::Partly) && !full {
+        return Some(Sure::Probable);
+    }
     // Two remixes with other names are two remixes.
     let two = !full && a.kinds.iter().any(|k| *k != "live");
     if !kind || two || a.live != b.live || a.part != b.part || !name && !near {
@@ -509,19 +680,25 @@ pub fn compare(song: &Song, a: &Title, other: &Song, b: &Title) -> Option<Sure> 
         let known = |k: &&str| {
             ["live", "remix", "acoustic", "piano", "strings", "session", "again"].contains(k)
         };
-        let other = who == Who::Same && name && a.part == b.part;
+        let other = matches!(who, Who::Same | Who::More) && name && a.part == b.part;
         let other = other && a.kinds.symmetric_difference(&b.kinds).all(known);
         return Some(if other { Sure::Recording } else { Sure::Doubtful });
     }
     let longest = song.seconds.max(other.seconds).unwrap_or(0);
+    let by_them = matches!(who, Who::Same | Who::More | Who::Partly);
+    let faded = if a.cut || b.cut { 30 } else { 15 };
     Some(match who {
-        Who::Same if full && within(3) => Sure::Certain,
+        _ if full && by_them && within(3) => Sure::Certain,
+        _ if full && by_them && apart.is_none() => Sure::Probable,
         // Another release of the same song, faded out sooner or later.
-        Who::Same if full && (apart.is_none() || within(longest * 3 / 10)) => Sure::Probable,
+        Who::Same if full && within(longest * faded / 100) => Sure::Probable,
+        // With other people it is sooner another recording.
+        Who::More | Who::Partly if full && within(10) => Sure::Probable,
         // An addition that says nothing known, or another spelling.
-        Who::Same if within(2) => Sure::Probable,
+        _ if by_them && within(2) => Sure::Probable,
         Who::Close if (full || side) && within(3) => Sure::Probable,
-        Who::Same if full => Sure::Recording,
+        Who::Work if full && (within(3) || apart.is_none()) => Sure::Probable,
+        Who::Same | Who::More | Who::Work if full => Sure::Recording,
         _ => Sure::Doubtful,
     })
 }
@@ -607,6 +784,21 @@ pub mod tests {
             (("All I Want", "マライア・キャリー", 242), ("All I Want", "Mariah Carey", 242)),
             // A video.
             (("Example", "Band A", 200), ("Band A – Example (Official Video)", "Channel", 202)),
+            // Classical music: who made it stands between the artists, or before the title.
+            (
+                ("Waltz No. 2", "Pianist A & Frédéric Chopin", 200),
+                ("Waltz No. 2", "Pianist A", 201),
+            ),
+            (("Waltz No. 2", "Frédéric Chopin", 200), ("Waltz No. 2", "Pianist A & Chopin", 201)),
+            (
+                ("Tchaikovsky: 6 Romances: No. 2", "Singer A & Pyotr Ilyich Tchaikovsky", 231),
+                ("6 Romances: No. 2", "Singer A & Pianist B", 231),
+            ),
+            (
+                ("Maker: Example [A Film]", "Orchestra A & Ann Maker", 179),
+                ("Example", "Ann Maker", 179),
+            ),
+            (("Example", "Дживан Гаспарян", 213), ("Example", "Djivan Gasparyan", 213)),
             (
                 ("Example", "Band A", 200),
                 ("Band A - Example (Official Video)", "Some Channel", 202),
@@ -658,6 +850,7 @@ pub mod tests {
             ("Example", "Band A Revival", 200),
             ("Example", "ヤマダ", 200),
             ("Examples", "Band A", 200),
+            ("Example", "Band A", 250),
         ] {
             for (a, b) in [(studio, other), (other, studio)] {
                 assert!(sure(a, b).is_none_or(|s| s >= Sure::Recording), "{a:?} {b:?}");
@@ -669,6 +862,19 @@ pub mod tests {
             let found = sure((a, "Band A", 200), (b, "Band A", 200));
             assert!(matches!(found, None | Some(Sure::Doubtful)), "{a}");
         }
+        // The same composer, somebody else who plays; or one of the two singers with somebody else.
+        for (a, b) in [
+            (
+                ("Waltz No. 2", "Pianist A & Chopin", 200),
+                ("Waltz No. 2", "Pianist B & Chopin", 200),
+            ),
+            (("Example", "Singer A & Singer B", 262), ("Example", "Singer C & Singer B", 219)),
+        ] {
+            assert_eq!(sure(a, b), Some(Sure::Doubtful), "{a:?} {b:?}");
+        }
+        let one = ("Waltz No. 2", "Chopin", 200);
+        assert_eq!(sure(one, ("Waltz No. 2", "Pianist A & Chopin", 240)), Some(Sure::Recording));
+        assert_eq!(sure(("Example", "A & B", 334), ("Example", "B", 270)), Some(Sure::Recording));
         // Better than nothing: another recording by the artist. Not somebody else, or a fan edit.
         for (other, artist, want) in [
             ("Example (Live)", "Band A", Sure::Recording),
@@ -694,6 +900,41 @@ pub mod tests {
         let mut two = [song("1", "Example", "Band A", 200), song("2", "Example", "Band B", 200)];
         two.iter_mut().for_each(|s| s.album = "Greatest Hits".into());
         assert_eq!(judge(&two[0], &two[1]), Some(Sure::Doubtful));
+    }
+
+    #[test]
+    fn an_album_says_that_it_is_the_same_song() {
+        let on = |title: &str, album: &str, seconds: u32| Song {
+            album: album.into(),
+            ..song(title, title, "Pianist A", seconds)
+        };
+        let sure = |a: &str, b: &str, album: &str, seconds| {
+            judge(&on(a, "Album A", 200), &on(b, album, seconds))
+        };
+        let (a, b) = (
+            "Suite \"The Days\": I. (Arr. for Piano)",
+            "Suite \"The Days\" (Arr. for Piano): Movement I",
+        );
+        assert_eq!(sure(a, b, "Album A", 200), Some(Sure::Probable));
+        assert_eq!(sure(a, b, "Album B", 200), Some(Sure::Doubtful));
+        assert_eq!(sure(a, b, "Album A", 210), Some(Sure::Doubtful));
+        let (a, b) =
+            ("Ode for a Day, HWV76 - What Passion", "Ode for a Day, HWV 76: IV. What Passion");
+        assert_eq!(sure(a, b, "Album A", 201), Some(Sure::Probable));
+        for (a, b) in [
+            ("Main Theme", "Main Theme 2"),
+            ("Etude No. 8", "Etude No. 9"),
+            ("Sonata in C: Allegro", "Sonata in C: Andante"),
+            ("Suite in C Major: I", "Suite in C Major: II"),
+            ("Main Theme", "Main Theme (Live)"),
+        ] {
+            assert!(sure(a, b, "Album A", 200).is_none_or(|s| s > Sure::Probable), "{a} {b}");
+        }
+        // "Live" as in "to live somewhere".
+        let mut street = on("Example", "On the Street Where You Live", 200);
+        assert_eq!(judge(&on("Example", "Album A", 200), &street), Some(Sure::Certain));
+        street.album = "The Street Live".into();
+        assert_eq!(judge(&on("Example", "Album A", 200), &street), Some(Sure::Recording));
     }
 
     #[test]

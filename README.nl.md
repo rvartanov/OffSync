@@ -130,6 +130,11 @@ via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log
 - Een regel gaat één kant op. Nummers die uit de eerste playlist verdwijnen, blijven in de tweede staan,
   tenzij je weghalen voor die regel aanzet. Dan haalt OffSync alleen nummers weg die het zelf toevoegde.
 - Verdwijnen de meeste van die nummers in één keer uit de eerste playlist, dan vraagt OffSync het eerst.
+- Nam OffSync eerst iets mee dat er dicht bij zat, zoals een andere lengte uit je bibliotheek, en vindt het later bij Apple Music het
+  nummer zelf, dan komt dat ervoor in de plaats. Het eerste gaat er pas uit als het andere er staat, en alleen als OffSync het toevoegde.
+- Klassieke muziek: dezelfde componist is niet genoeg, ook de uitvoerenden moeten dezelfde zijn.
+- De regel laat zien wat hij doet en hoe ver hij is. "Nu bijwerken" gaat voor wat OffSync uit zichzelf doet, en wacht op zijn beurt
+  als een andere regel die jij startte nog bezig is.
 - Vervang je een treffer, dan haalt OffSync het nummer dat het eerder toevoegde weer uit de playlist.
 - Nummers die je zelf uit de tweede playlist haalt, zet OffSync niet terug.
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en

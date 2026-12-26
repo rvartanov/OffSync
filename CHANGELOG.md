@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.0-beta.13 (26-12-2026)
+
+- SongShift finds the right version of a song more often. With a sign-in at Apple Music, OffSync no longer stops at something close to
+  it in your library, and replaces what it added before when the song itself is there.
+- The same composer is no longer enough for a match: somebody else who plays is another recording. A composer before the title, names in
+  another script and other ways to write the title of the same album are recognised.
+- Each rule in SongShift shows what it is doing, how far it is and how the last update ended.
+- "Update now" did nothing while another rule was busy. Now it says at once that it is busy, and waits for its turn.
+
 ## 0.1.0-beta.12 (26-12-2026)
 
 - macOS 27 keeps the data of Chrome from other apps without asking you. OffSync now recognises that when you take over a sign-in, says
