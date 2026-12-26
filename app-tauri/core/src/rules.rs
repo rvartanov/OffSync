@@ -372,10 +372,15 @@ impl Rules<'_> {
         let shows = self.known.shows(key, &shown);
         let (mine, others): (Vec<_>, Vec<_>) = shows.iter().partition(|f| f.playlist == rule.id);
         if let Some(mine) = mine.first() {
-            let last = others.iter().all(|f| f.names.is_empty());
-            removed += clear(folder, (!last).then_some(&mine.names[..]))?;
+            removed += clear(folder, Some(&mine.names))?;
             self.known.forget(key, &known_as(rule, &shown));
-            if last {
+            // Not when there is still something of OffSync that nobody asked to remove.
+            let there = target.there(self.env, &self.known.owner(), folder);
+            let last = others.iter().all(|f| f.names.is_empty());
+            if last && there.as_ref().is_none_or(|t| t.is_empty()) {
+                if there.is_some() {
+                    clear(folder, None)?;
+                }
                 self.known.forget(key, &shown);
             }
         }

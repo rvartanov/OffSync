@@ -127,13 +127,14 @@ impl Known {
         });
     }
 
-    /// What of the folder with podcasts is of one podcast: name and size of its files.
+    /// What of the folder with podcasts is of one podcast: name and size of its files. Size 0: it is
+    /// about to come.
     pub fn fill_show(&self, device: &str, folder: &str, podcast: &str, files: &[(String, u64)]) {
         let filled = Filled {
             playlist: podcast.into(),
             folder: String::new(),
             bytes: files.iter().map(|f| f.1).sum(),
-            songs: files.len() as u32,
+            songs: files.iter().filter(|f| f.1 > 0).count() as u32,
             names: files.iter().map(|f| f.0.clone()).collect(),
         };
         self.change(|d| {

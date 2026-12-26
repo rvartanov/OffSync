@@ -177,11 +177,13 @@ pub fn there(owner: &Owner, volume: &Path, folder: &Path) -> Option<Vec<(String,
 
 /// The newest first: names of episodes begin with their day. Those without one come last.
 pub fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
-    let dated = |n: &str| {
-        let day = n.as_bytes().get(..10);
-        day.is_some_and(|d| d[4] == b'-' && d[7] == b'-' && d[..4].iter().all(u8::is_ascii_digit))
-    };
-    dated(b).cmp(&dated(a)).then_with(|| b.cmp(a))
+    has_day(b).cmp(&has_day(a)).then_with(|| b.cmp(a))
+}
+
+/// Does the name begin with a day, such as 2030-01-31?
+pub fn has_day(name: &str) -> bool {
+    let day = name.as_bytes().get(..10);
+    day.is_some_and(|d| d[4] == b'-' && d[7] == b'-' && d[..4].iter().all(u8::is_ascii_digit))
 }
 
 /// Files that were left aside, when OffSync or the player stopped halfway.
@@ -234,6 +236,44 @@ pub fn arrange(owner: &Owner, volume: &Path, folder: &Path) -> io::Result<()> {
     done
 }
 
+/// Bring what OffSync put in one folder to another one on the same disk, under the names that `named`
+/// gives. Nothing is copied, so it needs no room, and a file is always in one of the two folders. What
+/// cannot go, because another file has its name there, stays where it is.
+pub fn adopt(
+    owner: &Owner,
+    volume: &Path,
+    (from, to): (&Path, &Path),
+    named: &dyn Fn(&str) -> String,
+) -> io::Result<()> {
+    let (old, new) = (volume.join(from), volume.join(to));
+    let mine = there(owner, volume, from).unwrap_or_default();
+    if mine.is_empty() || !is_on_disk(volume, &old) || !is_on_disk(volume, &new) {
+        return Ok(());
+    }
+    let mut left = load_list(&owner.list_to_read(&old)).unwrap_or_default();
+    let mut ours = load_list(&owner.list_to_read(&new)).unwrap_or_default();
+    fs::create_dir_all(&new)?;
+    let mut go = vec![];
+    for (name, _) in mine {
+        let as_new = named(&name);
+        let key = same_name_key(&name);
+        let made = left.iter().find(|(n, _)| same_name_key(n) == key).map(|(_, m)| m.clone());
+        if let (Some(made), true) = (made, new.join(&as_new).symlink_metadata().is_err()) {
+            forget(&mut ours, &as_new);
+            ours.insert(as_new.clone(), made);
+            go.push((name, as_new));
+        }
+    }
+    // First on the list: also when this stops halfway, OffSync knows what is its own.
+    save_list(&owner.list(&new), &ours)?;
+    for (name, as_new) in &go {
+        fs::rename(old.join(name), new.join(as_new))?;
+        forget(&mut left, name);
+        let _ = fs::remove_file(old.join(format!("._{name}")));
+    }
+    save_list(&owner.list(&old), &left)
+}
+
 /// Remove what OffSync put in this folder, and nothing else; with `only`, just these names. Returns
 /// how many files went, or `None` when something could not be removed.
 pub fn clear(
@@ -246,6 +286,7 @@ pub fn clear(
     if !is_on_disk(volume, &dest) {
         return None;
     }
+    bring_back(&dest);
     let list = owner.list_to_read(&dest);
     let Some(mut ours) = load_list(&list) else {
         // No folder, or nothing of OffSync in it. A list that cannot be read is another matter.
@@ -584,6 +625,19 @@ mod tests {
         assert!(w.has("a.mp3") && w.has("b.mp3"));
         // Nothing is replaced: what cannot go back stays where it is.
         assert!(w.dir.path().join("disk/Calm").join(ASIDE).join("a.mp3").exists());
+    }
+
+    #[test]
+    fn what_was_left_aside_goes_too_when_the_folder_is_cleared() {
+        let w = World::new();
+        let (disk, folder) = (w.dir.path().join("disk"), Path::new("Calm"));
+        let made = Made { source: 1, bitrate: 0, size: 3 };
+        save_list(&w.owner.list(&disk.join(folder)), &Ours::from([("a.mp3".into(), made)]))
+            .unwrap();
+        fs::create_dir(disk.join(folder).join(ASIDE)).unwrap();
+        w.put(&format!("disk/Calm/{ASIDE}/a.mp3"), "old");
+        assert_eq!(clear(&w.owner, &disk, folder, None), Some(1));
+        assert!(!disk.join(folder).exists());
     }
 
     #[test]

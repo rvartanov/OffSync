@@ -57,7 +57,7 @@ Daarna:
   gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
 - Muziek en podcasts hebben elk een eigen wachtrij, ook naar een apparaat; daar worden eerst de podcasts weggeschreven en dan de muziek, in één sync.
-- Op een apparaat staan alle afleveringen bij elkaar in één map "Podcasts", de nieuwste eerst. Afleveringen die een eerdere versie
+- Op een apparaat staan alle afleveringen bij elkaar in één map "Podcasts", de nieuwste eerst, met de naam van de podcast in de bestandsnaam. Afleveringen die een eerdere versie
   in een map per podcast zette, verhuizen daarheen bij de volgende sync. Of een speler deze volgorde aanhoudt, hangt van de speler af.
   Bij "Wachtrij" zie je wat bezig is en wat nog wacht. Sluit je een apparaat aan, dan begint OffSync eerst te kijken
   of er iets nieuws is. Zo staat een nieuwe aflevering erop voordat de speler wordt uitgeworpen.

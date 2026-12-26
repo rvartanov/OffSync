@@ -138,7 +138,7 @@ fn look(env: &Env, on_usb: &dyn Fn() -> bool) -> Result<Option<Watch>, Msg> {
     }
 }
 
-fn list_file(env: &Env, serial: &str, folder: &str) -> PathBuf {
+pub(crate) fn list_file(env: &Env, serial: &str, folder: &str) -> PathBuf {
     let id: String =
         serial.bytes().chain([0]).chain(folder.bytes()).map(|b| format!("{b:02x}")).collect();
     // A long name stays below the limit of a file name.
@@ -272,7 +272,9 @@ pub fn clear(
         removed += usize::from(own_song);
         forget(&mut ours, &f.name);
     }
-    if only.is_some() {
+    if let Some(names) = only {
+        // What the user already took off the watch is not there either.
+        names.iter().for_each(|n| forget(&mut ours, n));
         save_list(&list, &ours).map_err(|_| Msg::new("rule.not_cleared"))?;
         return Ok(removed);
     }
@@ -406,7 +408,8 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     }
     let mut playlist_ok = true;
     if !job.running.cancelled() && in_a_row < 3 {
-        playlist_ok = send_playlist(job, &tools, &files, (music, folder), (&list, &mut ours));
+        playlist_ok =
+            send_playlist(job, &tools, &files, (music, folder), &present, (&list, &mut ours));
     }
     unclaim(&mut ours, &begun);
     playlist_ok &= save_list(&list, &ours).is_ok();
@@ -420,12 +423,17 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     failed == 0 && playlist_ok && !job.running.cancelled()
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    crate::files::same_name_key(a) == crate::files::same_name_key(b)
+}
+
 /// The playlist file next to the folder: the watch shows it as a playlist.
 fn send_playlist(
     job: &Job,
     tools: &Tools,
     files: &[File],
     (music, folder): (u32, &str),
+    present: &[(String, u64)],
     (list, ours): (&Path, &mut Ours),
 ) -> bool {
     let name = format!("{folder}.m3u8");
@@ -434,6 +442,15 @@ fn send_playlist(
     for w in job.wanted {
         if seen.insert(&w.name) {
             text.push_str(&format!("{folder}/{}\n", w.name));
+        }
+    }
+    // What stays although it is not on this computer now, can still be played.
+    let keep: HashSet<String> = job.keep.iter().map(|n| crate::files::same_name_key(n)).collect();
+    for (file, _) in present {
+        let ours = ours.iter().any(|(n, m)| m.size > 0 && same_name(n, file));
+        let listed = job.wanted.iter().any(|w| same_name(&w.name, file));
+        if ours && !listed && keep.contains(&crate::files::same_stem_key(file)) {
+            text.push_str(&format!("{folder}/{file}\n"));
         }
     }
     let old = files
@@ -463,7 +480,7 @@ fn send_playlist(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mirror::May;
     use crate::state::{State, Task};
@@ -514,15 +531,15 @@ mod tests {
 
     /// A watch made of shell scripts. Its content is a folder with one file per object:
     /// `<id>` holds "<parent>\n<name>\n<size>".
-    struct FakeWatch {
+    pub(crate) struct FakeWatch {
         dir: tempfile::TempDir,
-        env: Env,
+        pub(crate) env: Env,
         state: State,
         owner: crate::usb::Owner,
     }
 
     impl FakeWatch {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().display().to_string();
             for d in ["bin", "watch", "rip"] {
@@ -562,7 +579,11 @@ mod tests {
                 dir,
             }
         }
-        fn put(&self, id: u32, parent: u32, name: &str, size: u64) {
+        /// The names in a folder of the watch.
+        pub(crate) fn names(&self, folder: u32) -> Vec<String> {
+            self.content().into_iter().filter(|c| c.0 == folder).map(|c| c.1).collect()
+        }
+        pub(crate) fn put(&self, id: u32, parent: u32, name: &str, size: u64) {
             fs::write(
                 self.dir.path().join("watch").join(id.to_string()),
                 format!("{parent}\n{name}\n{size}\n"),

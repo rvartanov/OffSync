@@ -56,7 +56,7 @@ After that:
   downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
 - Music and podcasts each have their own queue, also when they go to a device; on a device the podcasts are written first and then the music, in one sync.
-- On a device all episodes are together in one folder "Podcasts", the newest first. Episodes that an earlier version put in a
+- On a device all episodes are together in one folder "Podcasts", the newest first, with the name of the podcast in the file name. Episodes that an earlier version put in a
   folder for each podcast move there with the next sync. Whether a player keeps this order depends on the player.
   "Queue" shows what is busy and what waits. When you connect a device, OffSync first begins to look for what
   is new, so that a new episode is on it before the player is ejected.
