@@ -316,7 +316,7 @@ async function savePick(e) {
 }
 
 $('link-new').onclick = openLink;
-$('apple-chrome').onclick = () => busy($('apple-chrome'), '', async () => { await ask('import_apple_chrome'); await refresh(); });
+$('apple-chrome').onclick = () => fromChrome($('apple-chrome'), 'import_apple_chrome');
 $('apple-login').onclick = () => ask('open_apple_login');
 $('apple-logout').onclick = async () => { await ask('apple_logout'); await refresh(); };
 $('link-stop').onclick = async () => { await ask('stop', { task: 'link' }); await refresh(); };

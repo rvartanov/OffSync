@@ -444,5 +444,14 @@
   "apple.chrome_how": "Open music.apple.com in Chrome on this computer and sign in there, for example with your passkey. Then choose \"Take over the sign-in from Chrome\" here. For this OffSync reads the cookies of Chrome and keeps only the sign-in of Apple Music. Your Mac may ask for permission. A passkey does not work in the window of OffSync itself. Does Apple ask you to unlock your account there? Then do not keep trying, but use Chrome.",
   "apple.chrome_none": "No sign-in of Apple Music was found in Chrome. Sign in at music.apple.com in Chrome, wait a minute and try again. When your Mac asks for permission, give it.",
   "apple.chrome_unread": "OffSync could not read Chrome. Is Chrome on this computer, and did you give permission when your Mac asked for it?",
-  "faq.apple_how": "Sign in at music.apple.com in Chrome, with your passkey or your password, and then choose \"Take over the sign-in from Chrome\" under SongShift. That is the easiest way. In the window of OffSync you can sign in only with your password, and Apple sometimes asks you to unlock your account there."
+  "faq.apple_how": "Sign in at music.apple.com in Chrome, with your passkey or your password, and then choose \"Take over the sign-in from Chrome\" under SongShift. That is the easiest way. In the window of OffSync you can sign in only with your password, and Apple sometimes asks you to unlock your account there.",
+  "chrome.blocked": "Your Mac keeps the data of Chrome from OffSync. Turn on Google Chrome for OffSync in System Settings, Privacy & Security, Files & Folders.",
+  "chrome.blocked_title": "Your Mac keeps Chrome closed to OffSync",
+  "chrome.blocked_text": "macOS protects the data of Chrome and does not ask you whether OffSync may read it. Turn it on like this:",
+  "chrome.blocked_1": "Open System Settings and choose Privacy & Security, and then Files & Folders.",
+  "chrome.blocked_2": "Turn on \"Google Chrome\" for OffSync.",
+  "chrome.blocked_3": "Go back to OffSync and choose \"Take over the sign-in from Chrome\" again. When your Mac then asks for your password for Chrome, enter it.",
+  "chrome.blocked_hint": "Still no success? Close OffSync and open it again. After taking over you can turn Google Chrome off again.",
+  "chrome.blocked_open": "Open System Settings",
+  "faq.chrome_blocked": "From macOS 27 on, your Mac keeps the data of Chrome from other apps. Then turn on \"Google Chrome\" for OffSync in System Settings, Privacy & Security, Files & Folders. After taking over you can turn it off again."
 }

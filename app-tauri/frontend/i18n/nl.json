@@ -444,5 +444,14 @@
   "apple.chrome_how": "Open music.apple.com in Chrome op deze computer en log daar in, bijvoorbeeld met je passkey. Klik daarna hier op \"Login uit Chrome overnemen\". OffSync leest daarvoor de cookies van Chrome en bewaart alleen de login van Apple Music. Je Mac kan om toestemming vragen. Een passkey werkt niet in het venster van OffSync zelf. Vraagt Apple daar om je account te ontgrendelen? Probeer het dan niet steeds opnieuw, maar gebruik Chrome.",
   "apple.chrome_none": "In Chrome is geen login van Apple Music gevonden. Log in op music.apple.com in Chrome, wacht een minuut en probeer het opnieuw. Vraagt je Mac om toestemming, geef die dan.",
   "apple.chrome_unread": "OffSync kon Chrome niet lezen. Staat Chrome op deze computer, en gaf je toestemming toen je Mac daarom vroeg?",
-  "faq.apple_how": "Log in Chrome in op music.apple.com, met je passkey of je wachtwoord, en kies dan bij SongShift \"Login uit Chrome overnemen\". Dat gaat het makkelijkst. In het venster van OffSync kun je alleen met je wachtwoord inloggen, en daar vraagt Apple soms om je account te ontgrendelen."
+  "faq.apple_how": "Log in Chrome in op music.apple.com, met je passkey of je wachtwoord, en kies dan bij SongShift \"Login uit Chrome overnemen\". Dat gaat het makkelijkst. In het venster van OffSync kun je alleen met je wachtwoord inloggen, en daar vraagt Apple soms om je account te ontgrendelen.",
+  "chrome.blocked": "Je Mac laat OffSync niet bij de gegevens van Chrome. Zet Google Chrome aan bij OffSync in Systeeminstellingen, Privacy en beveiliging, Bestanden en mappen.",
+  "chrome.blocked_title": "Je Mac houdt Chrome dicht voor OffSync",
+  "chrome.blocked_text": "macOS beschermt de gegevens van Chrome en vraagt niet zelf of OffSync erbij mag. Je zet het zo aan:",
+  "chrome.blocked_1": "Open Systeeminstellingen en kies Privacy en beveiliging, en dan Bestanden en mappen.",
+  "chrome.blocked_2": "Zet bij OffSync \"Google Chrome\" aan.",
+  "chrome.blocked_3": "Ga terug naar OffSync en kies weer \"Login uit Chrome overnemen\". Vraagt je Mac dan om je wachtwoord voor Chrome, vul het in.",
+  "chrome.blocked_hint": "Lukt het nog niet? Sluit OffSync en open het opnieuw. Na het overnemen mag je Google Chrome weer uitzetten.",
+  "chrome.blocked_open": "Systeeminstellingen openen",
+  "faq.chrome_blocked": "Vanaf macOS 27 houdt je Mac de gegevens van Chrome dicht voor andere apps. Zet dan in Systeeminstellingen, Privacy en beveiliging, Bestanden en mappen bij OffSync \"Google Chrome\" aan. Na het overnemen mag dat weer uit."
 }

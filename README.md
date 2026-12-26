@@ -133,7 +133,8 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
   so using it is your own choice. When it stops working, songs from your library still go.
 - The easiest way to sign in at Apple Music: open music.apple.com in Chrome, sign in there with your passkey or password, and choose
   "Take over the sign-in from Chrome" under SongShift. The window of OffSync itself takes only a password, and Apple
-  sometimes asks you to unlock your account there.
+  sometimes asks you to unlock your account there. From macOS 27 on, first turn on "Google Chrome" for OffSync in System Settings,
+  Privacy & Security, Files & Folders: macOS keeps the data of Chrome from other apps and does not ask.
 - That route finds the playlist by its name. If two of your playlists have that name, OffSync adds nothing there and says so. The same
   goes when it holds other songs there than in the Music app, for example with another Apple account.
 
