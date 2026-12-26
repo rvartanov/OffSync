@@ -441,7 +441,13 @@ pub fn search(web: &dyn Fetch, text: &str, lang: &str) -> Result<Vec<Found>, Msg
         let answer = web.text(url, &Seen::default(), &|| false)?;
         answer.map(|a| a.0).ok_or_else(|| Msg::new("podcast.offline"))
     };
-    let Some(url) = address(text).or_else(|| typed(text)) else {
+    let url = address(text).or_else(|| typed(text));
+    // Something like an address that cannot be one, such as with a typing error.
+    let like = |w: &str| w.split_once('.').is_some_and(|(_, rest)| rest.contains('/'));
+    if url.is_none() && (text.contains("://") || text.split_whitespace().any(like)) {
+        return Err(Msg::new("podcast.no_feed"));
+    }
+    let Some(url) = url else {
         let country = if lang == "en" { "US" } else { "NL" };
         let about = [("media", "podcast"), ("limit", "25"), ("country", country), ("term", text)];
         let url = reqwest::Url::parse_with_params(&format!("{DIRECTORY}/search"), about);
@@ -1022,6 +1028,21 @@ mod tests {
             let last = web.asked.lock().unwrap().last().cloned().unwrap();
             assert_eq!(last, "https://example.test/feed?key=k");
         }
+        let before = web.asked.lock().unwrap().len();
+        for wrong in [
+            "itpc:example.test/feed?key=k",
+            "https://example.test:99999/f?key=k",
+            "my example.test/f?key=k",
+        ] {
+            if let Err(why) = search(&web, wrong, "nl") {
+                assert_eq!(why.key, "podcast.no_feed");
+            }
+        }
+        let asked = web.asked.lock().unwrap()[before..].to_vec();
+        assert!(asked.iter().all(|a| !a.contains("apple")), "{asked:?}");
+        // A name with a stroke is a name.
+        web.say(Some("{}".into()));
+        assert_eq!(search(&web, "This/That feat. Me", "nl"), Ok(vec![]));
         web.say(Some("<html></html>".into()));
         assert_eq!(
             search(&web, page.replace("apple", "x").as_str(), "nl").unwrap_err().key,

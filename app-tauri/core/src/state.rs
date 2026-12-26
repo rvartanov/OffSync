@@ -70,6 +70,9 @@ struct Shared {
     /// the playlist itself.
     broken: BTreeMap<(String, String), Msg>,
     synced: BTreeMap<String, Synced>,
+    /// Since the last sync began: a download ended, and there is something new.
+    looked: bool,
+    new: bool,
     /// Songs that could not be downloaded, by playlist and song.
     missed: BTreeMap<(String, String), Missed>,
 }
@@ -360,7 +363,15 @@ impl State {
     pub fn sync_begins(&self, devices: Vec<String>) {
         let mut s = self.lock();
         s.synced.retain(|key, _| !devices.contains(key));
+        (s.looked, s.new) = (false, false);
         s.sync.devices = Some(devices);
+    }
+
+    /// Can something have come in that this sync did not see? `folders`: the device gets only
+    /// folders of the user, for which a download changes nothing.
+    pub fn more_came(&self, folders: bool) -> bool {
+        let s = self.lock();
+        s.new || !folders && (s.looked || s.download.running)
     }
 
     /// A sync is done with this device. `ok`: whether everything went well; `None` when more follows.
@@ -378,7 +389,9 @@ impl State {
 
     /// There is something new on this computer, so no device has everything any more.
     pub fn something_new(&self) {
-        self.lock().synced.clear();
+        let mut s = self.lock();
+        s.synced.clear();
+        s.new = true;
     }
 
     /// Only these devices are still connected.
@@ -548,7 +561,9 @@ impl Running<'_> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        *self.state.lock().job(self.task) = Job::default();
+        let mut s = self.state.lock();
+        s.looked |= self.task == Task::Download;
+        *s.job(self.task) = Job::default();
     }
 }
 

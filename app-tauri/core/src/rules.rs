@@ -77,7 +77,12 @@ impl Rules<'_> {
     }
 
     /// Room for episodes that are not in the list yet, because more are kept from now on.
-    fn more(rule: &Rule, all: usize) -> u64 {
+    /// A podcast that has no more than this keeps the size it has.
+    fn more(&self, rule: &Rule, all: usize) -> u64 {
+        let saved = self.store.load().playlists;
+        if saved.iter().any(|r| r.id == rule.id && r.keep == rule.keep) {
+            return 0;
+        }
         if rule.is_podcast() {
             (rule.keep as usize).saturating_sub(all) as u64
         } else {
@@ -103,7 +108,7 @@ impl Rules<'_> {
         if rule.is_folder() {
             return local::estimate(&files, device.bitrate, plays);
         }
-        let missing = missing + Self::more(rule, files.len() + missing as usize);
+        let missing = missing + self.more(rule, files.len() + missing as usize);
         let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
         ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(rule, device.bitrate)
     }
@@ -116,7 +121,7 @@ impl Rules<'_> {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
             let all = files.len() + missing as usize;
-            let size = there + (missing + Self::more(rule, all)) * guess(rule, ORIGINAL);
+            let size = there + (missing + self.more(rule, all)) * guess(rule, ORIGINAL);
             if all > 0 && songs.iter().all(|s| s.0 != rule.id) {
                 songs.push((rule.id.clone(), files.len(), all));
             }
@@ -451,6 +456,24 @@ mod tests {
         assert_eq!((space.needs, space.filled), (15 + 10 * song, 7));
         cfg.devices[0].bitrate = 256;
         assert_eq!(w.rules().space(&cfg, &counts)[1].needs, 15 + 10 * song * 2);
+    }
+
+    #[test]
+    fn more_episodes_need_more_room_and_a_short_podcast_does_not() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        // Two episodes are all there is, though ten may stay.
+        let show = Rule { id: "feed:1".into(), keep: 10, ..cfg.playlists[0].clone() };
+        cfg.playlists = vec![show];
+        let w = World::new(&cfg);
+        let index = r#"{"files":{"a":"a.m4a","b":"b.m4a"},"playlists":{"feed:1":["a","b"]}}"#;
+        fs::write(w.downloads().join(".shokz-sync-index.json"), index).unwrap();
+        let needs = |cfg: &Config| w.rules().space(cfg, &HashMap::new())[1].needs;
+        assert_eq!(needs(&cfg), 10);
+        cfg.playlists[0].keep = 5;
+        assert_eq!(needs(&cfg), 10 + 3 * guess(&cfg.playlists[0], 128));
+        cfg.playlists[0].keep = 1;
+        assert_eq!(needs(&cfg), 5);
     }
 
     #[test]
