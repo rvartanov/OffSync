@@ -40,7 +40,8 @@ Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na e
    de mappen daaronder gaat mee. Een map daaronder die op een andere schijf staat gaat niet mee; maak daar
    een eigen regel voor. OffSync leest die map alleen en verandert er niets in. OffSync schat de grootte
    en zegt voor het opslaan of het past. De mappen krijgen de naam
-   van de playlist; de map voor alle downloads staat in Instellingen.
+   van de playlist; de map voor alle downloads staat in Instellingen. Op de computer staan de podcasts daar samen in de map
+   "Podcasts", elk in een eigen map. Wat een eerdere versie ergens anders zette, verhuist daar vanzelf heen.
 4. **Downloaden**, dan **Nu syncen**.
 
 **Podcasts** (eigen tabblad): kies "Podcast toevoegen" en zoek op naam, of plak een RSS-adres of een link van Apple
@@ -53,9 +54,12 @@ Daarna:
 
 - Zolang OffSync open is, kijkt het elke 5 minuten naar de playlists, downloadt het nieuwe nummers en
   werkt het aangesloten apparaten bij. Bij Instellingen, Syncen kies je hoe vaak, of zet je het uit.
-- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
-  gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
+- Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
+- Een nummer gaat naar het apparaat zodra het gedownload is, terwijl de rest nog binnenkomt. Van een podcast gaan de
+  afleveringen erop zodra ze allemaal binnen zijn. De speler blijft aangesloten tot alles erop staat en wordt dan uitgeworpen.
+- Heb je haast? Kies "Uitwerpen", of bij een horloge "Loskoppelen". Wat er al op staat kun je afspelen, en de rest volgt
+  als je het apparaat weer aansluit.
 - Muziek en podcasts hebben elk een eigen wachtrij, ook naar een apparaat; daar worden eerst de podcasts weggeschreven en dan de muziek, in één sync.
 - Op een apparaat staan alle afleveringen bij elkaar in één map "Podcasts", de nieuwste eerst, met de naam van de podcast in de bestandsnaam. Afleveringen die een eerdere versie
   in een map per podcast zette, verhuizen daarheen bij de volgende sync. Of een speler deze volgorde aanhoudt, hangt van de speler af.
@@ -101,7 +105,9 @@ Daarna:
   dat niet is aangesloten staat alleen bij Instellingen, Apparaten, met wat er het laatst is gezien. "Vernieuwen"
   kijkt daar opnieuw.
 - "Uitwerpen" (Instellingen, Apparaten, en onderaan de andere pagina's) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
-  doorgaan of eerst wilt stoppen.
+  doorgaan of eerst wilt stoppen. Bij een horloge staat er "Loskoppelen": het nummer van dit moment gaat er nog op, en daarna
+  laat OffSync het horloge met rust tot je het weer aansluit of zelf een sync start.
+- Verwijder je een regel samen met de downloads, dan gaat de map op de computer ook weg, behalve als er nog iets anders in staat.
 - Een Garmin-horloge laat zijn muziek alleen zien als de USB-modus op MTP staat: op het horloge bij
   Instellingen, Systeem, soms onder Geavanceerd. OffSync zegt het als het een Garmin in een andere
   modus ziet.

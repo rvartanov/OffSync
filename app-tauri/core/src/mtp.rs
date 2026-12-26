@@ -287,17 +287,17 @@ pub fn clear(
 pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let state = job.state;
     let Some(tools) = tools(job.env) else {
-        state.note(Msg::new("watch.no_tools"));
+        job.note(Msg::new("watch.no_tools"));
         return false;
     };
     if job.wanted.is_empty() {
-        state.note(Msg::new("sync.nothing").with("name", job.name));
+        job.note(Msg::new("sync.nothing").with("name", job.name));
         return false;
     }
     let content = match Content::read(&tools, watch, folder) {
         Ok(c) => c,
         Err(why) => {
-            state.note(why);
+            job.note(why);
             return false;
         }
     };
@@ -327,7 +327,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         target = new_id(&r.out, "New folder created with ID:");
     }
     let Some(target) = target else {
-        state.note(Msg::new("watch.no_folder").with("name", folder));
+        job.note(Msg::new("watch.no_folder").with("name", folder));
         return false;
     };
     if job.running.cancelled() {
@@ -338,7 +338,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     let kept = list.parent().map(private_dir).is_some_and(|r| r.is_ok())
         && save_list(&list, &ours).is_ok();
     if !kept {
-        state.note(Msg::new("save.failed"));
+        job.note(Msg::new("save.failed"));
         return false;
     }
     let delete = |name: &str| {
@@ -360,6 +360,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
     }
     let _ = save_list(&list, &ours);
     let mut begun = HashSet::new();
+    let mut came = vec![];
     for (i, w) in plan.copy.iter().enumerate() {
         if job.running.cancelled() || in_a_row == 3 {
             break;
@@ -390,6 +391,7 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
             Some(size) => {
                 added += 1;
                 in_a_row = 0;
+                came.push(w.name.clone());
                 forget(&mut ours, &w.name);
                 ours.insert(
                     w.name.clone(),
@@ -407,14 +409,22 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         }
     }
     let mut playlist_ok = true;
-    if !job.running.cancelled() && in_a_row < 3 {
-        playlist_ok =
-            send_playlist(job, &tools, &files, (music, folder), &present, (&list, &mut ours));
+    // Also when it ends early on request, so that the watch shows what it has.
+    if !job.running.at_once() && in_a_row < 3 {
+        playlist_ok = send_playlist(
+            job,
+            &tools,
+            &files,
+            (music, folder),
+            &present,
+            (&list, &mut ours),
+            &came,
+        );
     }
     unclaim(&mut ours, &begun);
     playlist_ok &= save_list(&list, &ours).is_ok();
     job.summary(&shown, added, removed, plan.same);
-    if failed > 0 || !playlist_ok {
+    if (failed > 0 || !playlist_ok) && !job.early {
         state.note(Msg::new("sync.failed").with("name", job.name).with("count", failed.max(1)));
     }
     if job.running.cancelled() {
@@ -435,34 +445,52 @@ fn send_playlist(
     (music, folder): (u32, &str),
     present: &[(String, u64)],
     (list, ours): (&Path, &mut Ours),
+    sent: &[String],
 ) -> bool {
     let name = format!("{folder}.m3u8");
+    let last = job.env.data.join("watch").join(&name);
+    let is_there = |file: &str| present.iter().any(|(n, _)| same_name(n, file));
+    let mine = |file: &str| ours.iter().any(|(n, m)| m.size > 0 && same_name(n, file));
+    let wants = |file: &str| job.wanted.iter().any(|w| same_name(&w.name, file));
+    let mut listed: Vec<String> = vec![];
+    if job.early || job.running.cancelled() {
+        // Not everything is there yet: what the watch has by now, after what it had.
+        let there = |file: &str| {
+            let came = sent.iter().any(|n| same_name(n, file));
+            came || is_there(file) && (mine(file) || wants(file))
+        };
+        let before = fs::read_to_string(&last).unwrap_or_default();
+        let start = format!("{folder}/");
+        listed.extend(before.lines().filter_map(|l| l.strip_prefix(&start)).map(String::from));
+        listed.extend(job.wanted.iter().map(|w| w.name.clone()));
+        listed.extend(present.iter().map(|(n, _)| n).filter(|n| mine(n)).cloned());
+        listed.retain(|n| there(n));
+    } else {
+        listed.extend(job.wanted.iter().map(|w| w.name.clone()));
+        // What stays although it is not on this computer now, can still be played.
+        let keep: HashSet<String> =
+            job.keep.iter().map(|n| crate::files::same_name_key(n)).collect();
+        for (file, _) in present {
+            if mine(file) && !wants(file) && keep.contains(&crate::files::same_stem_key(file)) {
+                listed.push(file.clone());
+            }
+        }
+    }
     let mut seen = HashSet::new();
-    let mut text = String::from("#EXTM3U\n");
-    for w in job.wanted {
-        if seen.insert(&w.name) {
-            text.push_str(&format!("{folder}/{}\n", w.name));
-        }
-    }
-    // What stays although it is not on this computer now, can still be played.
-    let keep: HashSet<String> = job.keep.iter().map(|n| crate::files::same_name_key(n)).collect();
-    for (file, _) in present {
-        let ours = ours.iter().any(|(n, m)| m.size > 0 && same_name(n, file));
-        let listed = job.wanted.iter().any(|w| same_name(&w.name, file));
-        if ours && !listed && keep.contains(&crate::files::same_stem_key(file)) {
-            text.push_str(&format!("{folder}/{file}\n"));
-        }
-    }
+    listed.retain(|n| seen.insert(crate::files::same_name_key(n)));
+    let lines: String = listed.iter().map(|n| format!("{folder}/{n}\n")).collect();
+    let text = format!("#EXTM3U\n{lines}");
     let old = files
         .iter()
         .filter(|f| f.parent == music && f.name.eq_ignore_ascii_case(&name))
         .collect::<Vec<_>>();
-    let last = job.env.data.join("watch").join(&name);
     if !ours.contains_key(&name) {
         // The list can be new while an earlier sync already sent this file.
         let sent = fs::metadata(&last).map(|m| m.len()).ok();
         if old.iter().any(|f| Some(f.size) != sent) {
-            job.state.note(Msg::new("sync.list_stays").with("file", &name));
+            if !job.early {
+                job.state.note(Msg::new("sync.list_stays").with("file", &name));
+            }
             return true;
         }
         ours.insert(name.clone(), Made { source: 1, bitrate: 0, size: 1 });
@@ -601,6 +629,16 @@ pub(crate) mod tests {
             self.sync_again(names, folder, serial, false)
         }
         fn sync_again(&self, names: &[&str], folder: &str, serial: &str, filled: bool) -> bool {
+            self.bring(names, folder, serial, filled, false)
+        }
+        fn bring(
+            &self,
+            names: &[&str],
+            folder: &str,
+            serial: &str,
+            filled: bool,
+            early: bool,
+        ) -> bool {
             let rip = self.dir.path().join("rip");
             let files: Vec<PathBuf> = names.iter().map(|n| rip.join(n)).collect();
             for f in &files {
@@ -617,9 +655,10 @@ pub(crate) mod tests {
                 name: folder,
                 wanted: &wanted,
                 keep: &[],
-                may: May { remove: true, convert: true },
+                may: May { remove: !early, convert: true },
                 looked: Default::default(),
                 filled,
+                early,
             };
             let watch =
                 Watch { label: "Garmin Example".into(), serial: serial.into(), ..Watch::default() };
@@ -712,6 +751,38 @@ pub(crate) mod tests {
         fs::remove_file(list_file(&w.env, "000EXAMPLE", "Calm")).unwrap();
         assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
         assert!(!w.state.keys().contains(&"sync.list_stays"));
+    }
+
+    #[test]
+    fn a_song_that_was_taken_off_the_watch_leaves_the_playlist_file() {
+        let w = FakeWatch::new();
+        assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
+        let gone = fs::read_dir(w.dir.path().join("watch")).unwrap().flatten();
+        let gone = gone.map(|e| e.path()).find(|p| {
+            fs::read_to_string(p).is_ok_and(|t| t.contains("a.m4a") && !t.contains("EXTM3U"))
+        });
+        fs::remove_file(gone.unwrap()).unwrap();
+        assert!(w.bring(&["c.m4a"], "Calm", "000EXAMPLE", true, true));
+        let text = fs::read_to_string(w.env.data.join("watch/Calm.m3u8")).unwrap();
+        assert_eq!(text, "#EXTM3U\nCalm/b.m4a\nCalm/c.m4a\n");
+    }
+
+    #[test]
+    fn a_song_that_goes_early_joins_the_playlist_file() {
+        let w = FakeWatch::new();
+        let text = || fs::read_to_string(w.env.data.join("watch/Calm.m3u8")).unwrap();
+        assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
+        assert!(w.bring(&["c.m4a"], "Calm", "000EXAMPLE", true, true));
+        assert_eq!(text(), "#EXTM3U\nCalm/a.m4a\nCalm/b.m4a\nCalm/c.m4a\n");
+        assert_eq!(
+            w.content(),
+            list(&[(2, "Calm.m3u8"), (3, "a.m4a"), (3, "b.m4a"), (3, "c.m4a")])
+        );
+        // One line in the log, of the whole sync.
+        let done = || w.state.keys().iter().filter(|k| **k == "sync.done").count();
+        assert_eq!(done(), 1);
+        assert!(w.sync_again(&["a.m4a", "c.m4a"], "Calm", "000EXAMPLE", true));
+        assert_eq!((text().lines().count(), done()), (3, 2));
     }
 
     #[test]

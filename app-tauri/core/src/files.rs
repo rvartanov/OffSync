@@ -107,6 +107,18 @@ pub fn relative_folder(text: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
+/// Remove this folder when nothing is left in it. What the Finder keeps there about its own window does not
+/// count.
+pub fn remove_empty(dir: &Path) {
+    const FINDER: &str = ".DS_Store";
+    let Ok(mut left) = fs::read_dir(dir) else { return };
+    // Something that cannot be read counts as well.
+    if left.all(|e| e.is_ok_and(|e| e.file_name() == FINDER)) {
+        let _ = fs::remove_file(dir.join(FINDER));
+        let _ = fs::remove_dir(dir);
+    }
+}
+
 /// A plain file name: what a list on disk may point to.
 pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])

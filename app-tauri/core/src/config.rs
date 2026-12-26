@@ -22,7 +22,7 @@ const FOLDER: &str = "folder:";
 /// The id of a rule for a podcast begins with this.
 pub const FEED: &str = "feed:";
 /// On a device all podcasts are in this one folder.
-const PODCASTS: &str = "Podcasts";
+pub const PODCASTS: &str = "Podcasts";
 
 /// Keep one playlist the same on this computer and, when one was chosen, on a device. Or keep a
 /// folder of the user the same on a device, or the newest episodes of a podcast.
@@ -330,14 +330,84 @@ impl Config {
                             (o.rip_dir.clone(), o.source_dir.clone())
                     }
                     None => {
-                        named.rip_dir = free_name(&rule.name, |name| {
-                            others().any(|o| same_name_key(&o.rip_dir) == same_name_key(name))
-                        })
+                        // On this computer each podcast has its own folder, all in one.
+                        let whole = |name: &str| match rule.is_podcast() {
+                            true => format!("{PODCASTS}/{name}"),
+                            false => name.to_string(),
+                        };
+                        let name = free_name(&rule.name, |name| {
+                            let key = same_name_key(&whole(name));
+                            key == same_name_key(PODCASTS)
+                                || others().any(|o| same_name_key(&o.rip_dir) == key)
+                        });
+                        named.rip_dir = whole(&name);
                     }
                 }
             }
             self.playlists[i] = named;
         }
+    }
+
+    /// Bring the downloads of podcasts together in one folder: earlier versions put them between those of
+    /// the playlists. A folder moves as it is, so nothing is downloaded again. One that cannot move stays
+    /// in use where it is. Returns whether a rule changed.
+    pub fn gather_podcasts(&mut self, home: &Path) -> bool {
+        let base = expand_home(&self.rip_base, home);
+        // For example on a disk that is not connected.
+        if !base.is_dir() {
+            return false;
+        }
+        let all = base.join(PODCASTS);
+        // The parts of the real path, as a disk compares them.
+        let as_one = |p: &Path| -> Vec<String> {
+            let real = p.canonicalize().unwrap_or_else(|_| match (p.parent(), p.file_name()) {
+                (Some(up), Some(name)) => {
+                    up.canonicalize().unwrap_or_else(|_| up.into()).join(name)
+                }
+                _ => p.into(),
+            });
+            real.components().map(|c| same_name_key(&c.as_os_str().to_string_lossy())).collect()
+        };
+        let loose = |r: &Rule| {
+            let one = relative_folder(&r.rip_dir).is_some_and(|d| d.components().count() == 1);
+            r.is_podcast() && r.source_dir.is_empty() && one
+        };
+        let mut names: Vec<String> =
+            self.playlists.iter().filter(|r| loose(r)).map(|r| r.rip_dir.clone()).collect();
+        names.sort();
+        names.dedup();
+        let mut changed = false;
+        for name in names {
+            let Some(from) = self.playlists.iter().find(|r| loose(r) && r.rip_dir == name) else {
+                continue;
+            };
+            let id = from.id.clone();
+            let Some(from) = self.rule_dir(from, home) else { continue };
+            let Some(last) = from.file_name() else { continue };
+            let to = all.join(last);
+            // Another rule works in this folder or below it, or has the new place already. The folder has
+            // to stay then: by a link and in other capitals it can be the same one too.
+            let is_in = |r: &Rule, place: &Path| {
+                let Some(dir) = self.rule_dir(r, home) else { return false };
+                let (dir, place) = (as_one(&dir), as_one(place));
+                dir.len() >= place.len() && dir[..place.len()] == place[..]
+            };
+            let mut others = self.playlists.iter().filter(|r| !(loose(r) && r.rip_dir == name));
+            if others.any(|r| is_in(r, &from) || r.id != id && is_in(r, &to))
+                || from.exists() && to.exists()
+            {
+                continue;
+            }
+            let moved = !from.exists()
+                || fs::create_dir_all(&all).is_ok() && fs::rename(&from, &to).is_ok();
+            if moved {
+                let now = format!("{PODCASTS}/{}", last.to_string_lossy());
+                let same = |r: &&mut Rule| loose(r) && r.rip_dir == name;
+                self.playlists.iter_mut().filter(same).for_each(|r| r.rip_dir = now.clone());
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Is `dir`, the folder of this rule, one that OffSync manages alone? Then everything in it is
@@ -566,6 +636,71 @@ mod tests {
         let before = cfg.clone();
         cfg.name_folders(|_, _, _| true, |_, _| Some("Other".into()));
         assert_eq!(cfg, before);
+    }
+
+    #[test]
+    fn podcasts_are_together_on_this_computer_and_move_there_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let rule = |id: &str, rip: &str| Rule {
+            name: "Show".into(),
+            id: id.into(),
+            rip_dir: rip.into(),
+            ..Rule::default()
+        };
+        let mut cfg = Config {
+            playlists: vec![rule("feed:1", ""), rule("feed:2", ""), rule("PL-a", "")],
+            ..Config::default()
+        };
+        cfg.playlists[2].name = "Podcasts".into();
+        cfg.name_folders(|_, _, _| false, |_, _| None);
+        let dirs = |cfg: &Config| -> Vec<String> {
+            cfg.playlists.iter().map(|r| r.rip_dir.clone()).collect()
+        };
+        assert_eq!(dirs(&cfg), ["Podcasts/Show", "Podcasts/Show (2)", "Podcasts (2)"]);
+
+        // Of an earlier version: on two devices, one that never came in, one whose place is taken, and a
+        // folder that a playlist has too.
+        cfg.playlists = vec![
+            rule("feed:1", "Show"),
+            rule("feed:1", "Show"),
+            rule("feed:2", "New"),
+            rule("feed:3", "Taken"),
+            rule("feed:4", "Calm"),
+            rule("PL-a", "Calm"),
+            rule("PL-b", "Run"),
+        ];
+        // Nothing changes as long as the disk with the downloads is not there.
+        assert!(!cfg.clone().gather_podcasts(home));
+        let base = home.join("Music/OffSync");
+        for d in ["Show", "Taken", "Podcasts/Taken", "Calm", "Run"] {
+            fs::create_dir_all(base.join(d)).unwrap();
+        }
+        fs::write(base.join("Show/a.mp3"), "a").unwrap();
+        assert!(cfg.gather_podcasts(home));
+        let now =
+            ["Podcasts/Show", "Podcasts/Show", "Podcasts/New", "Taken", "Calm", "Calm", "Run"];
+        assert_eq!(dirs(&cfg), now);
+        assert!(base.join("Podcasts/Show/a.mp3").is_file() && !base.join("Show").exists());
+        assert_eq!(cfg.rule_dir(&cfg.playlists[0], home).unwrap(), base.join("Podcasts/Show"));
+        // Once is enough.
+        assert!(!cfg.gather_podcasts(home));
+        // A folder of the user below it, another playlist below it or in other capitals: it stays.
+        let mut own = rule("folder:1", "");
+        own.source_dir = base.join("Talk/Extra").to_string_lossy().into();
+        for other in [own, rule("PL-c", "Talk/Sub"), rule("PL-c", "talk")] {
+            fs::create_dir_all(base.join("Talk/Extra")).unwrap();
+            let mut cfg = cfg.clone();
+            cfg.playlists = vec![rule("feed:5", "Talk"), other];
+            assert!(!cfg.gather_podcasts(home), "{:?}", cfg.playlists[1]);
+        }
+        // Another podcast has the new place.
+        let mut two = cfg.clone();
+        two.playlists = vec![rule("feed:6", "Gone"), rule("feed:7", "Podcasts/Gone")];
+        assert!(!two.gather_podcasts(home));
+        // Stopped after the move and before the settings were kept.
+        cfg.playlists[0].rip_dir = "Show".into();
+        assert!(cfg.gather_podcasts(home) && dirs(&cfg) == now);
     }
 
     #[test]

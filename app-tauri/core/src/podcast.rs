@@ -635,7 +635,10 @@ impl Podcasts<'_> {
             let cfg = self.store.load();
             if let Some(rule) = self.rules(&cfg).into_iter().find(|r| r.id == rule.id) {
                 let on_a_device = |r: &Rule| r.id == rule.id && !r.device.is_empty();
-                changed |= self.one(&cfg, &rule, running) && cfg.playlists.iter().any(on_a_device);
+                if self.one(&cfg, &rule, running) && cfg.playlists.iter().any(on_a_device) {
+                    changed = true;
+                    self.state.came(&rule.id, Path::new(""));
+                }
             }
         }
         changed

@@ -257,7 +257,7 @@ function renderStorage() {
   $('storage').hidden = here.length === 0 || view() === 'devices';
   const cards = here.map((dev) => el('div', { className: 'ds-card' },
     el('div', { className: 'name', textContent: nameOf(dev) }), ...(isOn(dev) ? [connectedMark(true)] : []), ...standOf(dev), ...(leaving(dev) ? [] : roomBar(dev, true)),
-    ...(dev.kind === 'mtp' || leaving(dev) ? [] : [ejectLine(dev)])));
+    ...(leaving(dev) ? [] : [ejectLine(dev)])));
   // Only after a change, so that the button keeps the focus.
   if ($('storage-list').innerHTML !== cards.map((c) => c.outerHTML).join('')) $('storage-list').replaceChildren(...cards);
 }
@@ -273,7 +273,8 @@ function standOf(dev) {
   const now = status.paired[cfg.devices.indexOf(dev)];
   if (!now || !STANDS[now.stand] || !now.connected && now.stand !== 'ejected') return [];
   const [sign, type] = STANDS[now.stand];
-  const text = now.stand === 'done' && dev.kind === 'mtp' ? 'stand.done_watch' : `stand.${now.stand}`;
+  const watch = { done: 'stand.done_watch', syncing: 'stand.syncing_watch', ejected: 'stand.let_go' };
+  const text = (dev.kind === 'mtp' && watch[now.stand]) || `stand.${now.stand}`;
   return [el('p', { className: `stand stand--${type}` }, icon(sign), el('span', { textContent: t(text) })),
     ...(now.stand === 'ejecting' ? [el('progress', { 'aria-label': `${t('eject.busy')} ${nameOf(dev)}` })] : [])];
 }
@@ -771,7 +772,7 @@ function deviceCard(dev, on) {
   if (dev.kind !== 'mtp') switches.push(check('auto_eject', 'dev.auto_eject'));
   const end = [];
   if (on && dev.kind === 'mtp') end.push(el('p', { className: 'ds-hint', textContent: t('eject.watch') }));
-  if (on && dev.kind !== 'mtp' && !leaving(dev)) {
+  if (on && !leaving(dev)) {
     end.push(ejectLine(dev));
   }
   const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${nameOf(dev)}` });
@@ -808,8 +809,10 @@ function deviceCard(dev, on) {
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
     ...switches, roomHere, doing, bar, ...end);
 }
-const ejectLine = (dev) => el('div', { className: 'line gap' }, button(t('eject.do'),
-  (e) => busy(e.target, 'eject.busy', () => eject(keyOf(dev), false)), { 'aria-label': `${t('eject.do')}: ${nameOf(dev)}` }));
+/** A watch is not ejected, only let go. */
+const ejectText = (dev, key, values) => t(dev.kind === 'mtp' ? `${key}_watch` : key, values);
+const ejectLine = (dev) => el('div', { className: 'line gap' }, button(ejectText(dev, 'eject.do'),
+  (e) => busy(e.target, 'eject.busy', () => eject(keyOf(dev), false)), { 'aria-label': `${ejectText(dev, 'eject.do')}: ${nameOf(dev)}` }));
 let ejecting = null;
 async function eject(key, stop) {
   try {
@@ -821,7 +824,9 @@ async function eject(key, stop) {
   } catch (e) {
     if (String(e) !== 'dev.sync_busy') { problem(t(String(e))); } else {
       ejecting = key;
-      $('eject-title').textContent = t('eject.title', { name: nameOf(deviceOf(key)) });
+      const dev = deviceOf(key);
+      $('eject-title').textContent = ejectText(dev, 'eject.title', { name: nameOf(dev) });
+      $('eject-stop').textContent = ejectText(dev, 'eject.stop');
       $('eject').showModal();
     }
   }

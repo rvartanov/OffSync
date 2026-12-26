@@ -35,6 +35,9 @@ struct Job {
     progress: Option<Msg>,
     /// The devices that a sync still has to do. `None` while it looks which ones are there.
     devices: Option<Vec<String>>,
+    /// A sync that takes along what comes in, and whether it has to make way for a whole one.
+    follows: bool,
+    enough: bool,
     row: Row,
 }
 
@@ -120,7 +123,23 @@ struct Shared {
     new: bool,
     /// Songs that could not be downloaded, by playlist and song.
     missed: BTreeMap<(String, String), Missed>,
+    /// What came in during this download and can go to a device at once: playlist and file.
+    came: Vec<Came>,
+    /// The user stopped that, until this download is over.
+    came_off: bool,
+    /// How many songs went to a device that way since its last whole sync, and how many left, by playlist and
+    /// device.
+    brought: BTreeMap<(String, String), (usize, usize)>,
+    /// Watches that the user is about to unplug: nothing goes there until they were gone.
+    let_go: BTreeSet<String>,
+    /// Devices that left before a sync that the user asked for was done, and whether they are really gone.
+    /// Back again, they get the rest.
+    owes: BTreeMap<String, bool>,
 }
+
+/// The playlist of a song that came in, and its file. For a podcast the file is empty: its episodes are
+/// looked up together.
+pub type Came = (String, PathBuf);
 
 /// A song that did not come in, after several tries.
 struct Missed {
@@ -335,6 +354,103 @@ impl State {
         }
     }
 
+    /// The user stops the sync. What still comes in then waits for the next one.
+    pub fn stop_sync(&self) {
+        self.cancel(Task::Sync);
+        let mut s = self.lock();
+        s.came.clear();
+        s.came_off = s.download.running || s.podcast.running;
+    }
+
+    /// This song is on the computer now, so it can go to its devices.
+    pub fn came(&self, playlist: &str, file: &Path) {
+        let mut s = self.lock();
+        if !s.came_off && (s.download.running || s.podcast.running) {
+            s.came.push((playlist.into(), file.into()));
+        }
+    }
+
+    /// Some of what came in since the last time. After the download there is nothing to be early with: then a
+    /// whole sync brings everything.
+    pub fn take_came(&self) -> Vec<Came> {
+        // Not too many, so that another device does not wait long for its turn.
+        const AT_ONCE: usize = 10;
+        let mut s = self.lock();
+        let some = s.came.len().min(AT_ONCE);
+        s.came.drain(..some).collect()
+    }
+
+    /// Is there something for `take_came`?
+    pub fn has_come(&self) -> bool {
+        !self.lock().came.is_empty()
+    }
+
+    /// This sync takes along what comes in, to these devices.
+    pub fn follows(&self, devices: Vec<String>) {
+        let mut s = self.lock();
+        (s.sync.devices, s.sync.follows) = (Some(devices), true);
+    }
+
+    /// A whole sync is needed: one that only takes along what comes in makes way for it. False when the
+    /// sync of this moment is another one, or there is none.
+    pub fn end_following(&self) -> bool {
+        let mut s = self.lock();
+        s.sync.enough = s.sync.follows;
+        s.sync.follows
+    }
+
+    pub fn enough(&self) -> bool {
+        self.lock().sync.enough
+    }
+
+    /// Count what went to a device while the download was still busy.
+    pub fn brought(&self, (playlist, device): (&str, &str), added: usize, removed: usize) {
+        let mut s = self.lock();
+        let all = s.brought.entry((playlist.into(), device.into())).or_default();
+        *all = (all.0 + added, all.1 + removed);
+    }
+
+    pub fn take_brought(&self, (playlist, device): (&str, &str)) -> (usize, usize) {
+        self.lock().brought.remove(&(playlist.into(), device.into())).unwrap_or_default()
+    }
+
+    /// The devices whose sync goes on later because the user asked for it.
+    pub fn asked(&self) -> BTreeSet<String> {
+        let all = self.unfinished.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().filter(|(_, asked)| **asked).map(|(d, _)| d.clone()).collect()
+    }
+
+    /// Leave this watch alone until it was unplugged, or until the user wants a sync.
+    pub fn let_go(&self, device: &str) {
+        self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).remove(device);
+        self.lock().let_go.insert(device.into());
+    }
+
+    /// The user wants a sync of this device, but something else is busy: it goes on after that.
+    pub fn ask_sync(&self, device: &str) {
+        self.lock().let_go.remove(device);
+        self.sync_later(device, true);
+    }
+
+    /// Does the user still wait for a sync of this device?
+    pub fn owed(&self, device: &str) -> bool {
+        let mut s = self.lock();
+        let sync = s.job(Task::Sync);
+        let its = sync.devices.as_ref().is_none_or(|all| all.iter().any(|d| d == device));
+        let busy = sync.running && !sync.automatic && its;
+        drop(s);
+        busy || self.asked().contains(device)
+    }
+
+    /// This device leaves before that sync is done.
+    pub fn owe(&self, device: &str) {
+        self.lock().owes.insert(device.into(), false);
+    }
+
+    pub fn is_let_go(&self, device: &str) -> bool {
+        self.lock().let_go.contains(device)
+    }
+
     /// Stop a job to do something else first. The job itself sees to it that it goes on later.
     pub fn interrupt(&self, task: Task) {
         let mut s = self.lock();
@@ -513,7 +629,10 @@ impl State {
         s.synced.retain(|key, _| !devices.contains(key));
         // About to be written to, so what was said about its cable no longer holds.
         s.leaving.retain(|key, (stand, _)| *stand == Stand::Ejecting || !devices.contains(key));
+        s.let_go.retain(|key| !devices.contains(key));
+        s.owes.retain(|key, _| !devices.contains(key));
         s.new = false;
+        s.came_off &= s.sync.automatic;
         s.sync.devices = Some(devices);
     }
 
@@ -545,7 +664,20 @@ impl State {
 
     /// Only these devices are still connected.
     pub fn connected(&self, devices: &BTreeSet<String>) {
-        self.lock().synced.retain(|key, _| devices.contains(key));
+        let mut s = self.lock();
+        s.synced.retain(|key, _| devices.contains(key));
+        s.let_go.retain(|key| devices.contains(key));
+        let mut back = vec![];
+        s.owes.retain(|key, gone| {
+            let here = devices.contains(key);
+            if here && *gone {
+                back.push(key.clone());
+            }
+            *gone |= !here;
+            !(here && *gone)
+        });
+        drop(s);
+        back.iter().for_each(|key| _ = self.sync_later(key, true));
     }
 
     /// Eject this device with `work`, and let the page say how that goes.
@@ -563,9 +695,12 @@ impl State {
 
     /// This device was found by a look that began `then`: when it was ejected before, it is back.
     pub fn is_back(&self, device: &str, then: Instant) {
-        self.lock()
-            .leaving
-            .retain(|key, (stand, at)| key != device || *stand != Stand::Ejected || *at > then);
+        let mut s = self.lock();
+        // A watch stays to be seen until its cable is out.
+        if !s.let_go.contains(device) {
+            s.leaving
+                .retain(|key, (stand, at)| key != device || *stand != Stand::Ejected || *at > then);
+        }
     }
 
     /// Being ejected, or that just ended.
@@ -574,7 +709,7 @@ impl State {
         let (stand, at) = s.leaving.get(device)?;
         let holds = match stand {
             Stand::Ejecting => true,
-            Stand::Ejected => at.elapsed() < EJECTED,
+            Stand::Ejected => at.elapsed() < EJECTED || s.let_go.contains(device),
             _ => at.elapsed() < STUCK,
         };
         holds.then_some(*stand)
@@ -791,6 +926,11 @@ impl Drop for Running<'_> {
     fn drop(&mut self) {
         let mut s = self.state.lock();
         *s.job(self.task) = Job::default();
+        // A whole sync follows on a download, so nothing of it stays for the next one.
+        if !s.download.running && !s.podcast.running {
+            s.came.clear();
+            s.came_off = false;
+        }
     }
 }
 

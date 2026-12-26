@@ -472,6 +472,7 @@ impl Rip<'_> {
                                     w.index.files.insert(track.video_id.clone(), file_name(&path));
                                     w.index.made.insert(file_name(&path));
                                     let _ = w.index.save(&dir);
+                                    self.state.came(&rule.id, &path);
                                 }
                                 Err(Failed::Gone) => {
                                     w.gone.insert(&track.video_id);

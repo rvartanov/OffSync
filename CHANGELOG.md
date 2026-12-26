@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.0.0-beta.2 (26-12-2026)
+
+- A song goes to a connected device as soon as it is downloaded, instead of after the whole download. Of a podcast the episodes go there
+  once they are all in.
+- You can let go of a device halfway: "Eject", or the new "Disconnect" for a watch. A watch gets a playlist of the songs that are on it by
+  then. The rest follows with the next connection.
+- Removing a rule with its downloads removes the empty folder on the computer too.
+- On the computer the podcasts are together in the folder "Podcasts" in the download folder. Existing downloads move there as they are.
+
 ## 1.0.0-beta.1 (26-12-2026)
 
 - Settings, Updates has a field that folds out with what is new, in this version and in the ones before it.

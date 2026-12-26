@@ -39,7 +39,8 @@ once whether OffSync may use the keychain; enter the password of your Mac and ch
    the folders below it goes along. A folder below it that is on another disk
    does not go along; make a rule of its own for that one. OffSync only reads that folder and changes nothing in it.
    OffSync estimates the size and says whether it fits before you save. The folders get the name of the
-   playlist; the folder for all downloads is in Settings.
+   playlist; the folder for all downloads is in Settings. On the computer the podcasts are together there in the folder
+   "Podcasts", each in its own folder. What an earlier version put elsewhere moves there by itself.
 4. **Download**, then **Sync now**.
 
 **Podcasts** (their own tab): choose "Add podcast" and search by name, or paste an RSS address or a link of Apple
@@ -52,9 +53,12 @@ After that:
 
 - While OffSync is open it looks at the playlists every 5 minutes, downloads new tracks and brings
   connected devices up to date. In Settings, Syncing, you choose how often, or switch it off.
-- A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
-  downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
+- A paired USB player syncs when you connect it, and is ejected afterwards. For a watch, syncing when
   connected is off until you switch it on.
+- A song goes to the device as soon as it is downloaded, while the rest is still coming in. Of a podcast the episodes go
+  there once they are all in. The player stays connected until everything is on it, and then it is ejected.
+- In a hurry? Choose "Eject", or "Disconnect" for a watch. What is on the device already can be played, and the rest follows
+  the next time you connect it.
 - Music and podcasts each have their own queue, also when they go to a device; on a device the podcasts are written first and then the music, in one sync.
 - On a device all episodes are together in one folder "Podcasts", the newest first, with the name of the podcast in the file name. Episodes that an earlier version put in a
   folder for each podcast move there with the next sync. Whether a player keeps this order depends on the player.
@@ -96,7 +100,9 @@ After that:
 - The room on a connected device is kept up to date, also when you change something on it yourself. On a
   Mac, music that you delete in Finder keeps its room until you empty the Trash. A device that is not
   connected shows in Settings, Devices only, with what was seen last. "Refresh" there looks again.
-- "Eject" (Settings, Devices, and at the bottom of the other pages) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
+- "Eject" (Settings, Devices, and at the bottom of the other pages) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first. A watch has "Disconnect" instead: the song of this moment
+  still goes there, and then OffSync leaves the watch alone until you connect it again or start a sync yourself.
+- When you remove a rule and also its downloads, the folder on the computer goes too, unless something else is still in it.
 - A Garmin watch shows its music only when its USB mode is MTP: on the watch, in Settings, System,
   sometimes under Advanced. OffSync says so when it sees a Garmin in another mode.
 - Close Garmin Express, OpenMTP and the like before you sync a watch: only one program can use it at a time.
