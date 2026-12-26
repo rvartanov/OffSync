@@ -615,7 +615,11 @@ pub async fn apple_logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(
 
 /// The cookies of Chrome, of every site: the caller keeps only what it needs. `None`: not read. The
 /// downloader wants an address to go to, and takes the cookies of that site along.
-fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Cookie>> {
+fn chrome_cookies(
+    app: &crate::App,
+    name: &str,
+    address: &str,
+) -> Option<(Vec<Cookie>, Vec<String>)> {
     let downloader = app.env.tool("yt-dlp")?;
     // The downloader writes the cookies of every site, so the file is private from the start and
     // gone as soon as it is read.
@@ -637,13 +641,15 @@ fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Coo
     let r = run(&downloader, &args, Duration::from_secs(180));
     let text = std::fs::read_to_string(&file);
     let _ = std::fs::remove_file(&file);
-    let cookies = parse_cookie_file(&text.ok()?);
-    if cookies.is_empty() {
-        // Why not. These lines hold no cookie.
-        let why = |l: &&str| l.starts_with("WARNING:") || l.contains("cookies");
-        r.err.lines().filter(why).take(3).for_each(|l| app.state.write(&format!("chrome: {l}")));
-    }
-    Some(cookies)
+    let why = if r.stopped { "it took too long" } else { r.err.as_str() };
+    // That nobody answers at the address on this computer is meant to be so.
+    let why = why.lines().filter(|l| !l.trim().is_empty() && !l.contains("127.0.0"));
+    Some((parse_cookie_file(&text.ok()?), why.take(3).map(str::to_string).collect()))
+}
+
+/// The sign-in was not in what came from Chrome. The messages of the downloader hold no cookie.
+fn say_why(app: &crate::App, why: &[String]) {
+    why.iter().for_each(|l| app.state.write(&format!("chrome: {l}")));
 }
 
 /// What came of taking over a sign-in from Chrome.
@@ -683,10 +689,11 @@ pub async fn import_chrome(app: State<'_, Shared>) -> Result<Taken, String> {
         if chrome_blocked(app) {
             return Taken::Blocked;
         }
-        let cookies =
+        let (cookies, why) =
             chrome_cookies(app, "chrome", "https://music.youtube.com/").unwrap_or_default();
         let ok = keep_sign_in(app, cookies, Msg::new("login.imported"));
         if !ok {
+            say_why(app, &why);
             app.state.note(Msg::new("login.not_imported"));
             return Taken::None;
         }
@@ -704,7 +711,7 @@ pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<Taken, String
             return Taken::Blocked;
         }
         // Nobody answers at this address: nothing of Chrome leaves the computer.
-        let cookies =
+        let (cookies, why) =
             chrome_cookies(app, "chrome-apple", "http://127.0.0.1:9/").unwrap_or_default();
         match offsync_core::session::apple_sign_in(&cookies) {
             Some(cookie) => {
@@ -714,6 +721,7 @@ pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<Taken, String
             None if cookies.is_empty() => app.state.note(Msg::new("apple.chrome_unread")),
             None => app.state.note(Msg::new("apple.chrome_none")),
         }
+        say_why(app, &why);
         Taken::None
     })
     .await

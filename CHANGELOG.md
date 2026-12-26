@@ -6,7 +6,7 @@
 
 - macOS 27 keeps the data of Chrome from other apps without asking you. OffSync now recognises that when you take over a sign-in, says
   where to turn it on, and opens System Settings there.
-- When Chrome cannot be read, the log says why.
+- When a sign-in cannot be taken over from Chrome, the log holds what the downloader said about it.
 
 ## 0.1.0-beta.11 (26-12-2026)
 
