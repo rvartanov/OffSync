@@ -261,6 +261,8 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         if job.running.cancelled() {
             break;
         }
+        let after = plan.copy[i + 1..].iter().map(|w| w.name.clone());
+        job.running.songs(vec![w.name.clone()], after);
         job.running.progress(
             Msg::new("sync.copying")
                 .with("at", i + 1)

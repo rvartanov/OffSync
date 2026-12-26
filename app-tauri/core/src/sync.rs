@@ -102,6 +102,22 @@ pub fn sync_part(rule: &Rule) -> String {
     format!("{}\n{}", rule.device, rule.id)
 }
 
+/// A device has a row of podcasts and a row of music, and one hand that writes: each in turn, so
+/// that a few episodes do not wait for a thousand songs.
+fn turns<'a>(rules: impl Iterator<Item = &'a Rule>) -> Vec<&'a Rule> {
+    let (podcasts, music): (Vec<_>, Vec<_>) = rules.partition(|r| r.is_podcast());
+    let (mut podcasts, mut music) = (podcasts.into_iter(), music.into_iter());
+    let mut all = vec![];
+    loop {
+        let before = all.len();
+        all.extend(podcasts.next());
+        all.extend(music.next());
+        if all.len() == before {
+            return all;
+        }
+    }
+}
+
 impl Target {
     /// The place of a disk, when it may be changed now.
     pub fn disk(&self, volume: &Volume) -> Result<PathBuf, Msg> {
@@ -228,8 +244,15 @@ impl Sync<'_> {
             let mut all_ok = true;
             // Songs that come in during the sync can miss it. Then the rest goes in a next one.
             let (mut more, mut later) = (false, false);
-            for rule in cfg.playlists.iter().filter(|r| r.enabled && r.device == key) {
-                more |= !rule.is_folder() && self.state.running(Task::Download);
+            let mine = || cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
+            let row = turns(mine());
+            for (at_rule, rule) in row.iter().enumerate() {
+                let others = targets[at + 1..].iter().flat_map(|t| {
+                    let key = t.device.key();
+                    turns(cfg.playlists.iter().filter(|r| r.enabled && r.device == key))
+                });
+                running.turn(rule, row[at_rule + 1..].iter().copied().chain(others));
+                more |= self.state.comes(rule);
                 if running.cancelled() {
                     all_ok = false;
                     break;
@@ -256,8 +279,7 @@ impl Sync<'_> {
             let now = self.store.load().playlists;
             let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
             // Also what came in while the last rule was copied.
-            let mut mine = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
-            more |= self.state.more_came(mine.all(Rule::is_folder));
+            more |= self.state.more_came(mine());
             later |= more || now.iter().any(new);
             // Stopped halfway: then it is not known what is missing.
             let ended = (!later && !running.cancelled()).then_some(all_ok);
@@ -270,7 +292,11 @@ impl Sync<'_> {
             }
             // After a problem the disk stays connected, so that it can be looked at.
             if let (At::Disk(volume), true, true) = (&target.at, device.auto_eject, all_ok) {
-                self.state.note(if target.disk(volume).is_ok_and(|path| eject(&path)) {
+                let ejected = self.state.ejecting(&key, || match target.disk(volume) {
+                    Ok(path) if eject(&path) => Ok(()),
+                    _ => Err(()),
+                });
+                self.state.note(if ejected.is_ok() {
                     Msg::new("sync.ejected").with("name", device.shown())
                 } else {
                     Msg::new("sync.not_ejected").with("name", device.shown())
@@ -617,11 +643,20 @@ mod tests {
         w.to(&cfg, vec![songs(&["One"])]);
         // What comes in while the last rule is copied is not on it yet.
         w.state.sync_begins(vec![PLAYER.into()]);
-        assert!(!w.state.more_came(false));
+        let folder = Rule { id: "folder:/x".into(), ..rule("Calm", "Calm") };
+        let show = Rule { id: "feed:1".into(), ..rule("Calm", "Calm") };
+        let came = |rule: &Rule| w.state.more_came(std::iter::once(rule));
+        let list = &cfg.playlists[0];
+        assert!(!came(list) && !came(&show));
+        // Each kind has its own downloads.
+        let podcast = w.state.start(Task::Podcast).unwrap();
+        assert!(came(&show) && !came(list) && w.state.comes(&show) && !w.state.comes(list));
+        drop(podcast);
+        assert!(came(&show) && !came(list) && !w.state.comes(&show));
         drop(w.state.start(Task::Download).unwrap());
-        assert!(w.state.more_came(false) && !w.state.more_came(true));
+        assert!(came(list) && !came(&folder));
         w.state.something_new();
-        assert!(w.state.more_came(true));
+        assert!(came(&folder));
         w.to(&cfg, vec![songs(&["One"])]);
         // Another bitrate, another rule, a problem, or taken off the computer in between.
         cfg.devices[0].bitrate += 64;
@@ -636,6 +671,18 @@ mod tests {
         cfg.playlists.push(rule("New", "New"));
         assert_eq!(stand(&cfg), Stand::Behind);
         assert!(music.is_dir());
+    }
+
+    #[test]
+    fn podcasts_and_music_get_their_turn_one_after_the_other() {
+        let rule = |id: &str| Rule { id: id.into(), ..Rule::default() };
+        let all = ["PL-1", "PL-2", "folder:/x", "feed:1", "feed:2"].map(rule);
+        let ids = |rules: &[Rule]| -> Vec<String> {
+            turns(rules.iter()).into_iter().map(|r| r.id.clone()).collect()
+        };
+        assert_eq!(ids(&all), ["feed:1", "PL-1", "feed:2", "PL-2", "folder:/x"]);
+        assert_eq!(ids(&all[..2]), ["PL-1", "PL-2"]);
+        assert!(ids(&[]).is_empty());
     }
 
     #[test]
@@ -672,7 +719,7 @@ mod tests {
         // The next one, in which nothing comes in, lets it go.
         w.to(&cfg, vec![songs(&["One"])]);
         assert!(w.state.keys().contains(&"sync.not_ejected"));
-        assert_eq!(w.state.stand(&cfg, &device, false), crate::state::Stand::Done);
+        assert_eq!(w.state.stand(&cfg, &device, false), crate::state::Stand::Stuck);
     }
 
     #[test]

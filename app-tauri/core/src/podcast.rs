@@ -6,7 +6,7 @@ use crate::files::{extension, same_name_key, sanitize, AUDIO_EXTS};
 use crate::i18n::Msg;
 use crate::library::Index;
 use crate::rip::download_part;
-use crate::state::{Running, State};
+use crate::state::{Running, State, Task};
 use crate::tools::Env;
 use crate::transcode::rate_and_cover;
 use crate::ytm::Track;
@@ -14,7 +14,7 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -32,6 +32,10 @@ const FEED_TIME: Duration = Duration::from_secs(120);
 const DEEPEST: usize = 200;
 /// So often an episode is tried before OffSync says that it does not work.
 const TRIES: usize = 3;
+/// Said about an episode that is in the feed while the server has no such file.
+const NO_FILE: &str = "the server does not have this file";
+/// Episodes of a podcast that come in at the same time, whatever the number for songs is.
+const AT_ONCE: usize = 3;
 /// A server that cannot say whether its feed changed is asked for it less often.
 const SELDOM: Duration = Duration::from_secs(3600);
 
@@ -157,6 +161,9 @@ impl Fetch for Web {
     fn save(&self, url: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
         let plain = |e: reqwest::Error| e.without_url().to_string();
         let answer = client().map_err(plain)?.get(url).send().map_err(plain)?;
+        if matches!(answer.status().as_u16(), 404 | 410) {
+            return Err(NO_FILE.into());
+        }
         let mut answer = answer.error_for_status().map_err(plain)?;
         let size = answer.content_length();
         if size.is_some_and(|s| s > EPISODE_LIMIT) {
@@ -539,6 +546,26 @@ pub fn open(page: &str) -> Result<(), Msg> {
     Ok(())
 }
 
+/// What the downloads of one podcast share.
+#[derive(Default)]
+struct Work<'a> {
+    index: Index,
+    /// Episodes with the name that each file gets.
+    waiting: VecDeque<(&'a Episode, String)>,
+    busy: Vec<&'a Episode>,
+    started: usize,
+    fresh: usize,
+    failed: usize,
+    news: bool,
+}
+
+impl Work<'_> {
+    fn show(&self, running: &Running) {
+        let busy = self.busy.iter().map(|e| e.name()).collect();
+        running.songs(busy, self.waiting.iter().map(|(e, _)| e.name()));
+    }
+}
+
 pub struct Podcasts<'a> {
     pub env: &'a Env,
     pub state: &'a State,
@@ -565,15 +592,37 @@ impl Podcasts<'_> {
         !self.rules(&self.store.load()).is_empty()
     }
 
-    /// Part of a download that runs. Returns true when there is something new for the devices.
+    /// `None` when nothing was started; otherwise, is there something new for the devices?
+    pub fn start(&self) -> Option<bool> {
+        if !self.any() {
+            return None;
+        }
+        let running = if self.quiet {
+            self.state.start_automatic(Task::Podcast)?
+        } else {
+            self.state.start(Task::Podcast)?
+        };
+        if self.quiet && self.store.load().paused {
+            return None;
+        }
+        let changed = self.run(&running);
+        if running.cancelled() {
+            self.state.note(Msg::new("rip.stopped"));
+        }
+        Some(changed)
+    }
+
+    /// Returns true when there is something new for the devices.
     pub fn run(&self, running: &Running) -> bool {
         let mut changed = false;
-        for rule in self.rules(&self.store.load()) {
-            let mut part = running.part(&download_part(&rule));
+        let rules = self.rules(&self.store.load());
+        for (at, rule) in rules.iter().enumerate() {
+            running.turn(rule, rules[at + 1..].iter());
+            let mut part = running.part(&download_part(rule));
             // Another rule is being removed, which does not take long.
             while part.is_none() && !running.cancelled() {
                 std::thread::sleep(Duration::from_millis(50));
-                part = running.part(&download_part(&rule));
+                part = running.part(&download_part(rule));
             }
             if running.cancelled() {
                 break;
@@ -589,7 +638,13 @@ impl Podcasts<'_> {
     }
 
     /// Get an episode, and look whether it is one that can be played.
-    fn get(&self, episode: &Episode, dir: &Path, name: &str, running: &Running) -> bool {
+    fn get(
+        &self,
+        episode: &Episode,
+        dir: &Path,
+        name: &str,
+        running: &Running,
+    ) -> Result<(), String> {
         // Hidden, so that no sync takes a half one.
         let part = dir.join(format!(".download-{}.{}", episode.id, episode.kind));
         let result = self.web.save(&episode.url, &part, &|| running.cancelled()).and_then(|()| {
@@ -598,13 +653,17 @@ impl Podcasts<'_> {
             if !plays {
                 return Err("not a sound file".into());
             }
+            // Put there by somebody else while the episode came in.
+            if dir.join(name).symlink_metadata().is_ok() {
+                return Err("another file has this name".into());
+            }
             fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())
         });
         let _ = fs::remove_file(&part);
         if let (Err(why), false) = (&result, running.cancelled()) {
             self.state.write(&format!("download failed: {}: {why}", episode.name()));
         }
-        result.is_ok()
+        result
     }
 
     /// Returns true when there are other episodes than before.
@@ -632,7 +691,8 @@ impl Podcasts<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         };
-        let mut index = Index::load(&dir);
+        let Some(_alone) = self.state.alone(&dir, &stop) else { return false };
+        let index = Index::load(&dir);
         let here = |index: &Index, id: &str| {
             index.files.get(id).is_some_and(|name| dir.join(name).is_file())
         };
@@ -640,57 +700,93 @@ impl Podcasts<'_> {
         let newest = &feed.episodes[..keep.min(feed.episodes.len())];
         let missing: Vec<&Episode> = newest.iter().filter(|e| !here(&index, &e.id)).collect();
         self.state.keep_missed(&rule.id, &|id| missing.iter().any(|e| e.id == id));
-        let mut news = false;
-        let mut fresh = 0;
-        let mut failed = 0;
-        for (at, episode) in missing.iter().enumerate() {
+        // Another file can have this name, also one of the user.
+        let mut taken: HashSet<String> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| same_name_key(&e.file_name().to_string_lossy()))
+            .collect();
+        let mut waiting = VecDeque::new();
+        for episode in &missing {
             if self.quiet && self.state.missed_lately(&rule.id, &episode.id) {
                 continue;
             }
-            // Another file can have this name, also one of the user.
-            let taken: HashSet<String> = fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| same_name_key(&e.file_name().to_string_lossy()))
-                .collect();
             let base = sanitize(&episode.name());
-            let names = std::iter::once(format!("{base}.{}", episode.kind))
+            let mut names = std::iter::once(format!("{base}.{}", episode.kind))
                 .chain((2..).map(|n| format!("{base} ({n}).{}", episode.kind)));
-            let file = names.into_iter().find(|n| !taken.contains(&same_name_key(n)));
-            let Some(file) = file else { continue };
+            if let Some(file) = names.find(|n| taken.insert(same_name_key(n))) {
+                waiting.push_back((*episode, file));
+            }
+        }
+        let of = waiting.len();
+        let have = newest.len() - missing.len();
+        let work = Mutex::new(Work { index, waiting, ..Work::default() });
+        let locked = || work.lock().unwrap_or_else(|e| e.into_inner());
+        let next = || {
+            let mut w = locked();
+            let (episode, file) = w.waiting.pop_front().filter(|_| !running.cancelled())?;
+            w.busy.push(episode);
+            w.started += 1;
+            w.show(running);
             running.progress(
                 Msg::new("rip.progress")
                     .with("name", name)
-                    .with("at", at + 1)
-                    .with("of", missing.len())
+                    .with("at", w.started)
+                    .with("of", of)
                     .with("track", episode.name())
                     .with("id", &rule.id)
-                    .with("have", newest.len() - missing.len() + fresh)
+                    .with("have", have + w.fresh)
                     .with("all", newest.len()),
             );
-            let came = (0..TRIES).any(|time| {
-                if time > 0 && !running.cancelled() {
-                    std::thread::sleep(self.pause);
-                }
-                !running.cancelled() && self.get(episode, &dir, &file, running)
-            });
-            if came {
-                fresh += 1;
-                index.files.insert(episode.id.clone(), file.clone());
-                index.made.insert(file);
-                let _ = index.save(&dir);
-                self.state.keep_missed(&rule.id, &|id| id != episode.id);
-            } else if !running.cancelled() {
-                failed += 1;
-                let first = self.state.missed(&rule.id, &episode.id, &episode.name(), false);
-                if first || !self.quiet {
-                    let why = Msg::new("rip.missed").with("name", name);
-                    self.state.note(why.with("track", episode.name()));
-                }
-                news |= first;
+            Some((episode, file))
+        };
+        std::thread::scope(|threads| {
+            for _ in 0..AT_ONCE.min(of) {
+                threads.spawn(|| {
+                    while let Some((episode, file)) = next() {
+                        let (mut came, mut gone) = (false, false);
+                        for time in 0..TRIES {
+                            if time > 0 && !running.cancelled() {
+                                std::thread::sleep(self.pause);
+                            }
+                            if running.cancelled() {
+                                break;
+                            }
+                            let got = self.get(episode, &dir, &file, running);
+                            came = got.is_ok();
+                            // Another try does not help then.
+                            gone = got.is_err_and(|why| why == NO_FILE);
+                            if came || gone {
+                                break;
+                            }
+                        }
+                        let mut w = locked();
+                        w.busy.retain(|e| e.id != episode.id);
+                        w.show(running);
+                        if came {
+                            w.fresh += 1;
+                            w.index.files.insert(episode.id.clone(), file.clone());
+                            w.index.made.insert(file);
+                            let _ = w.index.save(&dir);
+                            self.state.keep_missed(&rule.id, &|id| id != episode.id);
+                        } else if !running.cancelled() {
+                            w.failed += 1;
+                            let name_of = episode.name();
+                            let first = self.state.missed(&rule.id, &episode.id, &name_of, gone);
+                            if first || !self.quiet {
+                                let key = if gone { "rip.missed_no_file" } else { "rip.missed" };
+                                let why = Msg::new(key).with("name", name);
+                                self.state.note(why.with("track", name_of));
+                            }
+                            w.news |= first;
+                        }
+                    }
+                });
             }
-        }
+        });
+        let Work { mut index, fresh, failed, news, .. } =
+            work.into_inner().unwrap_or_else(|e| e.into_inner());
         // An episode makes room only for one that is here: until then the older one stays.
         let before = index.playlists.get(&rule.id).cloned().unwrap_or_default();
         let have = newest.iter().filter(|e| here(&index, &e.id)).count();
@@ -729,7 +825,6 @@ impl Podcasts<'_> {
 mod tests {
     use super::*;
     use crate::config::Device;
-    use crate::state::Task;
 
     fn item(n: usize) -> String {
         format!(
@@ -771,6 +866,9 @@ mod tests {
         }
         fn save(&self, url: &str, to: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
             self.asked.lock().unwrap().push(url.into());
+            if url.contains("lost") {
+                return Err(NO_FILE.into());
+            }
             if self.fails.lock().unwrap().iter().any(|f| url.contains(f)) {
                 fs::write(to, "ha").unwrap();
                 return Err("not complete".into());
@@ -817,7 +915,7 @@ mod tests {
                 quiet,
                 only: None,
             };
-            podcasts.run(&self.state.start(Task::Download).unwrap())
+            podcasts.start().unwrap()
         }
         fn folder(&self) -> std::path::PathBuf {
             self.dir.path().join("Music/OffSync/Show")
@@ -981,6 +1079,23 @@ mod tests {
         w.run(false);
         assert_eq!(w.here(), names(&[2]));
         assert!(!w.state.missed_lately("feed:1", &mark("g2")));
+    }
+
+    #[test]
+    fn an_episode_that_the_server_lost_is_said_and_asked_once() {
+        let w = World::new(3);
+        let lost =
+            feed(&[3, 2, 1]).replacen("https://example.test/2", "https://example.test/lost", 1);
+        assert!(lost.contains("/lost"), "{lost}");
+        w.web.say(Some(lost));
+        w.run(true);
+        assert_eq!(w.here(), names(&[1, 3]));
+        let asked = || w.web.asked.lock().unwrap().iter().filter(|u| u.contains("lost")).count();
+        assert_eq!(asked(), 1);
+        let missed = w.state.view("en").missed;
+        assert_eq!(missed[0].songs[0].why, "the file is missing on the server of the podcast");
+        w.run(true);
+        assert_eq!(asked(), 1);
     }
 
     #[test]

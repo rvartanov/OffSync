@@ -115,7 +115,9 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
                 .devices
                 .iter()
                 .map(|dev| Paired {
-                    connected: connected(dev),
+                    // While it is being ejected its disk is gone before the system is done with it.
+                    connected: connected(dev)
+                        || app.state.leaving(&dev.key()) == Some(Stand::Ejecting),
                     stand: app.state.stand(&cfg, dev, soon && dev.auto_sync),
                     room: app.known.room(&dev.key()),
                 })
@@ -427,16 +429,20 @@ pub fn retry_songs(app: State<Shared>, id: String) {
         return;
     }
     std::thread::spawn(move || {
+        let podcast = app.store.load().playlists.iter().any(|r| r.id == id && r.is_podcast());
+        let task = if podcast { Task::Podcast } else { Task::Download };
         while app.state.missed_asked(&id, false) {
-            if app.state.running(Task::Download) {
+            if app.state.running(task) {
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
-            if app.download_only(false, Some(&id)).unwrap_or(false) {
-                app.something_new();
+            if podcast {
+                app.download_podcasts(false, Some(&id));
+            } else {
+                app.download_songs(false, Some(&id));
             }
             // Tried, stopped or signed out: the next one is up to the user.
-            if !app.state.running(Task::Download) {
+            if !app.state.running(task) {
                 app.state.missed_asked(&id, true);
             }
         }
@@ -447,11 +453,7 @@ pub fn retry_songs(app: State<Shared>, id: String) {
 pub fn start(app: State<Shared>, task: String) {
     let app = app.inner().clone();
     std::thread::spawn(move || match task.as_str() {
-        "download" => {
-            if app.download(false) {
-                app.something_new();
-            }
-        }
+        "download" => app.download(false),
         "sync" => {
             app.look_first();
             app.sync(How::All);
@@ -481,11 +483,12 @@ pub async fn eject_device(
 
 #[tauri::command]
 pub fn stop(app: State<Shared>, task: String) {
-    app.state.cancel(match task.as_str() {
-        "download" => Task::Download,
-        "link" => Task::Link,
-        _ => Task::Sync,
-    });
+    let tasks: &[Task] = match task.as_str() {
+        "download" => &[Task::Download, Task::Podcast],
+        "link" => &[Task::Link],
+        _ => &[Task::Sync],
+    };
+    tasks.iter().for_each(|task| app.state.cancel(*task));
 }
 
 /// Keep a sign-in and say how that went.

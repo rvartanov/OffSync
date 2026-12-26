@@ -51,12 +51,13 @@ volgen. Een podcast op YouTube volg je als playlist. Klap "Afleveringen" bij een
 
 Daarna:
 
-- Zolang OffSync open is, kijkt het elk kwartier naar de playlists, downloadt het nieuwe nummers en
-  werkt het aangesloten apparaten bij. Dat kan uit in Instellingen.
+- Zolang OffSync open is, kijkt het elke 5 minuten naar de playlists, downloadt het nieuwe nummers en
+  werkt het aangesloten apparaten bij. In Instellingen kies je hoe vaak, of zet je het uit.
 - Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
   gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
-- Muziek en podcasts gaan in één rij met downloads en in één sync. Sluit je een apparaat aan, dan begint OffSync eerst te kijken
+- Muziek en podcasts hebben elk een eigen wachtrij, ook naar een apparaat; daar worden ze om de beurt weggeschreven, in één sync.
+  Bij "Wachtrij" zie je wat bezig is en wat nog wacht. Sluit je een apparaat aan, dan begint OffSync eerst te kijken
   of er iets nieuws is. Zo staat een nieuwe aflevering erop voordat de speler wordt uitgeworpen.
 - Heeft een podcast een nieuwe aflevering, dan downloadt OffSync die en wist het daarna de oudste, op de computer en bij
   de volgende sync op de apparaten. Het wist alleen wat het er zelf heeft gezet. Komt de nieuwe niet binnen, dan blijft de oudere
@@ -113,7 +114,7 @@ via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log
 1. **Regel maken:** kies de playlist die leidend is en de playlist die volgt, of laat OffSync een nieuwe
    maken (op YouTube alleen voor jou zichtbaar). macOS vraagt één keer of OffSync de Muziek-app mag gebruiken.
 2. **Klaar.** OffSync zoekt elk nummer op titel, artiest en lengte en voegt het toe. Daarna volgt het
-   vanzelf, elk kwartier, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf.
+   vanzelf, elke 5 minuten of zo vaak als jij koos, zolang de Muziek-app open is: OffSync start die app niet uit zichzelf.
    "Automatisch syncen pauzeren" stopt dit ook.
 3. **Wat niet lukte** staat in de regel zelf, met een oplossing: neem wat er wel gevonden is,
    zoek zelf, of sla het nummer over. Bij "Alle nummers" zie je wat er gekozen is en kun je dat wijzigen.

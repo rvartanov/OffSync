@@ -17,6 +17,7 @@
     <a href="#playlists" data-t="nav.playlists"></a>
     <a href="#podcasts" data-t="nav.podcasts"></a>
     <a href="#devices" data-t="nav.devices"></a>
+    <a href="#queue" data-t="nav.queue"></a>
     <a href="#services" data-t="nav.services"></a>
     <a href="#settings" data-t="nav.settings"></a>
     <a href="#log" data-t="nav.log"></a>
@@ -26,6 +27,7 @@
 <div class="ds-top jobs">
   <div class="jobs__text">
     <p id="job-download" hidden></p>
+    <p id="job-podcast" hidden></p>
     <p id="job-sync" hidden></p>
     <progress id="job-bar" data-t-label="dev.copying" hidden></progress>
     <p id="job-link" hidden></p>
@@ -108,6 +110,9 @@
     </form>
     <h2 class="ds-section-title" data-t="set.auto"></h2>
     <label class="ds-check"><input type="checkbox" id="live"><span data-t="set.live"></span></label>
+    <label class="ds-field short"><span class="ds-label" data-t="set.every"></span>
+      <select class="ds-select" id="look_every" aria-describedby="look_every-hint"></select></label>
+    <p class="ds-hint" id="look_every-hint" data-t="set.every_hint"></p>
     <label class="ds-check"><input type="checkbox" id="paused"><span data-t="set.paused"></span></label>
     <label class="ds-check"><input type="checkbox" id="prune_rip"><span data-t="set.prune"></span></label>
     <label class="ds-field short"><span class="ds-label" data-t="set.downloads"></span>
@@ -178,6 +183,14 @@
         <p data-t="faq.garmin_a"></p>
       </details>
     </div>
+  </section>
+
+  <section id="queue" hidden>
+    <p class="ds-hint" data-t="queue.hint"></p>
+    <h2 class="ds-section-title" data-t="queue.download"></h2>
+    <div class="storage__list" id="queue-download"></div>
+    <h2 class="ds-section-title" data-t="queue.sync"></h2>
+    <div class="storage__list" id="queue-sync"></div>
   </section>
 
   <section id="log" hidden>

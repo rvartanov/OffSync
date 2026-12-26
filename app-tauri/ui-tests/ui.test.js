@@ -31,10 +31,11 @@ test.after(async () => { if (browser) await browser.close(); server.close(); });
 
 function core() {
   const w = window;
+  const idle = { running: false, progress: '', device: '', id: '', done: 0, of: 0, rule: null, now: [], next: [], waiting: 0, after: [] };
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
-    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, check_updates: true, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, look_every: 5, check_updates: true, language: 'nl', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -51,7 +52,7 @@ function core() {
   ];
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
-    download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
+    download: { ...idle }, podcast: { ...idle }, sync: { ...idle },
     log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [], fresh: { offsync: null, downloader: null, known: false },
     paired: [{ connected: true, stand: 'behind', room: { free: 1e9, total: 4e9 } }, { connected: false, stand: 'done', room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
@@ -100,8 +101,9 @@ function core() {
     eject_device: ({ stop }) => {
       if (w.state.sync.running && !stop) throw 'dev.sync_busy';
       if (stop) w.state.sync = { running: false, progress: '', device: '', done: 0, of: 0 };
-      w.state.paired[0].connected = false;
-      return null;
+      const player = w.state.paired[0];
+      player.stand = 'ejecting';
+      return new Promise((ready) => { setTimeout(() => { Object.assign(player, { connected: false, stand: 'ejected' }); ready(null); }, w.slow || 0); });
     },
     podcast_search: ({ text }) => {
       if (text.startsWith('bad')) throw 'Op dit adres staat geen volledige podcastfeed.';
@@ -592,7 +594,7 @@ test('another bitrate asks what to do with the music that is there', async () =>
 
 test('the bottom of the page shows only what is connected, the devices tab the rest too', async () => {
   const page = await open();
-  for (const view of ['playlists', 'services', 'settings', 'log']) {
+  for (const view of ['playlists', 'queue', 'services', 'settings', 'log']) {
     await go(page, view);
     await page.locator('#storage').getByText('3 GB gebruikt, 1 GB vrij').waitFor();
     assert.equal(await page.locator('#storage').getByText('Garmin Example').count(), 0);
@@ -673,8 +675,29 @@ test('a player can be ejected from the first page too', async () => {
   await eject.click();
   const dialog = page.getByRole('dialog', { name: 'PLAYER uitwerpen?' });
   await dialog.getByRole('button', { name: 'Stoppen en uitwerpen' }).click();
-  await eject.waitFor({ state: 'detached' });
+  await page.locator('#storage').getByText('Je kunt het apparaat nu veilig loskoppelen').waitFor();
   assert.equal(await page.evaluate(() => window.state.paired[0].connected), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the device says that ejecting is busy, and when the cable can go', async () => {
+  const page = await open();
+  await page.evaluate(() => { window.slow = 1500; });
+  for (const place of ['#storage', '#paired']) {
+    if (place === '#paired') await go(page, 'devices');
+    await page.evaluate(() => { Object.assign(window.state.paired[0], { connected: true, stand: 'done' }); });
+    const card = page.locator(place);
+    await card.getByRole('button', { name: 'Uitwerpen: PLAYER' }).click();
+    await card.getByText('Bezig met uitwerpen. Nog niet loskoppelen.').waitFor();
+    assert.equal(await card.getByRole('progressbar', { name: 'Uitwerpen… PLAYER' }).count(), 1);
+    assert.equal(await card.getByText('veilig loskoppelen').count(), 0);
+    if (place === '#paired') assert.equal(await card.locator('.stands').first().evaluate((n) => n === n.parentElement.lastElementChild), true);
+    if (process.env.SHOT_EJECT) await page.screenshot({ path: `${process.env.SHOT_EJECT}-1.png` });
+    await card.getByText('Uitgeworpen. Je kunt het apparaat nu veilig loskoppelen.').waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Uitwerpen: PLAYER' }).count(), 0);
+    if (process.env.SHOT_EJECT) await page.screenshot({ path: `${process.env.SHOT_EJECT}-2.png` });
+  }
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -805,6 +828,47 @@ test('a look for updates comes first, and the user decides about the update', as
   await news.waitFor({ state: 'hidden' });
   assert.equal(await update.isVisible(), false);
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c[0] === 'update').length), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('how often OffSync looks is a choice, five minutes at first', async () => {
+  const page = await open();
+  await go(page, 'settings');
+  const choice = page.getByRole('combobox', { name: 'Kijken of er iets nieuws is' });
+  assert.equal(await choice.inputValue(), '5');
+  await choice.selectOption({ label: 'elk uur' });
+  await page.waitForFunction(() => window.cfg.look_every === 60);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the queue shows what is busy and what waits, music and podcasts apart', async () => {
+  const page = await open();
+  await go(page, 'queue');
+  await page.getByText('Niets in de rij.').first().waitFor();
+  assert.equal(await page.getByText('Niets in de rij.').count(), 4);
+  await page.evaluate(() => {
+    window.cfg.revision += 1; window.state.revision = window.cfg.revision;
+    window.cfg.playlists.push({ ...window.cfg.playlists[0], id: 'feed:1', name: 'Show', feed: 'https://example.test/feed', keep: 2, device: 'mass:U-1' });
+    const song = { id: 'PL-1', device: '' };
+    Object.assign(window.state.download, { running: true, progress: 'x', rule: song, now: ['<i>A</i>', 'B'], next: ['C'], waiting: 120, after: [{ id: 'PL-1', device: '' }] });
+    Object.assign(window.state.podcast, { running: true, progress: 'y', rule: { id: 'feed:1', device: '' }, now: ['Episode 1'], next: [], waiting: 0, after: [] });
+    Object.assign(window.state.sync, { running: true, progress: 'z', rule: { id: 'feed:1', device: 'mass:U-1' }, now: ['Episode 0'], next: [], waiting: 0, after: [{ id: 'PL-1', device: 'mass:U-1' }] });
+  });
+  const cards = page.locator('#queue .ds-card');
+  await cards.nth(0).getByText('Wacht nog: 120 nummers').waitFor();
+  const rows = (n) => cards.nth(n).locator('li').allTextContents();
+  const name = await page.evaluate(() => window.cfg.playlists[0].name);
+  assert.deepEqual(await rows(0), ['<i>A</i>', 'B', 'C', 'en nog 119', `Daarna: ${name}`]);
+  assert.deepEqual(await rows(1), ['Episode 1']);
+  // One hand writes: the podcast is busy, the music waits.
+  assert.equal((await rows(2)).length, 1);
+  assert.match((await rows(2))[0], /^Daarna: .* → /);
+  assert.deepEqual(await rows(3), ['Episode 0']);
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#queue', { runOnly: ['wcag2a', 'wcag2aa', 'wcag22aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  if (process.env.SHOT_QUEUE) await page.screenshot({ path: process.env.SHOT_QUEUE, fullPage: true });
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -1007,7 +1071,7 @@ const dialogs = ['folder', 'rule', 'remove', 'rate', 'eject', 'background', 'lin
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
-    for (const view of ['playlists', 'devices', 'services', 'settings', 'log', ...dialogs]) {
+    for (const view of ['playlists', 'devices', 'queue', 'services', 'settings', 'log', ...dialogs]) {
       if (view === 'folder') {
         await go(page, 'settings');
         await page.getByRole('button', { name: 'Bladeren…', exact: true }).click();

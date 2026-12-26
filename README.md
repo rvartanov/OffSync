@@ -50,12 +50,13 @@ followed. You follow a podcast on YouTube as a playlist. Open "Episodes" at a po
 
 After that:
 
-- While OffSync is open it looks at the playlists every 15 minutes, downloads new tracks and brings
-  connected devices up to date. "Follow playlists" in Settings switches that off.
+- While OffSync is open it looks at the playlists every 5 minutes, downloads new tracks and brings
+  connected devices up to date. In Settings you choose how often, or switch it off.
 - A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
   downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
-- Music and podcasts share one row of downloads and one sync. When you connect a device, OffSync first begins to look for what
+- Music and podcasts each have their own queue, also when they go to a device; to a device they are written in turns, in one sync.
+  "Queue" shows what is busy and what waits. When you connect a device, OffSync first begins to look for what
   is new, so that a new episode is on it before the player is ejected.
 - When a podcast has a new episode, OffSync downloads it and then deletes the oldest one, on the computer and with the
   next sync on the devices. It deletes only what it put there. When the new episode does not come in, the older one stays. When the
@@ -106,7 +107,7 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
 1. **Make a rule:** choose the playlist that leads and the playlist that follows, or let OffSync make a
    new one (on YouTube only you can see it). macOS asks once whether OffSync may use the Music app.
 2. **That is all.** OffSync looks up every song by title, artist and length, and adds it. After that it
-   follows by itself, every 15 minutes, as long as the Music app is open: OffSync does not start the
+   follows by itself, every 5 minutes or as you chose, as long as the Music app is open: OffSync does not start the
    Music app by itself. "Pause automatic sync" stops this too.
 3. **What did not work** is in the rule itself, with a way out: take what was found instead,
    search yourself, or skip the song. "All songs" shows what was chosen, and you can change it.
