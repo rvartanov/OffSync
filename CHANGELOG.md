@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-beta.8 (26-12-2026)
+
+- Signing in at Apple Music works: a protection of OffSync's own window was also on in the window of Apple, so that its page
+  never finished loading and showed no sign-in button.
+
 ## 0.1.0-beta.7 (26-12-2026)
 
 - Podcasts, on a tab of their own: search by name or paste an RSS address, choose how many episodes to keep and which
