@@ -142,30 +142,16 @@ fn shared_name(label: &str, name: &str) -> String {
     }
 }
 
-/// What the podcasts of a device are called there: as their download folders, that have a name each.
-fn labels(cfg: &Config, device: &str, home: &Path) -> HashMap<String, String> {
-    let short = |name: &str| {
-        // Together with the longest name of an episode it stays under the limit of a disk.
-        let end = (0..=40).rev().find(|n| name.is_char_boundary(*n)).unwrap_or(0);
-        sanitize(if name.len() > 40 { &name[..end] } else { name })
-    };
-    let shows = cfg.playlists.iter().filter(|r| r.is_podcast() && r.device == device);
-    let mut all: Vec<(String, String)> = shows
-        .map(|r| {
-            let dir = cfg.rule_dir(r, home);
-            let name = dir.and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
-            (r.id.clone(), short(&name.unwrap_or_else(|| r.name.clone())))
-        })
-        .collect();
-    let mut times: HashMap<String, usize> = HashMap::new();
-    all.iter().for_each(|(_, name)| *times.entry(same_name_key(name)).or_default() += 1);
-    for (id, name) in &mut all {
-        if times[&same_name_key(name)] > 1 {
-            let mark = format!("{:x}", Sha1::digest(id.as_bytes()));
-            *name = format!("{name} ({})", &mark[..8]);
-        }
+/// A short name for a podcast, that no other one in `taken` has.
+fn new_label(name: &str, id: &str, taken: &HashSet<String>) -> String {
+    // Together with the longest name of an episode it stays under the limit of a disk.
+    let end = (0..=name.len().min(40)).rev().find(|n| name.is_char_boundary(*n)).unwrap_or(0);
+    let short = sanitize(&name[..end]);
+    if !taken.contains(&same_name_key(&short)) {
+        return short;
     }
-    all.into_iter().collect()
+    let mark = format!("{:x}", Sha1::digest(id.as_bytes()));
+    format!("{short} ({})", &mark[..8])
 }
 
 /// The work for a device: first its podcasts, all at once because they share a folder, and then
@@ -408,11 +394,13 @@ impl Sync<'_> {
         let filled = self.known.filled(&key, &shown);
         // As with a playlist: a folder that is new here is looked at first.
         let own = filled.as_ref().is_some_and(|f| f.playlist == FEED);
-        if !own && target.filled(self.env, &owner, &folder).is_some() {
+        let had_list = target.filled(self.env, &owner, &folder).is_some();
+        if !own && had_list {
             self.state.note(Msg::new("sync.first").with("name", &name));
         }
-        let shows = labels(cfg, &key, &self.env.home);
-        let label = |rule: &Rule| shows.get(&rule.id).cloned().unwrap_or_default();
+        let shows: HashMap<&str, String> =
+            rules.iter().map(|r| (&r.id[..], self.label(cfg, &key, r, &shown))).collect();
+        let label = |rule: &Rule| shows[&rule.id[..]].clone();
         for rule in rules {
             self.bring_older(cfg, target, rule, &label(rule), &folder);
         }
@@ -483,7 +471,8 @@ impl Sync<'_> {
             name: &name,
             wanted: &wanted,
             keep: &keep,
-            may: May { remove: own, convert: !device.only_new },
+            // Without a list before, all that is on it now came from the own folders of these podcasts.
+            may: May { remove: own || !had_list, convert: !device.only_new },
             filled: filled.is_some(),
             looked: Default::default(),
         };
@@ -533,6 +522,22 @@ impl Sync<'_> {
         ok && all_there
     }
 
+    /// What a podcast is called in the names of its files on this device: as its download folder. It
+    /// never changes, because by these names OffSync knows its episodes there.
+    fn label(&self, cfg: &Config, device: &str, rule: &Rule, folder: &str) -> String {
+        let known = self.known.shows(device, folder);
+        let (mine, others): (Vec<_>, Vec<_>) = known.iter().partition(|f| f.playlist == rule.id);
+        if let Some(mine) = mine.iter().find(|f| !f.label.is_empty()) {
+            return mine.label.clone();
+        }
+        let dir = cfg.rule_dir(rule, &self.env.home);
+        let name = dir.and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned()));
+        let taken = others.iter().map(|f| same_name_key(&f.label)).collect();
+        let label = new_label(name.as_deref().unwrap_or(&rule.name), &rule.id, &taken);
+        self.known.name_show(device, folder, &rule.id, &label);
+        label
+    }
+
     /// The folder that an earlier version gave to this podcast alone, unless it has another use now.
     fn older_folder(&self, cfg: &Config, device: &Device, rule: &Rule) -> Option<String> {
         let key = device.key();
@@ -568,7 +573,7 @@ impl Sync<'_> {
     }
 
     /// On a watch nothing can move, so for a while the episodes are there twice. When that does not
-    /// fit, those that are ready on this computer leave their older folder first. Returns how many
+    /// fit, those that are ready on this computer, and those that the podcast no longer has, go first. Returns how many
     /// bytes that gave; nothing goes when it would not be enough.
     fn make_room(&self, cfg: &Config, target: &Target, each: &[Show], folder: &Path) -> u64 {
         let At::Watch(watch) = &target.at else { return 0 };
@@ -588,8 +593,11 @@ impl Sync<'_> {
             let ready: HashSet<String> =
                 show.wanted.iter().map(|w| same_name_key(&stem_of(&w.name))).collect();
             let mut files = mtp::there(self.env, &watch.serial, &older).unwrap_or_default();
+            let stays: HashSet<String> = show.stays.iter().map(|n| same_name_key(n)).collect();
             files.retain(|(n, _)| {
-                ready.contains(&same_name_key(&stem_of(&shared_name(&show.label, n))))
+                let name = same_name_key(&stem_of(&shared_name(&show.label, n)));
+                // Or the podcast no longer has it.
+                ready.contains(&name) || show.certain && !stays.contains(&name)
             });
             go.push((older, files));
         }
@@ -1522,16 +1530,30 @@ mod tests {
         assert_eq!(shared_name("One", "Zero"), "One - Zero");
         assert_eq!(shared_name("One", "2030-01-0é x"), "One - 2030-01-0é x");
         assert_eq!(stem_of("2030-01-01 Mr. X"), "2030-01-01 Mr. X");
-        let show = |id: &str, dir: &str| Rule { rip_dir: dir.into(), ..rule(id, "Podcasts") };
-        let long = "é".repeat(80);
-        let mut cfg = config(vec![show("a", "x/Same"), show("b", "y/same"), show("c", &long)]);
-        cfg.playlists.iter_mut().for_each(|r| {
-            r.id = format!("feed:{}", r.name);
-            r.feed = "https://example.test/feed".into();
-        });
-        let names = labels(&cfg, PLAYER, Path::new("/home/x"));
-        assert_ne!(names["feed:a"].to_lowercase(), names["feed:b"].to_lowercase());
-        assert_eq!(names["feed:c"], "é".repeat(20));
+        let taken = HashSet::from(["same".to_string()]);
+        assert_eq!(new_label("Same", "feed:a", &HashSet::new()), "Same");
+        assert!(new_label("Same", "feed:a", &taken).starts_with("Same ("));
+        assert_eq!(new_label(&"é".repeat(80), "feed:a", &taken), "é".repeat(20));
+    }
+
+    #[test]
+    fn another_podcast_with_the_same_name_does_not_rename_the_first() {
+        let w = World::new();
+        let (a, b) = ("2030-01-01 A", "2030-01-02 B");
+        let one = "A podcast with a name of over forty letters, one";
+        let two = "A podcast with a name of over forty letters, two";
+        w.to(&podcasts(&w, &[(one, &[a, b])]), vec![]);
+        let before = played(&w);
+        assert_eq!(before.len(), 2);
+        // One is only on the player now, and then the other podcast comes.
+        let cfg = podcasts(&w, &[(one, &[a, b]), (two, &[b])]);
+        fs::remove_file(w.dir.path().join("Music/OffSync").join(one).join(format!("{a}.mp3")))
+            .unwrap();
+        for _ in 0..3 {
+            w.to(&cfg, vec![]);
+            let now = played(&w);
+            assert!(before.iter().all(|n| now.contains(n)) && now.len() == 3, "{now:?}");
+        }
     }
 
     #[test]
@@ -1548,10 +1570,17 @@ mod tests {
         w.store.save(&cfg).unwrap();
         let size = a.len() as u64;
         fake.put(50, 3, &format!("{a}.mp3"), size);
+        // One that the podcast no longer has, and one of the user.
+        fake.put(51, 3, "2029-01-01 Old.mp3", 1000);
+        fake.put(52, 3, "Mine.mp3", 1000);
         let list = mtp::list_file(&fake.env, "000EXAMPLE", "Calm");
         fs::create_dir_all(list.parent().unwrap()).unwrap();
         let made = crate::mirror::Made { source: size, bitrate: 0, size };
-        let ours = crate::mirror::Ours::from([(format!("{a}.mp3"), made)]);
+        let old = crate::mirror::Made { source: 1000, bitrate: 0, size: 1000 };
+        let ours = crate::mirror::Ours::from([
+            (format!("{a}.mp3"), made),
+            ("2029-01-01 Old.mp3".into(), old),
+        ]);
         usb::save_list(&list, &ours).unwrap();
         w.known.fill(&key, "Calm", "feed:Calm", (size, 1));
         let go = |free: u64| {
@@ -1569,10 +1598,10 @@ mod tests {
         };
         // Too full even without it: then it stays.
         go(100);
-        assert_eq!(fake.names(3), [format!("{a}.mp3")]);
+        assert_eq!(fake.names(3).len(), 3);
         // The room that it gives itself is just enough.
-        go(20_000_000);
-        assert_eq!(fake.names(3), [""; 0]);
+        go(19_999_000);
+        assert_eq!(fake.names(3), ["Mine.mp3"]);
         assert_eq!(fake.names(9), ["2030-01-01 Calm - A.mp3"]);
         assert_eq!(w.known.folder_of(&key, "feed:Calm"), None);
     }

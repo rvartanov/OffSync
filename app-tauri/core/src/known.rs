@@ -23,6 +23,8 @@ pub struct Filled {
     pub songs: u32,
     /// Only for a podcast: the names of its files, because all podcasts share one folder.
     pub names: Vec<String>,
+    /// Only for a podcast: what it is called in those names. It stays the same once it is chosen.
+    pub label: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -121,7 +123,7 @@ impl Known {
 
     pub fn fill(&self, device: &str, folder: &str, playlist: &str, (bytes, songs): (u64, u32)) {
         let (playlist, folder_name) = (playlist.into(), folder.into());
-        let filled = Filled { playlist, folder: folder_name, bytes, songs, names: vec![] };
+        let filled = Filled { playlist, folder: folder_name, bytes, songs, ..Filled::default() };
         self.change(|d| {
             d.folders.insert(key(device, folder), filled);
         });
@@ -136,9 +138,18 @@ impl Known {
             bytes: files.iter().map(|f| f.1).sum(),
             songs: files.iter().filter(|f| f.1 > 0).count() as u32,
             names: files.iter().map(|f| f.0.clone()).collect(),
+            label: String::new(),
         };
         self.change(|d| {
-            d.folders.insert(key(device, &show(folder, podcast)), filled);
+            let entry = d.folders.entry(key(device, &show(folder, podcast))).or_default();
+            *entry = Filled { label: std::mem::take(&mut entry.label), ..filled };
+        });
+    }
+
+    pub fn name_show(&self, device: &str, folder: &str, podcast: &str, label: &str) {
+        self.change(|d| {
+            let entry = d.folders.entry(key(device, &show(folder, podcast))).or_default();
+            (entry.playlist, entry.label) = (podcast.into(), label.into());
         });
     }
 
