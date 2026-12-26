@@ -1,0 +1,78 @@
+[
+  {
+    "version": "1.0.0-beta.1",
+    "date": "26-12-2026",
+    "nl": [
+      "Bij Instellingen, Updates zie je wat er nieuw is, in deze versie en in de versies ervoor.",
+      "Is er een nieuwe versie, dan lees je daar wat die verandert voordat je bijwerkt."
+    ],
+    "en": [
+      "Settings, Updates shows what is new, in this version and in the ones before it.",
+      "When there is a new version, you can read there what it changes before you update."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.13",
+    "date": "26-12-2026",
+    "nl": [
+      "SongShift vindt vaker de juiste versie van een nummer bij Apple Music.",
+      "Een andere uitvoering van hetzelfde klassieke stuk telt niet meer als hetzelfde nummer.",
+      "Elke regel in SongShift laat zien hoe ver hij is.",
+      "\"Nu bijwerken\" reageert meteen, ook als er een andere regel bezig is."
+    ],
+    "en": [
+      "SongShift finds the right version of a song at Apple Music more often.",
+      "Another performer of the same classical work no longer counts as the same song.",
+      "Each rule in SongShift shows how far it is.",
+      "\"Update now\" reacts at once, also while another rule is busy."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.12",
+    "date": "26-12-2026",
+    "nl": [
+      "Houdt macOS de gegevens van Chrome tegen, dan zegt OffSync waar je dat aanzet."
+    ],
+    "en": [
+      "When macOS keeps the data of Chrome from OffSync, it says where to turn that on."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.11",
+    "date": "26-12-2026",
+    "nl": [
+      "Je kunt de aanmelding bij Apple Music overnemen uit Chrome."
+    ],
+    "en": [
+      "You can take over the sign-in at Apple Music from Chrome."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.10",
+    "date": "26-12-2026",
+    "nl": [
+      "Alle podcasts staan op een apparaat samen in de map Podcasts, de nieuwste aflevering eerst.",
+      "Instellingen heeft tabbladen, en je kiest een licht of donker thema."
+    ],
+    "en": [
+      "On a device all podcasts are together in the folder Podcasts, the newest episode first.",
+      "Settings has tabs, and you choose a light or dark theme."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.9",
+    "date": "26-12-2026",
+    "nl": [
+      "De pagina Wachtrij laat zien waar OffSync mee bezig is en wat nog wacht.",
+      "Podcasts hebben een eigen wachtrij.",
+      "Je kiest hoe vaak OffSync vanzelf synct.",
+      "Na uitwerpen zie je wanneer je de kabel los mag halen."
+    ],
+    "en": [
+      "The page Queue shows what OffSync is busy with and what still waits.",
+      "Podcasts have their own queue.",
+      "You choose how often OffSync syncs by itself.",
+      "After ejecting you see when you can unplug the cable."
+    ]
+  }
+]

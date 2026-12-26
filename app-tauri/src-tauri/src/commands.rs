@@ -779,9 +779,28 @@ pub async fn versions(app: State<'_, Shared>) -> Result<Vec<Version>, String> {
 }
 
 /// The highest version in GitHub's list of releases, a beta too. The list has no promised order.
-fn newest(releases: &serde_json::Value) -> Option<semver::Version> {
-    let tags = releases.as_array()?.iter().filter_map(|r| r.get("tag_name")?.as_str());
-    tags.filter_map(|tag| semver::Version::parse(tag.trim_start_matches('v')).ok()).max()
+fn newest(releases: &serde_json::Value) -> Option<(semver::Version, Changes)> {
+    let all = releases.as_array()?.iter().filter_map(|r| {
+        let tag = r.get("tag_name")?.as_str()?;
+        Some((semver::Version::parse(tag.trim_start_matches('v')).ok()?, r))
+    });
+    let (version, release) = all.max_by(|a, b| a.0.cmp(&b.0))?;
+    let text = release.get("body").and_then(|b| b.as_str()).unwrap_or_default();
+    Some((version, Changes { nl: listed(text, "**Nieuw**"), en: listed(text, "**New**") }))
+}
+
+/// What is new in a version, in a few short lines.
+#[derive(Serialize, Clone, Default, PartialEq, Debug)]
+pub struct Changes {
+    nl: Vec<String>,
+    en: Vec<String>,
+}
+
+/// The list right under a heading in the text of a release, without its marks.
+fn listed(text: &str, heading: &str) -> Vec<String> {
+    let under = text.lines().map(str::trim).skip_while(|l| *l != heading).skip(1);
+    let lines = under.skip_while(|l| l.is_empty()).map_while(|l| l.strip_prefix("- "));
+    lines.take(12).map(|l| l.replace("**", "").chars().take(400).collect()).collect()
 }
 
 fn github(limit: u64) -> Option<reqwest::blocking::Client> {
@@ -789,7 +808,7 @@ fn github(limit: u64) -> Option<reqwest::blocking::Client> {
     client.timeout(Duration::from_secs(limit)).build().ok()
 }
 
-fn latest() -> Option<semver::Version> {
+fn latest() -> Option<(semver::Version, Changes)> {
     let url = "https://api.github.com/repos/rvartanov/OffSync/releases?per_page=30";
     newest(&github(20)?.get(url).send().ok()?.error_for_status().ok()?.json().ok()?)
 }
@@ -811,6 +830,8 @@ fn dated(version: &str) -> Option<Vec<u32>> {
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct Fresh {
     offsync: Option<String>,
+    /// What is new in that version of OffSync.
+    changes: Changes,
     downloader: Option<String>,
     /// GitHub gave an answer about both.
     pub known: bool,
@@ -822,7 +843,9 @@ pub fn look(app: &crate::App) -> Fresh {
     let _one = app.versions.lock().unwrap_or_else(|e| e.into_inner());
     let own = semver::Version::parse(env!("CARGO_PKG_VERSION")).ok();
     // For each: `None` without an answer, then what was found before still counts.
-    let offsync = latest().map(|v| own.is_some_and(|own| v > own).then(|| v.to_string()));
+    let offsync = latest().map(|(v, changes)| {
+        own.is_some_and(|own| v > own).then(|| (v.to_string(), changes)).unzip()
+    });
     let have = app.env.tool("yt-dlp").and_then(|t| {
         // A look changes nothing, so it does not make the copy that can be updated.
         dated(&run(&t, &["--version"], Duration::from_secs(60)).out)
@@ -833,11 +856,12 @@ pub fn look(app: &crate::App) -> Fresh {
     });
     let known = offsync.is_some() && downloader.is_some();
     let mut kept = app.fresh();
-    if let Some(found) = offsync.filter(|_| !app.updating.load(Ordering::SeqCst)) {
+    if let Some((found, changes)) = offsync.filter(|_| !app.updating.load(Ordering::SeqCst)) {
         if let Some(v) = found.as_ref().filter(|_| kept.offsync != found) {
             app.state.note(Msg::new("update.there").with("version", v));
         }
         kept.offsync = found;
+        kept.changes = changes.unwrap_or_default();
     }
     if let Some(found) = downloader {
         kept.downloader = found;
@@ -912,7 +936,7 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
         });
         let own = env!("CARGO_PKG_VERSION");
         let offsync = match latest() {
-            Some(v) if semver::Version::parse(own).is_ok_and(|own| v > own) => {
+            Some((v, _)) if semver::Version::parse(own).is_ok_and(|own| v > own) => {
                 renew(&shared, &handle, &v)
             }
             Some(_) => Msg::new("update.current").with("version", own),
@@ -939,7 +963,7 @@ pub async fn update(app: State<'_, Shared>, handle: AppHandle) -> Result<Vec<Str
 
 #[cfg(test)]
 mod tests {
-    use super::{dated, newest};
+    use super::{dated, newest, Changes};
     use serde_json::json;
 
     #[test]
@@ -966,7 +990,7 @@ mod tests {
     fn the_highest_release_is_the_newest_whatever_the_order() {
         let of = |tags: &[&str]| {
             let list: Vec<_> = tags.iter().map(|t| json!({ "tag_name": t })).collect();
-            newest(&json!(list)).map(|v| v.to_string())
+            newest(&json!(list)).map(|(v, _)| v.to_string())
         };
         assert_eq!(
             of(&["v0.1.0-beta.1", "v0.1.0-beta.10", "v0.1.0-beta.2"]).unwrap(),
@@ -977,5 +1001,28 @@ mod tests {
         assert_eq!(of(&["nonsense", "v0.1.0"]).unwrap(), "0.1.0");
         assert_eq!(of(&[]), None);
         assert_eq!(newest(&json!({ "message": "Not Found" })), None);
+    }
+
+    #[test]
+    fn a_new_release_says_what_is_new_in_both_languages() {
+        let body = "**New**\r\n\r\n- **One:** first.\r\n- Second.\r\n\r\nText.\r\n- no\r\n\r\n---\r\n**Nieuw**\r\n- Eerste.";
+        let list = json!([{ "tag_name": "v1.0.0", "body": body }, { "tag_name": "v0.9.0" }]);
+        let new = newest(&list).unwrap().1;
+        assert_eq!(new.en, ["One: first.", "Second."]);
+        assert_eq!(new.nl, ["Eerste."]);
+        let none = json!([{ "tag_name": "v1.0.0", "body": null }]);
+        assert_eq!(newest(&none).unwrap().1, Changes::default());
+    }
+
+    #[test]
+    fn this_version_says_what_is_new() {
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../../frontend/changes.json")).unwrap();
+        let all = all.as_array().unwrap();
+        assert_eq!(all[0]["version"], env!("CARGO_PKG_VERSION"));
+        for one in all {
+            let count = |lang: &str| one[lang].as_array().map_or(0, Vec::len);
+            assert!(count("nl") > 0 && count("nl") == count("en"), "{}", one["version"]);
+        }
     }
 }

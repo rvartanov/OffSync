@@ -216,6 +216,7 @@ deno en ffmpeg en de broncode van libusb en libmtp, elk met de exacte versie en 
 
 Een keer per dag kijkt OffSync of er een nieuwe versie is, en zegt dat bovenaan de pagina. Bij Instellingen, Updates kun je
 dat uitzetten, en met "Controleren op updates" kijkt het meteen. Er wordt niets geïnstalleerd tot je "Bijwerken" kiest.
+Wat er nieuw is in een versie klap je daar ook uit, voor de versie die je hebt en voor de versie die je kunt krijgen.
 
 "Bijwerken" vernieuwt alles. De downloader (yt-dlp) gaat apart, omdat YouTube vaak
 verandert. Op een Mac wordt een nieuwere OffSync gedownload en gecontroleerd. Die komt in de plaats van deze zodra er niets meer

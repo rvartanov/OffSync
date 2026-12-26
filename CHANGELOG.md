@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.0-beta.1 (26-12-2026)
+
+- Settings, Updates has a field that folds out with what is new, in this version and in the ones before it.
+- When there is a new version, a second field there says what it changes, before you choose "Update".
+
 ## 0.1.0-beta.13 (26-12-2026)
 
 - SongShift finds the right version of a song more often. With a sign-in at Apple Music, OffSync no longer stops at something close to

@@ -16,7 +16,7 @@ everybody can read every file, commit, issue and pull request.
   in the app too (`faq.*` in `app-tauri/frontend/i18n/`, Dutch and English): correct an answer that is no longer
   true, and add a question when the change raises one.
 - Tests first for new behaviour, with made-up data only.
-- Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on. Existing tags are never rewritten.
+- Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on; `v1.0.0-beta.1` follows `v0.1.0-beta.13`. Existing tags are never rewritten.
 
 ## Privacy, names and secrets
 
@@ -43,6 +43,10 @@ everybody can read every file, commit, issue and pull request.
 Only the maintainer decides on a release. A release holds `OffSync.dmg` for macOS and its checksum. Do not
 publish a build for Linux: the ffmpeg in it may not be redistributed ([THIRD-PARTY.md](THIRD-PARTY.md)). Before a
 new bundled program or package goes in, check its licence.
+
+Each version says what is new in a few short lines a user understands, in Dutch and English: at the top of
+`app-tauri/frontend/changes.json`, and as the lists right under `**New**` and `**Nieuw**` in the text of the
+release. The app shows both under Settings, Updates.
 
 ## Checks to run
 

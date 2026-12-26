@@ -65,6 +65,8 @@
   "update.there": "There is a new version of OffSync: {version}.",
   "update.there_downloader": "There is a new version of the downloader: {version}.",
   "update.none": "You have the newest versions.",
+  "changes.now": "What is new in OffSync {version}",
+  "changes.new": "What is new in version {version}",
   "set.check": "Check for updates",
   "set.checking": "Checking…",
   "set.check_updates": "Check for new versions every day",
