@@ -26,6 +26,15 @@ pub fn open(handle: &AppHandle) {
     }
 }
 
+/// Light or dark, for the frame of every window too.
+pub fn look(handle: &AppHandle, theme: &str) {
+    handle.set_theme(match theme {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+}
+
 /// On macOS an app without a window has no place in the Dock either.
 pub fn without_dock(_handle: &AppHandle) {
     #[cfg(target_os = "macos")]

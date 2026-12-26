@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.0-beta.10 (26-12-2026)
+
+- On a device all podcasts are together in one folder "Podcasts", the newest episode first. The name of the podcast is in the name of
+  the file. Episodes that an earlier version put in a folder for each podcast move there with the next sync.
+- Settings has tabs: General, Devices, Syncing, Updates, Frequently asked questions and Log. Devices and Log are no longer in the top bar.
+- You choose the theme: light, dark, or the same as the system.
+- The page "Services" is now called "SongShift".
+- A sync that takes longer than the time between two looks no longer starts another one when nothing new was found.
+
 ## 0.1.0-beta.9 (26-12-2026)
 
 - Podcasts have their own queue of downloads, beside the one for music, with several episodes at the same time. To a device

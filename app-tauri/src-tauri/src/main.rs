@@ -113,6 +113,7 @@ impl App {
         if app.store.is_older() {
             app.known.follow_older_version();
         }
+        app.share_podcast_folder();
         Ok(Some((app, lock)))
     }
 
@@ -193,6 +194,23 @@ impl App {
             store: &self.store,
             rates: &self.rates,
             known: &self.known,
+        }
+    }
+
+    /// Settings of a version that gave each podcast its own folder on a device: from now on they share
+    /// one. The next sync brings the episodes over.
+    fn share_podcast_folder(&self) {
+        let named = |c: &mut Config| {
+            let used = |device: &str, folder: &str, playlist: &str| {
+                self.known.filled(device, folder).is_some_and(|f| f.playlist != playlist)
+            };
+            c.name_folders(used, |device, playlist| self.known.folder_of(device, playlist));
+        };
+        let before = self.store.load();
+        let mut now = before.clone();
+        named(&mut now);
+        if now.playlists != before.playlists {
+            let _ = self.store.change(named);
         }
     }
 
@@ -584,6 +602,7 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
+            window::look(tauri_app.handle(), &app.store.load().theme);
             // Before the page can ask for another update.
             if let Some(update) = app.update() {
                 update.clean();

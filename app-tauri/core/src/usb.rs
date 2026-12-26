@@ -11,12 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// What a USB player plays as it is.
 pub const PLAYS: [&str; 5] = ["m4a", "mp3", "aac", "flac", "wav"];
 /// The list of versions that did not number their installs.
 const OLDER_LIST: &str = ".offsync.json";
 const PART: &str = ".offsync-part";
+/// Here files wait for a moment while a folder is put in order.
+const ASIDE: &str = ".offsync-order";
 
 /// Which lists on a player are ours. After a clean install, those of the install before are not.
 #[derive(Clone, Debug)]
@@ -157,22 +160,133 @@ fn present(dest: &Path) -> Vec<(String, u64)> {
 
 /// Size of what OffSync put in a folder and is still there; `None` when it has no list there.
 pub fn filled(owner: &Owner, volume: &Path, folder: &Path) -> Option<(u64, u32)> {
+    let mine = there(owner, volume, folder)?;
+    Some((mine.iter().map(|f| f.1).sum(), mine.len() as u32))
+}
+
+/// Name and size of what OffSync put in a folder and is still there.
+pub fn there(owner: &Owner, volume: &Path, folder: &Path) -> Option<Vec<(String, u64)>> {
     let dest = volume.join(folder);
     let ours = load_list(&owner.list_to_read(&dest))?;
     let sizes: HashMap<String, u64> =
         ours.iter().map(|(name, made)| (same_name_key(name), made.size)).collect();
-    let there = present(&dest);
-    let mine = there.iter().filter(|(name, size)| sizes.get(&same_name_key(name)) == Some(size));
-    Some(mine.fold((0, 0), |(bytes, songs), (_, size)| (bytes + size, songs + 1)))
+    let mut mine = present(&dest);
+    mine.retain(|(name, size)| sizes.get(&same_name_key(name)) == Some(size));
+    Some(mine)
 }
 
-/// Remove what OffSync put in this folder, and nothing else. Returns how many files went, or `None`
-/// when something could not be removed.
-pub fn clear(owner: &Owner, volume: &Path, folder: &Path) -> Option<usize> {
+/// The newest first: names of episodes begin with their day. Those without one come last.
+pub fn newest_first(a: &str, b: &str) -> std::cmp::Ordering {
+    has_day(b).cmp(&has_day(a)).then_with(|| b.cmp(a))
+}
+
+/// Does the name begin with a day, such as 2030-01-31?
+pub fn has_day(name: &str) -> bool {
+    let day = name.as_bytes().get(..10);
+    day.is_some_and(|d| d[4] == b'-' && d[7] == b'-' && d[..4].iter().all(u8::is_ascii_digit))
+}
+
+/// Files that were left aside, when OffSync or the player stopped halfway.
+fn bring_back(dest: &Path) {
+    let aside = dest.join(ASIDE);
+    if !aside.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    for (name, _) in present(&aside) {
+        if dest.join(&name).symlink_metadata().is_err() {
+            let _ = fs::rename(aside.join(&name), dest.join(&name));
+        }
+    }
+    let _ = fs::remove_dir(&aside);
+}
+
+/// Put the episodes in order, the newest first. A player goes by the order in which files came, or by
+/// their time, so they get both. They only change their place in the list of the folder: nothing is
+/// copied again. Files that are not of OffSync stay as they are.
+pub fn arrange(owner: &Owner, volume: &Path, folder: &Path) -> io::Result<()> {
+    let dest = volume.join(folder);
+    let mut names: Vec<String> = match there(owner, volume, folder) {
+        Some(mine) if is_on_disk(volume, &dest) => mine.into_iter().map(|f| f.0).collect(),
+        _ => return Ok(()),
+    };
+    names.sort_by(|a, b| newest_first(a, b));
+    let time = |name: &String| dest.join(name).metadata()?.modified();
+    let times = names.iter().map(time).collect::<io::Result<Vec<_>>>()?;
+    if times.windows(2).all(|t| t[0] < t[1]) {
+        return Ok(());
+    }
+    // Some disks keep a time in steps of two seconds.
+    const STEP: Duration = Duration::from_secs(10);
+    let mut at = SystemTime::now() - STEP * names.len() as u32;
+    let aside = dest.join(ASIDE);
+    let mut work = || {
+        fs::create_dir(&aside)?;
+        for name in &names {
+            fs::rename(dest.join(name), aside.join(name))?;
+        }
+        for name in &names {
+            fs::rename(aside.join(name), dest.join(name))?;
+            fs::File::options().write(true).open(dest.join(name))?.set_modified(at)?;
+            at += STEP;
+        }
+        Ok(())
+    };
+    let done = work();
+    bring_back(&dest);
+    done
+}
+
+/// Bring what OffSync put in one folder to another one on the same disk, under the names that `named`
+/// gives. Nothing is copied, so it needs no room, and a file is always in one of the two folders. What
+/// cannot go, because another file has its name there, stays where it is.
+pub fn adopt(
+    owner: &Owner,
+    volume: &Path,
+    (from, to): (&Path, &Path),
+    named: &dyn Fn(&str) -> String,
+) -> io::Result<()> {
+    let (old, new) = (volume.join(from), volume.join(to));
+    let mine = there(owner, volume, from).unwrap_or_default();
+    if mine.is_empty() || !is_on_disk(volume, &old) || !is_on_disk(volume, &new) {
+        return Ok(());
+    }
+    let mut left = load_list(&owner.list_to_read(&old)).unwrap_or_default();
+    let mut ours = load_list(&owner.list_to_read(&new)).unwrap_or_default();
+    fs::create_dir_all(&new)?;
+    let mut go = vec![];
+    for (name, _) in mine {
+        let as_new = named(&name);
+        let key = same_name_key(&name);
+        let made = left.iter().find(|(n, _)| same_name_key(n) == key).map(|(_, m)| m.clone());
+        if let (Some(made), true) = (made, new.join(&as_new).symlink_metadata().is_err()) {
+            forget(&mut ours, &as_new);
+            ours.insert(as_new.clone(), made);
+            go.push((name, as_new));
+        }
+    }
+    // First on the list: also when this stops halfway, OffSync knows what is its own.
+    save_list(&owner.list(&new), &ours)?;
+    for (name, as_new) in &go {
+        fs::rename(old.join(name), new.join(as_new))?;
+        forget(&mut left, name);
+        let _ = fs::remove_file(old.join(format!("._{name}")));
+    }
+    save_list(&owner.list(&old), &left)
+}
+
+/// Remove what OffSync put in this folder, and nothing else; with `only`, just these names. Returns
+/// how many files went, or `None` when something could not be removed.
+pub fn clear(
+    owner: &Owner,
+    volume: &Path,
+    folder: &Path,
+    only: Option<&[String]>,
+) -> Option<usize> {
     let dest = volume.join(folder);
     if !is_on_disk(volume, &dest) {
         return None;
     }
+    bring_back(&dest);
     let list = owner.list_to_read(&dest);
     let Some(mut ours) = load_list(&list) else {
         // No folder, or nothing of OffSync in it. A list that cannot be read is another matter.
@@ -181,7 +295,10 @@ pub fn clear(owner: &Owner, volume: &Path, folder: &Path) -> Option<usize> {
     let mut removed = 0;
     for (name, size) in present(&dest) {
         let key = same_name_key(&name);
-        if !ours.iter().any(|(n, m)| same_name_key(n) == key && m.size > 0 && m.size == size) {
+        let asked = only.is_none_or(|names| names.iter().any(|n| same_name_key(n) == key));
+        let mine =
+            |(n, m): (&String, &Made)| same_name_key(n) == key && m.size > 0 && m.size == size;
+        if !asked || !ours.iter().any(mine) {
             continue;
         }
         if fs::remove_file(dest.join(&name)).is_err() {
@@ -193,6 +310,10 @@ pub fn clear(owner: &Owner, volume: &Path, folder: &Path) -> Option<usize> {
         let _ = fs::remove_file(dest.join(format!("._{name}")));
     }
     let _ = fs::remove_file(dest.join(PART));
+    if only.is_some() {
+        save_list(&owner.list(&dest), &ours).ok()?;
+        return Some(removed);
+    }
     fs::remove_file(&list).ok()?;
     // Only goes when it is empty.
     let _ = fs::remove_dir(&dest);
@@ -215,6 +336,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
         job.folder_gone(&target);
         return false;
     }
+    bring_back(&dest);
     let present = present(&dest);
     let list = job.owner.list(&dest);
     let mut ours = load_list(&job.owner.list_to_read(&dest)).unwrap_or_default();
@@ -429,7 +551,7 @@ mod tests {
         for _ in 0..2 {
             assert!(w.sync(&[a.clone(), b.clone()], true, "Calm"));
         }
-        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm"), None), Some(0));
         assert!(w.has("a.m4a") && w.has("left.m4a"));
         assert_eq!(fs::read_to_string(disk.join("Calm/b.m4a")).unwrap(), "bb");
     }
@@ -456,18 +578,18 @@ mod tests {
         w.put("disk/Calm/b.m4a", "replaced by hand");
         let disk = w.dir.path().join("disk");
         assert_eq!(filled(&w.owner, &disk, Path::new("Calm")), Some((2, 1)));
-        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(1));
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm"), None), Some(1));
         assert!(!w.has("a.m4a") && w.has("b.m4a") && w.has("mine.mp3"));
         // A second time there is no list, so nothing is ours.
-        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), Some(0));
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm"), None), Some(0));
         assert!(w.has("b.m4a") && w.has("mine.mp3"));
         assert!(w.sync(&[a], true, "New"));
-        assert_eq!(clear(&w.owner, &disk, Path::new("New")), Some(1));
+        assert_eq!(clear(&w.owner, &disk, Path::new("New"), None), Some(1));
         assert!(!disk.join("New").exists());
         w.put("disk/Calm/.offsync-one.json", "{broken");
-        assert_eq!(clear(&w.owner, &disk, Path::new("Calm")), None);
+        assert_eq!(clear(&w.owner, &disk, Path::new("Calm"), None), None);
         std::os::unix::fs::symlink(w.dir.path().join("rip"), disk.join("Link")).unwrap();
-        assert_eq!(clear(&w.owner, &disk, Path::new("Link")), None);
+        assert_eq!(clear(&w.owner, &disk, Path::new("Link"), None), None);
     }
 
     #[test]
@@ -490,5 +612,38 @@ mod tests {
             r#"{"../../rip/a.m4a":{"source":1,"bitrate":0,"size":1}}"#,
         );
         assert!(load_list(&list).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_was_left_aside_halfway_comes_back() {
+        let w = World::new();
+        w.put("disk/Calm/a.mp3", "new");
+        fs::create_dir(w.dir.path().join("disk/Calm").join(ASIDE)).unwrap();
+        w.put(&format!("disk/Calm/{ASIDE}/a.mp3"), "old");
+        w.put(&format!("disk/Calm/{ASIDE}/b.mp3"), "b");
+        bring_back(&w.dir.path().join("disk/Calm"));
+        assert!(w.has("a.mp3") && w.has("b.mp3"));
+        // Nothing is replaced: what cannot go back stays where it is.
+        assert!(w.dir.path().join("disk/Calm").join(ASIDE).join("a.mp3").exists());
+    }
+
+    #[test]
+    fn what_was_left_aside_goes_too_when_the_folder_is_cleared() {
+        let w = World::new();
+        let (disk, folder) = (w.dir.path().join("disk"), Path::new("Calm"));
+        let made = Made { source: 1, bitrate: 0, size: 3 };
+        save_list(&w.owner.list(&disk.join(folder)), &Ours::from([("a.mp3".into(), made)]))
+            .unwrap();
+        fs::create_dir(disk.join(folder).join(ASIDE)).unwrap();
+        w.put(&format!("disk/Calm/{ASIDE}/a.mp3"), "old");
+        assert_eq!(clear(&w.owner, &disk, folder, None), Some(1));
+        assert!(!disk.join(folder).exists());
+    }
+
+    #[test]
+    fn the_newest_day_goes_first_and_no_day_last() {
+        let mut names = ["Zero", "2030-01-02 B", "é", "2030-01-10 A", "2030"];
+        names.sort_by(|a, b| newest_first(a, b));
+        assert_eq!(names[..2], ["2030-01-10 A", "2030-01-02 B"]);
     }
 }

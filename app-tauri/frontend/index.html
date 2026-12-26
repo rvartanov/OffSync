@@ -16,11 +16,9 @@
   <nav class="ds-destinations" data-t-label="nav.label">
     <a href="#playlists" data-t="nav.playlists"></a>
     <a href="#podcasts" data-t="nav.podcasts"></a>
-    <a href="#devices" data-t="nav.devices"></a>
     <a href="#queue" data-t="nav.queue"></a>
     <a href="#services" data-t="nav.services"></a>
     <a href="#settings" data-t="nav.settings"></a>
-    <a href="#log" data-t="nav.log"></a>
   </nav>
 </header>
 
@@ -67,19 +65,6 @@
     <p><button type="button" class="ds-btn ds-btn--primary" id="podcast-new" data-t="podcast.new"></button></p>
   </section>
 
-  <section id="devices" hidden>
-    <p class="ds-hint" data-t="dev.how"></p>
-    <div class="line">
-      <button type="button" class="ds-btn" id="find"></button>
-    </div>
-    <h2 class="ds-section-title" data-t="dev.paired"></h2>
-    <div id="paired" class="stack"></div>
-    <h2 class="ds-section-title" data-t="dev.disks"></h2>
-    <div id="disks" class="stack"></div>
-    <h2 class="ds-section-title" data-t="dev.watches"></h2>
-    <div id="watches" class="stack"></div>
-  </section>
-
   <section id="services" hidden>
     <p class="ds-hint" data-t="link.how"></p>
     <div id="links-mac" hidden></div>
@@ -101,6 +86,29 @@
   </section>
 
   <section id="settings" hidden>
+    <nav class="ds-tabs" id="settings-tabs" data-t-label="nav.settings">
+      <a href="#general" data-t="set.general"></a>
+      <a href="#devices" data-t="nav.devices"></a>
+      <a href="#syncing" data-t="set.auto"></a>
+      <a href="#updates" data-t="set.versions"></a>
+      <a href="#faq" data-t="faq.title"></a>
+      <a href="#log" data-t="nav.log"></a>
+    </nav>
+    <div id="general" hidden>
+    <label class="ds-field short"><span class="ds-label" data-t="set.language"></span>
+      <select class="ds-select" id="language">
+        <option value="nl" lang="nl">Nederlands</option>
+        <option value="en" lang="en">English</option>
+      </select></label>
+    <label class="ds-field short"><span class="ds-label" data-t="set.theme"></span>
+      <select class="ds-select" id="theme">
+        <option value="auto" data-t="theme.auto"></option>
+        <option value="light" data-t="theme.light"></option>
+        <option value="dark" data-t="theme.dark"></option>
+      </select></label>
+    <label class="ds-check"><input type="checkbox" id="startup" aria-describedby="startup-hint"><span data-t="set.startup"></span></label>
+    <p class="ds-hint" id="startup-hint" data-t="set.startup_hint"></p>
+    <p><button type="button" class="ds-btn" id="quit" data-t="tray.quit"></button></p>
     <h2 class="ds-section-title" data-t="set.folder"></h2>
     <form id="base-form" class="line">
       <label class="ds-field grow"><span class="ds-label" data-t="set.folder_field"></span>
@@ -108,7 +116,23 @@
       <button type="button" class="ds-btn" id="base-browse" data-t="act.browse"></button>
       <button type="submit" class="ds-btn" data-t="act.save"></button>
     </form>
-    <h2 class="ds-section-title" data-t="set.auto"></h2>
+    <h2 class="ds-section-title" data-t="set.chrome_title"></h2>
+    <p class="ds-hint" id="chrome-hint" data-t="set.chrome_hint"></p>
+    <button type="button" class="ds-btn" id="chrome" aria-describedby="chrome-hint" data-t="set.chrome"></button>
+    </div>
+    <div id="devices" hidden>
+    <p class="ds-hint" data-t="dev.how"></p>
+    <div class="line">
+      <button type="button" class="ds-btn" id="find"></button>
+    </div>
+    <h2 class="ds-section-title" data-t="dev.paired"></h2>
+    <div id="paired" class="stack"></div>
+    <h2 class="ds-section-title" data-t="dev.disks"></h2>
+    <div id="disks" class="stack"></div>
+    <h2 class="ds-section-title" data-t="dev.watches"></h2>
+    <div id="watches" class="stack"></div>
+    </div>
+    <div id="syncing" hidden>
     <label class="ds-check"><input type="checkbox" id="live"><span data-t="set.live"></span></label>
     <label class="ds-field short"><span class="ds-label" data-t="set.every"></span>
       <select class="ds-select" id="look_every" aria-describedby="look_every-hint"></select></label>
@@ -118,18 +142,8 @@
     <label class="ds-field short"><span class="ds-label" data-t="set.downloads"></span>
       <select class="ds-select" id="downloads" aria-describedby="downloads-hint"></select></label>
     <p class="ds-hint" id="downloads-hint" data-t="set.downloads_hint"></p>
-    <label class="ds-check"><input type="checkbox" id="startup" aria-describedby="startup-hint"><span data-t="set.startup"></span></label>
-    <p class="ds-hint" id="startup-hint" data-t="set.startup_hint"></p>
-    <p><button type="button" class="ds-btn" id="quit" data-t="tray.quit"></button></p>
-    <label class="ds-field short"><span class="ds-label" data-t="set.language"></span>
-      <select class="ds-select" id="language">
-        <option value="nl" lang="nl">Nederlands</option>
-        <option value="en" lang="en">English</option>
-      </select></label>
-    <h2 class="ds-section-title" data-t="set.chrome_title"></h2>
-    <p class="ds-hint" id="chrome-hint" data-t="set.chrome_hint"></p>
-    <button type="button" class="ds-btn" id="chrome" aria-describedby="chrome-hint" data-t="set.chrome"></button>
-    <h2 class="ds-section-title" data-t="set.versions"></h2>
+    </div>
+    <div id="updates" hidden>
     <ul id="versions" class="plain"></ul>
     <div class="line">
       <button type="button" class="ds-btn" id="check"></button>
@@ -137,8 +151,8 @@
     </div>
     <div id="update-note" class="gap" role="status"></div>
     <label class="ds-check"><input type="checkbox" id="check_updates"><span data-t="set.check_updates"></span></label>
-    <h2 class="ds-section-title" data-t="faq.title"></h2>
-    <div id="faq">
+    </div>
+    <div id="faq" hidden>
       <details>
         <summary data-t="faq.keychain"></summary>
         <p data-t="faq.keychain_a"></p>
@@ -183,6 +197,9 @@
         <p data-t="faq.garmin_a"></p>
       </details>
     </div>
+    <div id="log" hidden>
+      <pre class="ds-pre" id="log-text" tabindex="0" role="region" data-t-label="nav.log"></pre>
+    </div>
   </section>
 
   <section id="queue" hidden>
@@ -191,10 +208,6 @@
     <div class="storage__list" id="queue-download"></div>
     <h2 class="ds-section-title" data-t="queue.sync"></h2>
     <div class="storage__list" id="queue-sync"></div>
-  </section>
-
-  <section id="log" hidden>
-    <pre class="ds-pre" id="log-text" tabindex="0" role="region" data-t-label="nav.log"></pre>
   </section>
 </main>
 

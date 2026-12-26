@@ -35,7 +35,7 @@ function core() {
   w.calls = [];
   const rule = (id, name, device) => ({ name, id, device, folder: name, rip_dir: name, source_dir: '', enabled: true });
   w.cfg = {
-    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, look_every: 5, check_updates: true, language: 'nl', live: true,
+    version: 2, revision: 0, rip_base: '~/Music/OffSync', paused: false, prune_rip: false, downloads: 5, look_every: 5, check_updates: true, language: 'nl', theme: 'auto', live: true,
     devices: [
       { kind: 'mass', name: 'PLAYER', uuid: 'U-1', serial: '', enabled: true, bitrate: 192, only_new: false, auto_sync: true, auto_eject: true },
       { kind: 'mtp', name: 'Garmin Example', uuid: '', serial: '1', enabled: true, bitrate: 192, only_new: false, auto_sync: false, auto_eject: false },
@@ -594,7 +594,7 @@ test('another bitrate asks what to do with the music that is there', async () =>
 
 test('the bottom of the page shows only what is connected, the devices tab the rest too', async () => {
   const page = await open();
-  for (const view of ['playlists', 'queue', 'services', 'settings', 'log']) {
+  for (const view of ['playlists', 'queue', 'services', 'settings', 'syncing', 'updates', 'faq', 'log']) {
     await go(page, view);
     await page.locator('#storage').getByText('3 GB gebruikt, 1 GB vrij').waitFor();
     assert.equal(await page.locator('#storage').getByText('Garmin Example').count(), 0);
@@ -653,7 +653,7 @@ test('the first page speaks of the keychain only while it waits, and the setting
   await waits.waitFor({ state: 'hidden' });
   const question = page.getByText('Waarom vraagt OffSync om de sleutelhanger?');
   assert.equal(await question.isVisible(), false);
-  await go(page, 'settings');
+  await go(page, 'faq');
   const why = page.getByText('OffSync bewaart je login bij YouTube');
   assert.equal(await why.isVisible(), false);
   await question.click();
@@ -807,7 +807,7 @@ test('two quick changes and one of the core are all kept', async () => {
 
 test('a look for updates comes first, and the user decides about the update', async () => {
   const page = await open();
-  await go(page, 'settings');
+  await go(page, 'updates');
   const check = page.getByRole('button', { name: 'Controleren op updates' });
   const update = page.locator('#update');
   assert.equal(await update.isVisible(), false);
@@ -832,9 +832,36 @@ test('a look for updates comes first, and the user decides about the update', as
   await page.close();
 });
 
+test('the settings have tabs, and a theme is a choice', async () => {
+  const page = await open();
+  const nav = page.locator('.ds-destinations');
+  assert.deepEqual(await nav.locator('a').allTextContents(), ['Playlists', 'Podcasts', 'Wachtrij', 'SongShift', 'Instellingen']);
+  await nav.getByRole('link', { name: 'Instellingen' }).click();
+  const tabs = page.locator('#settings-tabs');
+  assert.deepEqual(await tabs.locator('a').allTextContents(), ['Algemeen', 'Apparaten', 'Syncen', 'Updates', 'Veelgestelde vragen', 'Logboek']);
+  await page.locator('#general').waitFor();
+  assert.equal(await tabs.locator('[aria-current]').textContent(), 'Algemeen');
+  if (process.env.SHOT_SET) await page.screenshot({ path: `${process.env.SHOT_SET}-1.png` });
+  const theme = page.getByRole('combobox', { name: 'Thema' });
+  const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const light = await ground();
+  await theme.selectOption({ label: 'Donker' });
+  await page.waitForFunction(() => window.cfg.theme === 'dark' && document.documentElement.dataset.theme === 'dark');
+  assert.notEqual(await ground(), light);
+  await theme.selectOption({ label: 'Zoals het systeem' });
+  await page.waitForFunction(() => !document.documentElement.dataset.theme);
+  await tabs.getByRole('link', { name: 'Apparaten' }).click();
+  await page.locator('#devices').waitFor();
+  assert.equal(await page.locator('#general').isVisible(), false);
+  assert.equal(await nav.locator('[aria-current]').textContent(), 'Instellingen');
+  if (process.env.SHOT_SET) await page.screenshot({ path: `${process.env.SHOT_SET}-2.png` });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('how often OffSync looks is a choice, five minutes at first', async () => {
   const page = await open();
-  await go(page, 'settings');
+  await go(page, 'syncing');
   const choice = page.getByRole('combobox', { name: 'Kijken of er iets nieuws is' });
   assert.equal(await choice.inputValue(), '5');
   await choice.selectOption({ label: 'elk uur' });
@@ -875,7 +902,7 @@ test('the queue shows what is busy and what waits, music and podcasts apart', as
 
 test('the number of downloads at once is a choice, with a warning', async () => {
   const page = await open();
-  await go(page, 'settings');
+  await go(page, 'syncing');
   const choice = page.getByRole('combobox', { name: 'Downloads tegelijk' });
   assert.equal(await choice.inputValue(), '5');
   assert.equal(await page.getByText('YouTube kan je dan tijdelijk afremmen of blokkeren').isVisible(), true);
@@ -1035,7 +1062,7 @@ test('a pause from the icon shows in the window', async () => {
 
 test('when saving fails the switch goes back and says so', async () => {
   const page = await open();
-  await go(page, 'settings');
+  await go(page, 'syncing');
   await page.evaluate(() => { window.refuse = true; });
   await page.locator('#paused').click();
   await page.getByRole('alert').getByText('Opslaan is niet gelukt.').waitFor();
@@ -1071,7 +1098,7 @@ const dialogs = ['folder', 'rule', 'remove', 'rate', 'eject', 'background', 'lin
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
-    for (const view of ['playlists', 'devices', 'queue', 'services', 'settings', 'log', ...dialogs]) {
+    for (const view of ['playlists', 'devices', 'queue', 'services', 'settings', 'syncing', 'updates', 'faq', 'log', ...dialogs]) {
       if (view === 'folder') {
         await go(page, 'settings');
         await page.getByRole('button', { name: 'Bladeren…', exact: true }).click();
