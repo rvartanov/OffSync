@@ -65,6 +65,8 @@
   "update.there": "Er is een nieuwe versie van OffSync: {version}.",
   "update.there_downloader": "Er is een nieuwe versie van de downloader: {version}.",
   "update.none": "Je hebt de nieuwste versies.",
+  "changes.now": "Wat is er nieuw in OffSync {version}",
+  "changes.new": "Wat er nieuw is in versie {version}",
   "set.check": "Controleren op updates",
   "set.checking": "Controleren…",
   "set.check_updates": "Elke dag zelf controleren op nieuwe versies",

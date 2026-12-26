@@ -923,16 +923,34 @@ async function renderVersions() {
   if (own) $('to-source').textContent = `OffSync ${own.version}`;
 }
 
+let changes = [];
+const changeList = (one) => el('ul', {}, ...one[cfg.language].map((line) => el('li', { textContent: line })));
+/** What is new in the version that runs, and in the ones before it. */
+function renderChanges() {
+  const [now, ...before] = changes;
+  $('changes').hidden = !now;
+  if (!now) return;
+  $('changes').firstChild.textContent = t('changes.now', { version: now.version });
+  $('changes').lastChild.replaceChildren(changeList(now),
+    ...before.flatMap((one) => [el('h2', { className: 'ds-section-title', textContent: `${one.version} (${one.date})` }), changeList(one)]));
+}
+
 const freshText = ({ offsync, downloader }) => [offsync && t('update.there', { version: offsync }),
   downloader && t('update.there_downloader', { version: downloader })].filter(Boolean).join(' ');
 /** On every page: there is a new version, and the button to take it. */
 function renderFresh() {
   const text = !updating && status ? freshText(status.fresh) : '';
   $('update').hidden = !text;
-  if ($('fresh').dataset.text === text + cfg.language) return;
-  $('fresh').dataset.text = text + cfg.language;
+  const key = text && JSON.stringify([cfg.language, status.fresh]);
+  if ($('fresh').dataset.text === key) return;
+  $('fresh').dataset.text = key;
   tell($('fresh'), 'info', text);
   if (text) $('fresh').lastChild.append(button(t('set.update'), runUpdate));
+  const { offsync, changes: news } = text ? status.fresh : {};
+  $('changes-new').hidden = !offsync || !news[cfg.language].length;
+  if ($('changes-new').hidden) return;
+  $('changes-new').firstChild.textContent = t('changes.new', { version: offsync });
+  $('changes-new').lastChild.replaceChildren(changeList(news));
 }
 
 /** Songs and episodes come in beside each other, with one button. */
@@ -994,6 +1012,7 @@ function renderAll() {
   renderStorage();
   renderRemote();
   renderLinks();
+  renderChanges();
 }
 
 const toggle = (name) => async () => {
@@ -1117,7 +1136,8 @@ window.onhashchange = () => { showView(); $('main').focus(); window.scrollTo(0, 
 async function init() {
   icons = await import('./ds/icons.js');
   const read = async (lang) => { texts[lang] = await (await fetch(`i18n/${lang}.json`)).json(); };
-  await Promise.all([read('nl'), read('en')]);
+  const readChanges = async () => { changes = await (await fetch('changes.json')).json(); };
+  await Promise.all([read('nl'), read('en'), readChanges()]);
   cfg = await invoke('get_config');
   renderAll();
   await refresh();

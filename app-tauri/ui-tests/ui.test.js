@@ -53,7 +53,7 @@ function core() {
   w.state = {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
     download: { ...idle }, podcast: { ...idle }, sync: { ...idle },
-    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [], fresh: { offsync: null, downloader: null, known: false },
+    log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [], fresh: { offsync: null, changes: { nl: [], en: [] }, downloader: null, known: false },
     paired: [{ connected: true, stand: 'behind', room: { free: 1e9, total: 4e9 } }, { connected: false, stand: 'done', room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
@@ -115,8 +115,8 @@ function core() {
     open_episode: () => null,
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
-    check_update: () => { w.state.fresh = w.found || { offsync: null, downloader: null, known: true }; return w.state.fresh; },
-    update: () => { w.state.fresh = { offsync: null, downloader: null, known: true }; return ['made up']; }, pick_folder: () => null,
+    check_update: () => { w.state.fresh = w.found || { offsync: null, changes: { nl: [], en: [] }, downloader: null, known: true }; return w.state.fresh; },
+    update: () => { w.state.fresh = { offsync: null, changes: { nl: [], en: [] }, downloader: null, known: true }; return ['made up']; }, pick_folder: () => null,
   };
   w.__TAURI__ = { core: { invoke: async (name, args) => {
     w.calls.push([name, args]);
@@ -815,10 +815,16 @@ test('a look for updates comes first, and the user decides about the update', as
   assert.equal(await update.isVisible(), false);
   await check.click();
   await page.getByText('Je hebt de nieuwste versies.').waitFor();
-  await page.evaluate(() => { window.found = { offsync: '9.9.9', downloader: '2030.01.01', known: true }; });
+  await page.evaluate(() => { window.found = { offsync: '9.9.9', changes: { nl: ['<b>Snel</b>'], en: ['Fast'] }, downloader: '2030.01.01', known: true }; });
   await check.click();
   await update.waitFor();
   assert.equal(await page.evaluate(() => window.calls.some((c) => c[0] === 'update')), false);
+  const news9 = page.locator('#changes-new');
+  await news9.getByText('Wat er nieuw is in versie 9.9.9').click();
+  await news9.getByText('<b>Snel</b>').waitFor();
+  // It stays open while the page renews itself.
+  await page.evaluate(() => refresh());
+  assert.equal(await news9.getByRole('listitem').isVisible(), true);
   // Found by itself, it shows on the first page as well.
   await go(page, 'playlists');
   const news = page.locator('#fresh');
@@ -830,6 +836,27 @@ test('a look for updates comes first, and the user decides about the update', as
   await news.waitFor({ state: 'hidden' });
   assert.equal(await update.isVisible(), false);
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c[0] === 'update').length), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('each version says what is new, in the language of the page', async () => {
+  const page = await open();
+  await go(page, 'updates');
+  const [now, before] = JSON.parse(fs.readFileSync(path.join(ROOT, 'changes.json')));
+  const field = page.locator('#changes');
+  assert.equal(await field.getByText(now.nl[0], { exact: true }).isVisible(), false);
+  await field.getByText(`Wat is er nieuw in OffSync ${now.version}`).click();
+  await field.getByText(now.nl[0], { exact: true }).waitFor();
+  await field.getByRole('heading', { name: before.version }).waitFor();
+  assert.equal(await page.locator('#changes-new').isVisible(), false);
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#updates'); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  if (process.env.SHOT_NEW) await page.screenshot({ path: process.env.SHOT_NEW });
+  await go(page, 'general');
+  await page.getByRole('combobox', { name: 'Taal' }).selectOption('en');
+  await go(page, 'updates');
+  await field.getByText(now.en[0], { exact: true }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });

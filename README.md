@@ -205,6 +205,7 @@ deno and ffmpeg and the source of libusb and libmtp, each at the exact version a
 
 Once a day OffSync looks whether there is a new version, and says so at the top of the page. You can switch that
 off in Settings, Updates, and "Check for updates" there looks at once. Nothing is installed until you choose "Update".
+What is new in a version folds out there too, for the one you have and for the one you can get.
 
 "Update" renews everything. The downloader (yt-dlp) goes by itself, because YouTube changes
 often. On a Mac a newer OffSync is downloaded and checked, takes the place of this one once nothing
