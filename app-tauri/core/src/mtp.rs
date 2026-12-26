@@ -223,9 +223,21 @@ pub fn filled(env: &Env, serial: &str, folder: &str) -> Option<(u64, u32)> {
     Some((ours.values().map(|m| m.size).sum(), songs as u32))
 }
 
-/// Remove what OffSync put in this folder and its playlist file, and nothing else. Returns how many
-/// songs went. The empty folder stays.
-pub fn clear(env: &Env, watch: &Watch, folder: &str) -> Result<usize, Msg> {
+/// Name and size of the songs that OffSync put in a folder.
+pub fn there(env: &Env, serial: &str, folder: &str) -> Option<Vec<(String, u64)>> {
+    let ours = load_list(&list_file(env, serial, folder))?;
+    let songs = ours.into_iter().filter(|(name, m)| is_audio_name(name) && m.size > 0);
+    Some(songs.map(|(name, m)| (name, m.size)).collect())
+}
+
+/// Remove what OffSync put in this folder and its playlist file, and nothing else; with `only`, just
+/// these songs. Returns how many songs went. The empty folder stays.
+pub fn clear(
+    env: &Env,
+    watch: &Watch,
+    folder: &str,
+    only: Option<&[String]>,
+) -> Result<usize, Msg> {
     let tools = tools(env).ok_or_else(|| Msg::new("watch.no_tools"))?;
     let list = list_file(env, &watch.serial, folder);
     let content = Content::read(&tools, watch, folder)?;
@@ -240,10 +252,13 @@ pub fn clear(env: &Env, watch: &Watch, folder: &str) -> Result<usize, Msg> {
         let same = crate::files::same_name_key(&f.name);
         let own_song = Some(f.parent) == content.target
             && is_audio_name(&f.name)
+            && only
+                .is_none_or(|names| names.iter().any(|n| crate::files::same_name_key(n) == same))
             && ours.iter().any(|(n, m)| {
                 crate::files::same_name_key(n) == same && m.size > 0 && m.size == f.size
             });
-        let own_list = f.parent == content.music
+        let own_list = only.is_none()
+            && f.parent == content.music
             && f.name.eq_ignore_ascii_case(&name)
             && ours.contains_key(&name)
             && Some(f.size) == sent;
@@ -256,6 +271,10 @@ pub fn clear(env: &Env, watch: &Watch, folder: &str) -> Result<usize, Msg> {
         }
         removed += usize::from(own_song);
         forget(&mut ours, &f.name);
+    }
+    if only.is_some() {
+        save_list(&list, &ours).map_err(|_| Msg::new("rule.not_cleared"))?;
+        return Ok(removed);
     }
     let _ = fs::remove_file(last);
     fs::remove_file(&list).map_err(|_| Msg::new("rule.not_cleared"))?;
@@ -625,11 +644,11 @@ mod tests {
         w.put(50, 3, "mine.mp3", 7);
         w.put(51, 5, "a.m4a", 5);
         assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
-        assert!(clear(&w.env, &watch("OTHER"), "Calm").is_err());
+        assert!(clear(&w.env, &watch("OTHER"), "Calm", None).is_err());
         assert_eq!(w.content().len(), 5);
-        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm"), Ok(2));
+        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm", None), Ok(2));
         assert_eq!(w.content(), list(&[(3, "mine.mp3"), (5, "a.m4a")]));
-        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm"), Ok(0));
+        assert_eq!(clear(&w.env, &watch("000EXAMPLE"), "Calm", None), Ok(0));
     }
 
     #[test]

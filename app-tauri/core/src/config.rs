@@ -21,6 +21,8 @@ const FOLDER: &str = "folder:";
 
 /// The id of a rule for a podcast begins with this.
 pub const FEED: &str = "feed:";
+/// On a device all podcasts are in this one folder.
+const PODCASTS: &str = "Podcasts";
 
 /// Keep one playlist the same on this computer and, when one was chosen, on a device. Or keep a
 /// folder of the user the same on a device, or the newest episodes of a podcast.
@@ -291,11 +293,25 @@ impl Config {
             let rule = self.playlists[i].clone();
             let others = || self.playlists.iter().enumerate().filter(|(n, _)| *n != i).map(|x| x.1);
             let mut named = rule.clone();
-            if rule.folder.trim().is_empty() && !rule.device.is_empty() {
+            if rule.is_podcast() && !rule.device.is_empty() {
                 let taken = |name: &str| {
                     others().any(|o| {
-                        o.device == rule.device && same_name_key(&o.folder) == same_name_key(name)
+                        !o.is_podcast()
+                            && o.device == rule.device
+                            && same_name_key(&o.folder) == same_name_key(name)
                     })
+                };
+                let before = own(&rule.device, FEED).filter(|name| !taken(name));
+                named.folder = before.unwrap_or_else(|| {
+                    free_name(PODCASTS, |name| used(&rule.device, name, FEED) || taken(name))
+                });
+            } else if rule.folder.trim().is_empty() && !rule.device.is_empty() {
+                let taken = |name: &str| {
+                    same_name_key(name) == same_name_key(PODCASTS)
+                        || others().any(|o| {
+                            o.device == rule.device
+                                && same_name_key(&o.folder) == same_name_key(name)
+                        })
                 };
                 let before = own(&rule.device, &rule.id).filter(|name| !taken(name));
                 named.folder = before.unwrap_or_else(|| {

@@ -442,7 +442,7 @@ impl State {
         let mut s = self.lock();
         s.synced.retain(|key, _| !devices.contains(key));
         // About to be written to, so what was said about its cable no longer holds.
-        s.leaving.retain(|key, _| !devices.contains(key));
+        s.leaving.retain(|key, (stand, _)| *stand == Stand::Ejecting || !devices.contains(key));
         s.looked.clear();
         s.new = false;
         s.sync.devices = Some(devices);
@@ -564,6 +564,18 @@ impl State {
             None => s.broken.remove(&key),
         };
         before != why
+    }
+
+    /// What holds for one rule on this device holds for these others too.
+    pub fn share_broken<'a>(
+        &self,
+        playlist: &str,
+        others: impl Iterator<Item = &'a str>,
+        device: &str,
+    ) {
+        let key = (playlist.to_string(), device.to_string());
+        let why = self.lock().broken.get(&key).cloned();
+        others.for_each(|other| _ = self.set_broken(other, device, why.clone()));
     }
 
     /// The key of the message that says why.

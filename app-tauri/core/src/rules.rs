@@ -8,7 +8,7 @@ use crate::known::{Known, Room};
 use crate::library::Index;
 use crate::rip::parts_beside;
 use crate::state::{Running, State, Task};
-use crate::sync::{connected, device_folder, sync_part, At, Target};
+use crate::sync::{connected, device_folder, known_as, sync_part, At, Target};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::{local, mtp, usb};
@@ -146,8 +146,13 @@ impl Rules<'_> {
         let on_devices = cfg.devices.iter().map(|device| {
             let key = device.key();
             let of = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
-            let there =
-                |r: &Rule| self.known.filled(&key, &device_folder(device, r)?.to_string_lossy());
+            let there = |r: &Rule| {
+                let folder = device_folder(device, r)?;
+                let known = self.known.filled(&key, &known_as(r, &folder.to_string_lossy()));
+                // A podcast that an earlier version gave its own folder.
+                let older = || self.known.filled(&key, &self.known.folder_of(&key, &r.id)?);
+                known.or_else(|| older().filter(|_| r.is_podcast()))
+            };
             let filled = of.clone().filter_map(there).map(|f| f.bytes).sum();
             let songs = of.clone().filter_map(|r| {
                 let all = self.count(cfg, r, counts).1;
@@ -174,12 +179,20 @@ impl Rules<'_> {
         let owner = self.known.owner();
         for rule in cfg.playlists.iter().filter(|r| r.device == key) {
             let Some(folder) = device_folder(device, rule) else { continue };
-            let filled = usb::filled(&owner, &volume.path, &folder).unwrap_or_default();
+            let shown = known_as(rule, &folder.to_string_lossy());
+            let filled = if rule.is_podcast() {
+                let names = self.known.filled(&key, &shown).unwrap_or_default().names;
+                let there = usb::there(&owner, &volume.path, &folder).unwrap_or_default();
+                let mine = there.iter().filter(|f| names.contains(&f.0));
+                mine.fold((0, 0), |(bytes, songs), f| (bytes + f.1, songs + 1))
+            } else {
+                usb::filled(&owner, &volume.path, &folder).unwrap_or_default()
+            };
             // Taken off meanwhile: then nothing says that the music is gone.
             if !volume.path.is_dir() {
                 return;
             }
-            self.known.resize(&key, &folder.to_string_lossy(), filled);
+            self.known.resize(&key, &shown, filled);
         }
     }
 
@@ -321,6 +334,9 @@ impl Rules<'_> {
         let folder = device_folder(&target.device, rule)
             .ok_or_else(|| Msg::new("sync.bad_folder").with("name", &rule.name))?;
         let shown = folder.to_string_lossy();
+        if rule.is_podcast() {
+            return self.clear_podcast(&target, rule, &folder);
+        }
         // Older settings could give two playlists the same folder.
         let shared = cfg.playlists.iter().filter(|r| r.device == rule.device).any(|r| {
             device_folder(&target.device, r)
@@ -330,11 +346,44 @@ impl Rules<'_> {
             return Err(Msg::new("rule.shared"));
         }
         let removed = match &target.at {
-            At::Disk(volume) => usb::clear(&self.known.owner(), &target.disk(volume)?, &folder)
-                .ok_or_else(|| Msg::new("rule.not_cleared"))?,
-            At::Watch(watch) => mtp::clear(self.env, watch, &shown)?,
+            At::Disk(volume) => {
+                usb::clear(&self.known.owner(), &target.disk(volume)?, &folder, None)
+                    .ok_or_else(|| Msg::new("rule.not_cleared"))?
+            }
+            At::Watch(watch) => mtp::clear(self.env, watch, &shown, None)?,
         };
         self.known.forget(&rule.device, &shown);
+        self.say_cleared(target.device.shown(), removed);
+        Ok(())
+    }
+
+    /// The episodes of one podcast. Those of the others stay in the folder that they share.
+    fn clear_podcast(&self, target: &Target, rule: &Rule, folder: &Path) -> Result<(), Msg> {
+        let key = &rule.device;
+        let shown = folder.to_string_lossy();
+        let clear = |folder: &Path, only: Option<&[String]>| match &target.at {
+            At::Disk(volume) => {
+                usb::clear(&self.known.owner(), &target.disk(volume)?, folder, only)
+                    .ok_or_else(|| Msg::new("rule.not_cleared"))
+            }
+            At::Watch(watch) => mtp::clear(self.env, watch, &folder.to_string_lossy(), only),
+        };
+        let mut removed = 0;
+        let shows = self.known.shows(key, &shown);
+        let (mine, others): (Vec<_>, Vec<_>) = shows.iter().partition(|f| f.playlist == rule.id);
+        if let Some(mine) = mine.first() {
+            let last = others.iter().all(|f| f.names.is_empty());
+            removed += clear(folder, (!last).then_some(&mine.names[..]))?;
+            self.known.forget(key, &known_as(rule, &shown));
+            if last {
+                self.known.forget(key, &shown);
+            }
+        }
+        // The folder of its own that an earlier version gave it.
+        if let Some(older) = self.known.folder_of(key, &rule.id) {
+            removed += clear(Path::new(&older), None)?;
+            self.known.forget(key, &older);
+        }
         self.say_cleared(target.device.shown(), removed);
         Ok(())
     }

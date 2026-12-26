@@ -1,10 +1,10 @@
 //! Bring the players up to date with the playlists.
 
-use crate::config::{Config, Device, Rule, Store};
+use crate::config::{Config, Device, Rule, Store, FEED};
 use crate::device::{eject, find_volume, is_paired_watch, may_write, volumes, Volume};
 use crate::files::{audio_files, relative_folder, same_name_key, sanitize};
 use crate::i18n::Msg;
-use crate::known::Known;
+use crate::known::{show, Known};
 use crate::library::{in_order, match_existing, Index};
 use crate::local;
 use crate::mirror::{May, Wanted};
@@ -99,23 +99,26 @@ pub fn device_folder(device: &Device, rule: &Rule) -> Option<PathBuf> {
 
 /// What a sync works on for this rule.
 pub fn sync_part(rule: &Rule) -> String {
-    format!("{}\n{}", rule.device, rule.id)
+    // All podcasts of a device go together.
+    let id = if rule.is_podcast() { FEED } else { &rule.id };
+    format!("{}\n{id}", rule.device)
 }
 
-/// A device has a row of podcasts and a row of music, and one hand that writes: each in turn, so
-/// that a few episodes do not wait for a thousand songs.
-fn turns<'a>(rules: impl Iterator<Item = &'a Rule>) -> Vec<&'a Rule> {
-    let (podcasts, music): (Vec<_>, Vec<_>) = rules.partition(|r| r.is_podcast());
-    let (mut podcasts, mut music) = (podcasts.into_iter(), music.into_iter());
-    let mut all = vec![];
-    loop {
-        let before = all.len();
-        all.extend(podcasts.next());
-        all.extend(music.next());
-        if all.len() == before {
-            return all;
-        }
+/// Under which name `Known` has what a rule put in its folder on a device.
+pub fn known_as(rule: &Rule, folder: &str) -> String {
+    if rule.is_podcast() {
+        show(folder, &rule.id)
+    } else {
+        folder.into()
     }
+}
+
+/// The work for a device: first its podcasts, all at once because they share a folder, and then
+/// the rest. A few episodes do not wait for a thousand songs.
+fn turns<'a>(rules: impl Iterator<Item = &'a Rule>) -> Vec<Vec<&'a Rule>> {
+    let (podcasts, music): (Vec<_>, Vec<_>) = rules.partition(|r| r.is_podcast());
+    let first = Some(podcasts).filter(|p| !p.is_empty());
+    first.into_iter().chain(music.into_iter().map(|r| vec![r])).collect()
 }
 
 impl Target {
@@ -123,6 +126,15 @@ impl Target {
     pub fn disk(&self, volume: &Volume) -> Result<PathBuf, Msg> {
         let absent = || Msg::new("sync.not_connected").with("name", self.device.shown());
         (self.check)(volume).then(|| volume.path.clone()).ok_or_else(absent)
+    }
+
+    /// Name and size of what OffSync put in a folder.
+    fn there(&self, env: &Env, owner: &Owner, folder: &Path) -> Vec<(String, u64)> {
+        let there = match &self.at {
+            At::Disk(v) => usb::there(owner, &v.path, folder),
+            At::Watch(w) => mtp::there(env, &w.serial, &folder.to_string_lossy()),
+        };
+        there.unwrap_or_default()
     }
 
     /// Size and number of what OffSync put in a folder, or nothing when it never did.
@@ -246,26 +258,32 @@ impl Sync<'_> {
             let (mut more, mut later) = (false, false);
             let mine = || cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
             let row = turns(mine());
-            for (at_rule, rule) in row.iter().enumerate() {
+            for (at_row, rules) in row.iter().enumerate() {
                 let others = targets[at + 1..].iter().flat_map(|t| {
                     let key = t.device.key();
                     turns(cfg.playlists.iter().filter(|r| r.enabled && r.device == key))
                 });
-                running.turn(rule, row[at_rule + 1..].iter().copied().chain(others));
-                more |= self.state.comes(rule);
+                let after = row[at_row + 1..].iter().cloned().chain(others);
+                running.turn(rules[0], after.map(|rules| rules[0]));
+                more |= rules.iter().any(|r| self.state.comes(r));
                 if running.cancelled() {
                     all_ok = false;
                     break;
                 }
                 // Changed or removed by the user since this sync began: then not as it was.
-                let Some(part) = running.part(&sync_part(rule)) else {
+                let Some(part) = running.part(&sync_part(rules[0])) else {
                     later = true;
                     continue;
                 };
-                if !self.wanted(rule) {
-                    continue;
-                }
-                let ok = self.rule(cfg, target, rule, &mut folders, web, running);
+                let mut rules = rules.clone();
+                rules.retain(|rule| self.wanted(rule));
+                let ok = match rules[..] {
+                    [] => continue,
+                    [rule, ..] if rule.is_podcast() => {
+                        self.podcasts(cfg, target, &rules, &mut folders, running)
+                    }
+                    [rule, ..] => self.rule(cfg, target, rule, &mut folders, web, running),
+                };
                 // Held back for a removal, which can still fail.
                 later |= part.ended();
                 all_ok &= ok || part.ended();
@@ -307,6 +325,159 @@ impl Sync<'_> {
 
     fn wanted(&self, rule: &Rule) -> bool {
         self.store.load().playlists.contains(rule)
+    }
+
+    /// The podcasts of a device, in one folder with the newest episode first. Returns false when
+    /// something could not be done.
+    fn podcasts(
+        &self,
+        cfg: &Config,
+        target: &Target,
+        rules: &[&Rule],
+        folders: &mut HashSet<String>,
+        running: &Running,
+    ) -> bool {
+        let device = &target.device;
+        let key = device.key();
+        let lead = rules[0];
+        let name = rules.iter().map(|r| &r.name[..]).collect::<Vec<_>>().join(", ");
+        let Some(folder) = device_folder(device, lead) else {
+            self.state.note(Msg::new("sync.bad_folder").with("name", &name));
+            return false;
+        };
+        let shown = folder.to_string_lossy().into_owned();
+        folders.insert(same_name_key(&shown));
+        running.progress(
+            Msg::new("sync.reading").with("name", &name).with("id", &lead.id).with("device", &key),
+        );
+        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let before = self.known.shows(&key, &shown);
+        let of = |id: &str| -> Vec<String> {
+            let mine = before.iter().filter(|f| f.playlist == id);
+            mine.flat_map(|f| f.names.clone()).collect()
+        };
+        let stem = |n: &str| n.rsplit_once('.').map_or(n, |n| n.0).to_string();
+        // What is there of a podcast that is not in this sync stays: its rule is off, or was removed
+        // while the user chose to keep the episodes.
+        let absent = before.iter().filter(|f| rules.iter().all(|r| r.id != f.playlist));
+        let mut keep: Vec<String> = absent.flat_map(|f| &f.names).map(|n| stem(n)).collect();
+        let mut all_there = true;
+        let mut each: Vec<Vec<Wanted>> = vec![];
+        for rule in rules {
+            if running.cancelled() {
+                self.state.note(Msg::new("sync.stopped"));
+                return false;
+            }
+            let music = match cfg.rule_dir(rule, &self.env.home) {
+                Some(dir) => self.episodes(&dir, rule),
+                None => {
+                    self.state.note(Msg::new("rip.bad_folder").with("name", &rule.name));
+                    Music { files: vec![], keep: vec![], certain: false }
+                }
+            };
+            if !music.certain {
+                all_there = false;
+                keep.extend(of(&rule.id).iter().map(|n| stem(n)));
+            }
+            let wanted = prepare(self.env, self.rates, &music.files, device.bitrate, plays);
+            // What cannot be made playable now stays as it is on the player.
+            let can: HashSet<&Path> = wanted.iter().map(|w| w.source.as_path()).collect();
+            let left = music.files.iter().filter(|f| !can.contains(f.as_path()));
+            keep.extend(left.filter_map(|f| Some(f.file_stem()?.to_string_lossy().into_owned())));
+            keep.extend(music.keep);
+            each.push(wanted);
+        }
+        let mut wanted = each.concat();
+        wanted.sort_by(|a, b| usb::newest_first(&a.name, &b.name));
+        let filled = self.known.filled(&key, &shown);
+        let owner = self.known.owner();
+        // As with a playlist: a folder that is new here is looked at first.
+        let own = filled.as_ref().is_some_and(|f| f.playlist == FEED);
+        if !own && target.filled(self.env, &owner, &folder).is_some() {
+            self.state.note(Msg::new("sync.first").with("name", &name));
+        }
+        rules.iter().for_each(|r| _ = self.state.set_broken(&r.id, &key, None));
+        let job = Job {
+            env: self.env,
+            state: self.state,
+            owner: &owner,
+            running,
+            rule: (&lead.id, &key),
+            name: &name,
+            wanted: &wanted,
+            keep: &keep,
+            may: May { remove: own, convert: !device.only_new },
+            filled: filled.is_some(),
+            looked: Default::default(),
+        };
+        let disk = match &target.at {
+            At::Disk(volume) => match target.disk(volume) {
+                Ok(path) => Some(path),
+                Err(why) => {
+                    self.state.note(why);
+                    return false;
+                }
+            },
+            At::Watch(_) => None,
+        };
+        let ok = match (&target.at, &disk) {
+            (At::Watch(watch), _) => mtp::mirror(&job, watch, &shown),
+            (_, Some(path)) => usb::mirror(&job, path, &folder),
+            _ => false,
+        };
+        let others = rules[1..].iter().map(|r| &r.id[..]);
+        self.state.share_broken(&lead.id, others, &key);
+        if let (Some(path), false) = (&disk, running.cancelled()) {
+            // A watch makes its own order.
+            if let Err(why) = usb::arrange(&owner, path, &folder) {
+                self.state.write(&format!("the order of the episodes: {why}"));
+            }
+        }
+        let Some(now) = target.filled(self.env, &owner, &folder) else { return false };
+        let playlist = if job.looked.get() {
+            FEED.into()
+        } else {
+            filled.map(|f| f.playlist).unwrap_or_default()
+        };
+        self.known.fill(&key, &shown, &playlist, now);
+        let there = target.there(self.env, &owner, &folder);
+        for (rule, wanted) in rules.iter().zip(&each) {
+            let before = of(&rule.id);
+            let names = wanted.iter().map(|w| &w.name).chain(&before);
+            let names: HashSet<String> = names.map(|n| same_name_key(n)).collect();
+            let mut mine = there.clone();
+            mine.retain(|(name, _)| names.contains(&same_name_key(name)));
+            self.known.fill_show(&key, &shown, &rule.id, &mine);
+            let here =
+                |w: &Wanted| mine.iter().any(|m| same_name_key(&m.0) == same_name_key(&w.name));
+            if ok && !wanted.is_empty() && wanted.iter().all(here) {
+                self.leave_older(cfg, target, rule, &shown);
+            }
+        }
+        ok && all_there
+    }
+
+    /// Earlier versions gave each podcast its own folder. It goes once its episodes are in the shared
+    /// one: only what OffSync put there, and the folder itself only when nothing else is in it.
+    fn leave_older(&self, cfg: &Config, target: &Target, rule: &Rule, shared: &str) {
+        let key = target.device.key();
+        let Some(older) = self.known.folder_of(&key, &rule.id) else { return };
+        let is_older = |f: &Path| same_name_key(&f.to_string_lossy()) == same_name_key(&older);
+        let used = same_name_key(shared) == same_name_key(&older)
+            || cfg.playlists.iter().any(|r| {
+                r.device == key && device_folder(&target.device, r).is_some_and(|f| is_older(&f))
+            });
+        let gone = used
+            || match &target.at {
+                At::Disk(volume) => target.disk(volume).is_ok_and(|path| {
+                    usb::clear(&self.known.owner(), &path, Path::new(&older), None).is_some()
+                }),
+                At::Watch(watch) => mtp::clear(self.env, watch, &older, None).is_ok(),
+            };
+        // Otherwise the next sync tries it again.
+        if gone && same_name_key(shared) != same_name_key(&older) {
+            self.known.forget(&key, &older);
+        }
     }
 
     /// One playlist to one device. Returns false when something could not be done.
@@ -353,8 +524,6 @@ impl Sync<'_> {
                     return refuse("rule.broken");
                 }
             }
-        } else if rule.is_podcast() {
-            self.episodes(&dir, rule)
         } else {
             self.music(&dir, rule, web)
         };
@@ -674,14 +843,16 @@ mod tests {
     }
 
     #[test]
-    fn podcasts_and_music_get_their_turn_one_after_the_other() {
+    fn the_podcasts_of_a_device_go_first_and_together() {
         let rule = |id: &str| Rule { id: id.into(), ..Rule::default() };
-        let all = ["PL-1", "PL-2", "folder:/x", "feed:1", "feed:2"].map(rule);
+        let all = ["PL-1", "folder:/x", "feed:1", "feed:2"].map(rule);
         let ids = |rules: &[Rule]| -> Vec<String> {
-            turns(rules.iter()).into_iter().map(|r| r.id.clone()).collect()
+            let join =
+                |rules: Vec<&Rule>| rules.iter().map(|r| &r.id[..]).collect::<Vec<_>>().join("+");
+            turns(rules.iter()).into_iter().map(join).collect()
         };
-        assert_eq!(ids(&all), ["feed:1", "PL-1", "feed:2", "PL-2", "folder:/x"]);
-        assert_eq!(ids(&all[..2]), ["PL-1", "PL-2"]);
+        assert_eq!(ids(&all), ["feed:1+feed:2", "PL-1", "folder:/x"]);
+        assert_eq!(ids(&all[..1]), ["PL-1"]);
         assert!(ids(&[]).is_empty());
     }
 
@@ -1018,5 +1189,95 @@ mod tests {
         here.retain(|p| p.is_file());
         assert_eq!(here.len(), 2);
         assert_eq!(fs::read_dir(&own).unwrap().count(), 2);
+    }
+
+    /// Two podcasts for the player with these episodes on the computer.
+    fn podcasts(w: &World, shows: &[(&str, &[&str])]) -> Config {
+        let rules = shows.iter().map(|(name, episodes)| {
+            let dir = w.dir.path().join("Music/OffSync").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let id = format!("feed:{name}");
+            let mut index = Index::load(&dir);
+            index.playlists.insert(id.clone(), episodes.iter().map(|e| e.to_string()).collect());
+            for e in *episodes {
+                fs::write(dir.join(format!("{e}.mp3")), e).unwrap();
+                index.files.insert(e.to_string(), format!("{e}.mp3"));
+            }
+            index.save(&dir).unwrap();
+            let feed = "https://example.test/feed".into();
+            Rule { id, feed, keep: 3, ..rule(name, "Podcasts") }
+        });
+        let cfg = config(rules.collect());
+        w.store.save(&cfg).unwrap();
+        cfg
+    }
+
+    /// What is in the folder, in the order of its times, so as a player plays it.
+    fn played(w: &World) -> Vec<String> {
+        let dir = w.dir.path().join("disk/Podcasts");
+        let mut files: Vec<_> = audio_files(&dir);
+        files.sort_by_key(|f| f.metadata().unwrap().modified().unwrap());
+        files.iter().map(|f| file_name(f).replace(".mp3", "")).collect()
+    }
+
+    #[test]
+    fn all_podcasts_are_in_one_folder_with_the_newest_first() {
+        let w = World::new();
+        let (a, b) = ("2030-01-01 A", "2030-01-02 B");
+        let cfg = podcasts(&w, &[("One", &[a]), ("Two", &[b])]);
+        w.to(&cfg, vec![]);
+        assert_eq!(played(&w), [b, a]);
+        fs::write(w.dir.path().join("disk/Podcasts/Mine.mp3"), "of the user").unwrap();
+        // A newer one comes first, and the one that it replaces goes.
+        let cfg = podcasts(&w, &[("One", &["2030-01-03 C"]), ("Two", &[b])]);
+        w.to(&cfg, vec![]);
+        w.to(&cfg, vec![]);
+        let now: Vec<_> = played(&w).into_iter().filter(|n| n != "Mine").collect();
+        assert_eq!(now, ["2030-01-03 C", b]);
+        assert_eq!(played(&w).len(), 3);
+        assert_eq!(w.known.filled(PLAYER, "Podcasts/feed:One").unwrap().songs, 1);
+        assert!(!w.dir.path().join("disk/Podcasts/.offsync-order").exists());
+        // A rule that went while its episodes had to stay, and one that is not downloaded yet.
+        let mut left = cfg.clone();
+        left.playlists.remove(0);
+        w.store.save(&left).unwrap();
+        w.to(&left, vec![]);
+        assert_eq!(played(&w).len(), 3);
+        fs::remove_dir_all(w.dir.path().join("Music/OffSync/Two")).unwrap();
+        w.store.save(&cfg).unwrap();
+        w.to(&cfg, vec![]);
+        assert_eq!(played(&w).len(), 3);
+    }
+
+    #[test]
+    fn episodes_leave_the_folder_of_an_earlier_version_once_they_are_in_the_shared_one() {
+        let w = World::new();
+        let a = "2030-01-01 A";
+        let mut cfg = podcasts(&w, &[("One", &[a])]);
+        let disk = w.dir.path().join("disk");
+        let older = disk.join("One");
+        fs::create_dir(&older).unwrap();
+        fs::write(older.join(format!("{a}.mp3")), a).unwrap();
+        fs::write(older.join("Mine.mp3"), "of the user").unwrap();
+        let size = a.len() as u64;
+        let made = crate::mirror::Made { source: size, bitrate: 0, size };
+        let ours = crate::mirror::Ours::from([(format!("{a}.mp3"), made)]);
+        usb::save_list(&w.known.owner().list(&older), &ours).unwrap();
+        w.known.fill(PLAYER, "One", "feed:One", (size, 1));
+        cfg.playlists[0].folder = "One".into();
+        cfg.name_folders(
+            |d, f, p| w.known.filled(d, f).is_some_and(|f| f.playlist != p),
+            |d, p| w.known.folder_of(d, p),
+        );
+        assert_eq!(cfg.playlists[0].folder, "Podcasts");
+        w.store.save(&cfg).unwrap();
+        w.to(&cfg, vec![]);
+        assert_eq!(played(&w), [a]);
+        assert_eq!(
+            audio_files(&older).iter().map(|f| file_name(f)).collect::<Vec<_>>(),
+            ["Mine.mp3"]
+        );
+        assert_eq!(w.known.folder_of(PLAYER, "feed:One"), None);
+        assert_eq!(w.known.folder_of(PLAYER, FEED), Some("Podcasts".into()));
     }
 }
