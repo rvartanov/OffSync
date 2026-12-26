@@ -1,7 +1,9 @@
 'use strict';
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['playlists', 'podcasts', 'devices', 'queue', 'services', 'settings', 'log'];
+const VIEWS = ['playlists', 'podcasts', 'queue', 'services', 'settings'];
+/** The tabs of the settings. */
+const TABS = ['general', 'devices', 'syncing', 'updates', 'faq', 'log'];
 const RATES = [128, 192, 256, 320]; // 320 is the download as it is
 
 const texts = {};
@@ -110,7 +112,8 @@ async function busy(node, label, work) {
 
 function view() {
   const wanted = location.hash.slice(1);
-  return VIEWS.includes(wanted) ? wanted : VIEWS[0];
+  if (wanted === 'settings') return TABS[0];
+  return [...VIEWS, ...TABS].includes(wanted) ? wanted : VIEWS[0];
 }
 /** A rule that does not work is worth a look from every page. */
 function markViews() {
@@ -125,13 +128,15 @@ function markViews() {
 let looked = false;
 function showView() {
   const now = view();
-  VIEWS.forEach((v) => { $(v).hidden = v !== now; });
-  document.querySelectorAll('.ds-destinations a').forEach((a) => {
-    if (a.hash === `#${now}`) a.setAttribute('aria-current', 'page');
+  const page = TABS.includes(now) ? 'settings' : now;
+  VIEWS.forEach((v) => { $(v).hidden = v !== page; });
+  TABS.forEach((v) => { $(v).hidden = v !== now; });
+  document.querySelectorAll('.ds-destinations a, #settings-tabs a').forEach((a) => {
+    if ([page, now].includes(a.hash.slice(1))) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  $('title').textContent = t(`nav.${now}`);
-  if (now === 'settings') renderStartup();
+  $('title').textContent = t(`nav.${page}`);
+  if (now === 'general') renderStartup();
   if (now === 'queue' && status) renderQueue();
   if (now === 'devices' && !looked) { looked = true; findDevices(); }
   renderStorage();
@@ -292,7 +297,8 @@ function renderQueue() {
     const rule = (turn) => {
       const found = cfg.playlists.find((r) => r.id === turn.id);
       const name = found ? found.name : '';
-      return turn.device ? `${name} → ${placeName(turn.device)}` : name;
+      // On a device all podcasts go together.
+      return turn.device ? `${podcast ? t('queue.podcasts') : name} → ${placeName(turn.device)}` : name;
     };
     // One hand writes to a device, so of its two rows only one is busy.
     const mine = job.running && job.rule && isPodcast(job.rule) === podcast;
@@ -890,6 +896,9 @@ const SWITCHES = ['live', 'paused', 'prune_rip', 'check_updates'];
 function renderSettings() {
   if (document.activeElement !== $('base')) $('base').value = cfg.rip_base;
   $('language').value = cfg.language;
+  $('theme').value = cfg.theme;
+  if (['light', 'dark'].includes(cfg.theme)) document.documentElement.dataset.theme = cfg.theme;
+  else delete document.documentElement.dataset.theme;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
   $('downloads').value = Math.min(10, Math.max(1, cfg.downloads));
   const every = Math.max(5, cfg.look_every);
@@ -1053,7 +1062,7 @@ let updating = false;
 async function runUpdate() {
   if (updating) return;
   updating = true;
-  location.hash = 'settings';
+  location.hash = 'updates';
   renderFresh();
   sayUpdate([t('set.updating')]);
   $('check').disabled = true;
@@ -1084,6 +1093,7 @@ $('downloads').onchange = async () => {
 $('look_every').onchange = async () => {
   if (!await save((c) => { c.look_every = Number($('look_every').value); })) renderSettings();
 };
+$('theme').onchange = async () => { await save((c) => { c.theme = $('theme').value; }); renderSettings(); };
 $('language').onchange = async () => {
   if (await save((c) => { c.language = $('language').value; })) { renderAll(); await refresh(); }
 };

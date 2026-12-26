@@ -137,6 +137,7 @@ impl Config {
             downloads: config::Config::default().downloads,
             look_every: config::Config::default().look_every,
             language: self.language,
+            theme: config::Config::default().theme,
             live: self.daily_rip,
             check_updates: true,
             told_background: false,

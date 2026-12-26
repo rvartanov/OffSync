@@ -112,8 +112,7 @@ struct Shared {
     /// the playlist itself.
     broken: BTreeMap<(String, String), Msg>,
     synced: BTreeMap<String, Synced>,
-    /// Since the last sync began: which downloads ended, and whether there is something new.
-    looked: Vec<Task>,
+    /// Since the last sync began there is something new.
     new: bool,
     /// Songs that could not be downloaded, by playlist and song.
     missed: BTreeMap<(String, String), Missed>,
@@ -443,7 +442,6 @@ impl State {
         s.synced.retain(|key, _| !devices.contains(key));
         // About to be written to, so what was said about its cable no longer holds.
         s.leaving.retain(|key, (stand, _)| *stand == Stand::Ejecting || !devices.contains(key));
-        s.looked.clear();
         s.new = false;
         s.sync.devices = Some(devices);
     }
@@ -451,15 +449,7 @@ impl State {
     /// Can something have come in for these rules that this sync did not see?
     pub fn more_came<'a>(&self, rules: impl Iterator<Item = &'a Rule>) -> bool {
         let mut s = self.lock();
-        s.new
-            || rules
-                .filter_map(filled_by)
-                .any(|task| s.looked.contains(&task) || s.job(task).running)
-    }
-
-    /// Is a download busy that can bring something for this rule?
-    pub fn comes(&self, rule: &Rule) -> bool {
-        filled_by(rule).is_some_and(|task| self.running(task))
+        s.new || rules.filter_map(filled_by).any(|task| s.job(task).running)
     }
 
     /// A sync is done with this device. `ok`: whether everything went well; `None` when more follows.
@@ -729,7 +719,6 @@ impl Running<'_> {
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         let mut s = self.state.lock();
-        s.looked.push(self.task);
         *s.job(self.task) = Job::default();
     }
 }

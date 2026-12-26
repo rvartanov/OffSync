@@ -255,7 +255,7 @@ impl Sync<'_> {
             let mut folders = HashSet::new();
             let mut all_ok = true;
             // Songs that come in during the sync can miss it. Then the rest goes in a next one.
-            let (mut more, mut later) = (false, false);
+            let mut later = false;
             let mine = || cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
             let row = turns(mine());
             for (at_row, rules) in row.iter().enumerate() {
@@ -265,7 +265,6 @@ impl Sync<'_> {
                 });
                 let after = row[at_row + 1..].iter().cloned().chain(others);
                 running.turn(rules[0], after.map(|rules| rules[0]));
-                more |= rules.iter().any(|r| self.state.comes(r));
                 if running.cancelled() {
                     all_ok = false;
                     break;
@@ -297,7 +296,7 @@ impl Sync<'_> {
             let now = self.store.load().playlists;
             let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
             // Also what came in while the last rule was copied.
-            more |= self.state.more_came(mine());
+            let more = self.state.more_came(mine());
             later |= more || now.iter().any(new);
             // Stopped halfway: then it is not known what is missing.
             let ended = (!later && !running.cancelled()).then_some(all_ok);
@@ -819,11 +818,10 @@ mod tests {
         assert!(!came(list) && !came(&show));
         // Each kind has its own downloads.
         let podcast = w.state.start(Task::Podcast).unwrap();
-        assert!(came(&show) && !came(list) && w.state.comes(&show) && !w.state.comes(list));
+        assert!(came(&show) && !came(list) && !came(&folder));
+        // It ended and found nothing: then the device has everything.
         drop(podcast);
-        assert!(came(&show) && !came(list) && !w.state.comes(&show));
-        drop(w.state.start(Task::Download).unwrap());
-        assert!(came(list) && !came(&folder));
+        assert!(!came(&show));
         w.state.something_new();
         assert!(came(&folder));
         w.to(&cfg, vec![songs(&["One"])]);
@@ -866,7 +864,9 @@ mod tests {
                 what: &str,
                 body: serde_json::Value,
             ) -> Result<serde_json::Value, Msg> {
-                drop(self.0.start(Task::Download));
+                let download = self.0.start(Task::Download);
+                self.0.something_new();
+                drop(download);
                 self.1.ask(what, body)
             }
         }

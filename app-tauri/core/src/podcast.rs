@@ -609,6 +609,10 @@ impl Podcasts<'_> {
         if running.cancelled() {
             self.state.note(Msg::new("rip.stopped"));
         }
+        // As with songs: said before this download is over.
+        if changed {
+            self.state.something_new();
+        }
         Some(changed)
     }
 

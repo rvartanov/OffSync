@@ -180,6 +180,8 @@ pub struct Config {
     /// Minutes between two looks for something new; see `every`.
     pub look_every: u32,
     pub language: String,
+    /// `light`, `dark`, or else what the system has.
+    pub theme: String,
     /// Look for changes in the playlists and download what is new.
     pub live: bool,
     /// Look every day whether there is a new version.
@@ -203,6 +205,7 @@ impl Default for Config {
             downloads: 5,
             look_every: 5,
             language: "nl".into(),
+            theme: "auto".into(),
             live: true,
             check_updates: true,
             told_background: false,

@@ -29,7 +29,7 @@ once whether OffSync may use the keychain; enter the password of your Mac and ch
    choose "Always Allow", because with "Allow" the question comes back at each start. OffSync does
    not see that password. Does Google refuse the window? Then use Settings, "Take over the sign-in
    from Chrome".
-2. **Pair the device** (Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
+2. **Pair the device** (Settings, Devices): connect it and choose "Pair as player" or "Pair as watch". OffSync
    only writes to a paired device, recognised by its own number. On a Mac, only external and removable
    disks count, never a volume of macOS itself. Each device has its own bitrate, and
    switches for "Sync when connected" and, for a player, "Eject after the sync".
@@ -51,11 +51,13 @@ followed. You follow a podcast on YouTube as a playlist. Open "Episodes" at a po
 After that:
 
 - While OffSync is open it looks at the playlists every 5 minutes, downloads new tracks and brings
-  connected devices up to date. In Settings you choose how often, or switch it off.
+  connected devices up to date. In Settings, Syncing, you choose how often, or switch it off.
 - A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
   downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
-- Music and podcasts each have their own queue, also when they go to a device; to a device they are written in turns, in one sync.
+- Music and podcasts each have their own queue, also when they go to a device; on a device the podcasts are written first and then the music, in one sync.
+- On a device all episodes are together in one folder "Podcasts", the newest first. Episodes that an earlier version put in a
+  folder for each podcast move there with the next sync. Whether a player keeps this order depends on the player.
   "Queue" shows what is busy and what waits. When you connect a device, OffSync first begins to look for what
   is new, so that a new episode is on it before the player is ejected.
 - When a podcast has a new episode, OffSync downloads it and then deletes the oldest one, on the computer and with the
@@ -63,10 +65,10 @@ After that:
   feed cannot be read completely or is empty, nothing is deleted.
 - Every connected device says how far it is: still syncing, waiting for something new, or done. When it says "Done", everything is on
   it and you can eject it.
-- "Your own name" at a device (Devices) is the name that OffSync shows. The device itself does not change.
+- "Your own name" at a device (Settings, Devices) is the name that OffSync shows. The device itself does not change.
 - When you give a rule another playlist or take a device off it, OffSync asks what to do with the old
   files: delete them or leave them. It deletes only what it put there itself.
-- Songs download beside each other, five at once. "Downloads at once" in Settings changes that, from 1 to 10. With many
+- Songs download beside each other, five at once. "Downloads at once" in Settings, Syncing, changes that, from 1 to 10. With many
   at once YouTube can slow you down or block you for a while.
 - New downloads get the square cover of the album, the album artist, the year and the number on the album, when YouTube
   Music has them. A clip has no album, so it gets none of these. Songs
@@ -93,15 +95,15 @@ After that:
   Start OffSync once more to open the window; "Quit OffSync" is in Settings too.
 - The room on a connected device is kept up to date, also when you change something on it yourself. On a
   Mac, music that you delete in Finder keeps its room until you empty the Trash. A device that is not
-  connected shows in Devices only, with what was seen last. "Refresh" there looks again.
-- "Eject" (Devices, and at the bottom of the other pages) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
+  connected shows in Settings, Devices only, with what was seen last. "Refresh" there looks again.
+- "Eject" (Settings, Devices, and at the bottom of the other pages) lets go of a player. While a sync is busy, OffSync asks whether to go on or to stop first.
 - A Garmin watch shows its music only when its USB mode is MTP: on the watch, in Settings, System,
   sometimes under Advanced. OffSync says so when it sees a Garmin in another mode.
 - Close Garmin Express, OpenMTP and the like before you sync a watch: only one program can use it at a time.
 
 ## Between Apple Music and YouTube Music
 
-On a Mac, Services keeps a playlist of one service the same on the other. OffSync uses the Music app of
+On a Mac, the tab SongShift keeps a playlist of one service the same on the other. OffSync uses the Music app of
 the Mac for this. For songs that are not in your library, sign in to Apple Music there. On Linux this part does not work, and says so.
 
 1. **Make a rule:** choose the playlist that leads and the playlist that follows, or let OffSync make a
@@ -125,7 +127,7 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and
   the rule says why.
 - To Apple Music, the Music app can only add songs that are already in your library. With a sign-in at Apple Music
-  (under Services, in a window of Apple) OffSync also looks in everything that Apple has, in your country, and adds
+  (under SongShift, in a window of Apple) OffSync also looks in everything that Apple has, in your country, and adds
   what it finds through the website. You need a subscription, and "Sync Library" on in the Music app. The song reaches
   your Mac a little later. This is no official connection: Apple does not offer one for free and its terms may not allow it,
   so using it is your own choice. When it stops working, songs from your library still go.
@@ -193,7 +195,7 @@ deno and ffmpeg and the source of libusb and libmtp, each at the exact version a
 ## Updates
 
 Once a day OffSync looks whether there is a new version, and says so at the top of the page. You can switch that
-off in Settings, and "Check for updates" there looks at once. Nothing is installed until you choose "Update".
+off in Settings, Updates, and "Check for updates" there looks at once. Nothing is installed until you choose "Update".
 
 "Update" renews everything. The downloader (yt-dlp) goes by itself, because YouTube changes
 often. On a Mac a newer OffSync is downloaded and checked, takes the place of this one once nothing

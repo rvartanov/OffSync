@@ -602,6 +602,10 @@ impl Rip<'_> {
         if running.cancelled() {
             self.state.note(Msg::new("rip.stopped"));
         }
+        // Said before this download is over: a sync that ends now then knows that it missed something.
+        if changed {
+            self.state.something_new();
+        }
         Some(changed)
     }
 }

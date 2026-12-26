@@ -29,7 +29,7 @@ Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na e
    om je wachtwoord vragen; kies "Sta altijd toe", want met "Sta toe" komt de vraag bij elke start
    terug. OffSync krijgt dat wachtwoord niet te zien. Weigert Google het venster? Gebruik dan in
    Instellingen de knop om de login uit Chrome over te nemen.
-2. **Apparaat koppelen** (Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
+2. **Apparaat koppelen** (Instellingen, Apparaten): sluit het aan en koppel het als speler of als horloge. OffSync
    schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer. Op een Mac tellen alleen
    externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
    eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync
@@ -52,11 +52,13 @@ volgen. Een podcast op YouTube volg je als playlist. Klap "Afleveringen" bij een
 Daarna:
 
 - Zolang OffSync open is, kijkt het elke 5 minuten naar de playlists, downloadt het nieuwe nummers en
-  werkt het aangesloten apparaten bij. In Instellingen kies je hoe vaak, of zet je het uit.
+  werkt het aangesloten apparaten bij. Bij Instellingen, Syncen kies je hoe vaak, of zet je het uit.
 - Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
   gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
-- Muziek en podcasts hebben elk een eigen wachtrij, ook naar een apparaat; daar worden ze om de beurt weggeschreven, in één sync.
+- Muziek en podcasts hebben elk een eigen wachtrij, ook naar een apparaat; daar worden eerst de podcasts weggeschreven en dan de muziek, in één sync.
+- Op een apparaat staan alle afleveringen bij elkaar in één map "Podcasts", de nieuwste eerst. Afleveringen die een eerdere versie
+  in een map per podcast zette, verhuizen daarheen bij de volgende sync. Of een speler deze volgorde aanhoudt, hangt van de speler af.
   Bij "Wachtrij" zie je wat bezig is en wat nog wacht. Sluit je een apparaat aan, dan begint OffSync eerst te kijken
   of er iets nieuws is. Zo staat een nieuwe aflevering erop voordat de speler wordt uitgeworpen.
 - Heeft een podcast een nieuwe aflevering, dan downloadt OffSync die en wist het daarna de oudste, op de computer en bij
@@ -64,10 +66,10 @@ Daarna:
   staan. Is de feed leeg of niet helemaal te lezen, dan wordt er niets gewist.
 - Bij elk aangesloten apparaat staat hoe ver het is: bezig met syncen, wachten op iets nieuws, of klaar. Staat er "Klaar", dan staat
   alles erop en kun je het uitwerpen.
-- "Eigen naam" bij een apparaat (Apparaten) is de naam die OffSync laat zien. Op het apparaat zelf verandert er niets.
+- "Eigen naam" bij een apparaat (Instellingen, Apparaten) is de naam die OffSync laat zien. Op het apparaat zelf verandert er niets.
 - Geef je een regel een andere playlist of haal je er een apparaat af, dan vraagt OffSync wat er met de
   oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.
-- Nummers downloaden naast elkaar, vijf tegelijk. Met "Downloads tegelijk" in Instellingen kies je 1 tot 10. Bij veel
+- Nummers downloaden naast elkaar, vijf tegelijk. Met "Downloads tegelijk" bij Instellingen, Syncen kies je 1 tot 10. Bij veel
   tegelijk kan YouTube je tijdelijk afremmen of blokkeren.
 - Nieuwe downloads krijgen de vierkante albumhoes, de albumartiest, het jaar en het tracknummer, als YouTube Music die
   heeft. Een videoclip heeft geen album en krijgt ze dus niet. Nummers
@@ -96,9 +98,9 @@ Daarna:
   "OffSync stoppen" staat ook in Instellingen.
 - De ruimte op een aangesloten apparaat blijft kloppen, ook als je er zelf iets op verandert. Op een Mac
   houdt muziek die je in de Finder weggooit zijn ruimte bezet tot je de prullenmand leegt. Een apparaat
-  dat niet is aangesloten staat alleen bij Apparaten, met wat er het laatst is gezien. "Vernieuwen"
+  dat niet is aangesloten staat alleen bij Instellingen, Apparaten, met wat er het laatst is gezien. "Vernieuwen"
   kijkt daar opnieuw.
-- "Uitwerpen" (Apparaten, en onderaan de andere pagina's) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
+- "Uitwerpen" (Instellingen, Apparaten, en onderaan de andere pagina's) maakt een speler los. Loopt er nog een sync, dan vraagt OffSync of je wilt
   doorgaan of eerst wilt stoppen.
 - Een Garmin-horloge laat zijn muziek alleen zien als de USB-modus op MTP staat: op het horloge bij
   Instellingen, Systeem, soms onder Geavanceerd. OffSync zegt het als het een Garmin in een andere
@@ -108,7 +110,7 @@ Daarna:
 
 ## Tussen Apple Music en YouTube Music
 
-Op een Mac houdt OffSync bij Diensten een playlist van de ene muziekdienst gelijk op de andere. Dat gaat
+Op een Mac houdt OffSync op het tabblad SongShift een playlist van de ene muziekdienst gelijk op de andere. Dat gaat
 via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log je daar in bij Apple Music. Op Linux werkt dit deel niet; dat staat er dan ook.
 
 1. **Regel maken:** kies de playlist die leidend is en de playlist die volgt, of laat OffSync een nieuwe
@@ -133,7 +135,7 @@ via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en
   zegt de regel waarom.
 - De Muziek-app kan alleen nummers toevoegen die al in je bibliotheek staan. Log je in bij Apple Music (bij
-  Diensten, in een venster van Apple), dan zoekt OffSync ook in alles wat Apple in jouw land heeft en voegt het toe via
+  SongShift, in een venster van Apple), dan zoekt OffSync ook in alles wat Apple in jouw land heeft en voegt het toe via
   de website. Je hebt een abonnement nodig, en in de Muziek-app moet "Synchroniseer bibliotheek" aanstaan. Het nummer
   staat iets later op je Mac. Dit is geen officiële koppeling: Apple biedt die niet gratis aan en de voorwaarden staan dit
   misschien niet toe, dus je kiest er zelf voor. Werkt het niet meer, dan gaan nummers uit je bibliotheek nog gewoon door.
@@ -203,7 +205,7 @@ deno en ffmpeg en de broncode van libusb en libmtp, elk met de exacte versie en 
 
 ## Updates
 
-Een keer per dag kijkt OffSync of er een nieuwe versie is, en zegt dat bovenaan de pagina. In Instellingen kun je
+Een keer per dag kijkt OffSync of er een nieuwe versie is, en zegt dat bovenaan de pagina. Bij Instellingen, Updates kun je
 dat uitzetten, en met "Controleren op updates" kijkt het meteen. Er wordt niets geïnstalleerd tot je "Bijwerken" kiest.
 
 "Bijwerken" vernieuwt alles. De downloader (yt-dlp) gaat apart, omdat YouTube vaak

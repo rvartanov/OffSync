@@ -602,6 +602,7 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
+            window::look(tauri_app.handle(), &app.store.load().theme);
             // Before the page can ask for another update.
             if let Some(update) = app.update() {
                 update.clean();
