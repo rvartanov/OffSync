@@ -1,0 +1,789 @@
+//! Podcasts: find one, read its feed, and keep its newest episodes on this computer. A device gets
+//! them in the same sync as the music.
+
+use crate::config::{Config, Rule, Store, FEED};
+use crate::files::{extension, same_name_key, sanitize, AUDIO_EXTS};
+use crate::i18n::Msg;
+use crate::library::Index;
+use crate::rip::download_part;
+use crate::state::{Running, State};
+use crate::tools::Env;
+use crate::transcode::rate_and_cover;
+use crate::ytm::Track;
+use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
+use serde::Serialize;
+use sha1::{Digest, Sha1};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// A feed of thousands of episodes is some 12 MB.
+const FEED_LIMIT: u64 = 60_000_000;
+const EPISODE_LIMIT: u64 = 2_000_000_000;
+/// So often an episode is tried before OffSync says that it does not work.
+const TRIES: usize = 3;
+/// A server that cannot say whether its feed changed is asked for it less often.
+const SELDOM: Duration = Duration::from_secs(3600);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Episode {
+    pub id: String,
+    pub title: String,
+    /// The day it came out, such as 2030-01-31; empty when the feed does not say.
+    pub day: String,
+    url: String,
+    kind: &'static str,
+}
+
+impl Episode {
+    /// With the day first, so that a player shows them in order.
+    fn name(&self) -> String {
+        [&self.day[..], &self.title].join(" ").trim().to_string()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Feed {
+    pub title: String,
+    pub author: String,
+    /// The newest first.
+    pub episodes: Vec<Episode>,
+}
+
+/// A podcast that can be chosen.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Found {
+    /// The id of its rule.
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub feed: String,
+}
+
+/// What a server said about a feed, to ask next time only whether it changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+}
+
+/// Gets things from the internet; a test answers with made-up data.
+pub trait Fetch: Sync {
+    /// A text, or nothing when it is the same as what was `seen`.
+    fn text(&self, url: &str, seen: &Seen) -> Result<Option<(String, Seen)>, Msg>;
+    /// Save an episode. The error is for the log, so without the address: that can hold a key.
+    fn save(&self, url: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), String>;
+}
+
+pub struct Web;
+
+/// Feeds and episodes are often behind an address without encryption, so that is allowed.
+fn client() -> reqwest::Result<reqwest::blocking::Client> {
+    let limit = Duration::from_secs(30);
+    // `timeout` holds for each wait, not for a whole episode.
+    reqwest::blocking::Client::builder()
+        .user_agent("OffSync")
+        .connect_timeout(limit)
+        .timeout(limit)
+        .build()
+}
+
+impl Fetch for Web {
+    fn text(&self, url: &str, seen: &Seen) -> Result<Option<(String, Seen)>, Msg> {
+        let offline = |_| Msg::new("podcast.offline");
+        let mut ask = client().map_err(offline)?.get(url);
+        if let Some(etag) = &seen.etag {
+            ask = ask.header("If-None-Match", etag);
+        }
+        if let Some(modified) = &seen.modified {
+            ask = ask.header("If-Modified-Since", modified);
+        }
+        let answer = ask.send().map_err(offline)?;
+        if answer.status().as_u16() == 304 {
+            return Ok(None);
+        }
+        if !answer.status().is_success() {
+            let code = answer.status().as_u16();
+            return Err(Msg::new("podcast.refused").with("code", code));
+        }
+        let header = |name| Some(answer.headers().get(name)?.to_str().ok()?.to_string());
+        let seen = Seen { etag: header("etag"), modified: header("last-modified") };
+        let mut bytes = vec![];
+        let read = answer.take(FEED_LIMIT + 1).read_to_end(&mut bytes);
+        read.map_err(|_| Msg::new("podcast.offline"))?;
+        if bytes.len() as u64 > FEED_LIMIT {
+            return Err(Msg::new("podcast.no_feed"));
+        }
+        // What is not UTF-8 is nearly always Latin-1, of which each byte is one character.
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|e| e.as_bytes().iter().map(|b| char::from(*b)).collect());
+        Ok(Some((text, seen)))
+    }
+
+    fn save(&self, url: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
+        let plain = |e: reqwest::Error| e.without_url().to_string();
+        let answer = client().map_err(plain)?.get(url).send().map_err(plain)?;
+        let mut answer = answer.error_for_status().map_err(plain)?;
+        let size = answer.content_length();
+        if size.is_some_and(|s| s > EPISODE_LIMIT) {
+            return Err("too large".into());
+        }
+        let mut file = fs::File::create(to).map_err(|e| e.to_string())?;
+        let mut some = vec![0; 256 * 1024];
+        let mut have = 0;
+        loop {
+            if stop() {
+                return Err("stopped".into());
+            }
+            let n = answer.read(&mut some).map_err(|_| "the connection broke off")?;
+            if n == 0 {
+                break;
+            }
+            have += n as u64;
+            if have > EPISODE_LIMIT {
+                return Err("too large".into());
+            }
+            file.write_all(&some[..n]).map_err(|e| e.to_string())?;
+        }
+        if have == 0 || size.is_some_and(|s| s != have) {
+            return Err("not complete".into());
+        }
+        file.sync_all().map_err(|e| e.to_string())
+    }
+}
+
+/// A short mark for something that can be long, or can hold a key.
+fn mark(text: &str) -> String {
+    format!("{:x}", Sha1::digest(text.as_bytes()))[..16].to_string()
+}
+
+/// `http` or `https`, also when an app wrote it as `feed:` or `pcast:`.
+fn address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (scheme, rest) = text.split_once(':')?;
+    let url = match &scheme.to_lowercase()[..] {
+        "http" | "https" => text.to_string(),
+        "feed" | "pcast" if rest.starts_with("http") => rest.to_string(),
+        "feed" | "pcast" => format!("https:{rest}"),
+        _ => return None,
+    };
+    reqwest::Url::parse(&url).ok().filter(|u| ["http", "https"].contains(&u.scheme()))?;
+    Some(url)
+}
+
+fn kind(mime: &str, url: &str) -> Option<&'static str> {
+    let mime = mime.trim().to_lowercase();
+    let known = match mime.split(';').next().unwrap_or_default() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" | "audio/x-mp3" => Some("mp3"),
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => Some("m4a"),
+        "audio/aac" | "audio/aacp" => Some("aac"),
+        "audio/ogg" => Some("ogg"),
+        "audio/opus" => Some("opus"),
+        "audio/flac" | "audio/x-flac" => Some("flac"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        _ => None,
+    };
+    if known.is_some() || mime.starts_with("video/") {
+        return known;
+    }
+    let path = reqwest::Url::parse(url).ok()?.path().to_string();
+    let end = extension(&path);
+    AUDIO_EXTS.into_iter().find(|e| *e == end).or(mime.starts_with("audio/").then_some("mp3"))
+}
+
+/// The episodes of a feed. `None` when it is no feed, or only a part of one.
+pub fn read(text: &str) -> Option<Feed> {
+    #[derive(Default)]
+    struct Item {
+        guid: String,
+        title: String,
+        day: String,
+        file: Option<(String, String)>,
+    }
+    let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}').trim_start());
+    // Many feeds are not quite as XML has to be.
+    reader.config_mut().check_end_names = false;
+    reader.config_mut().allow_dangling_amp = true;
+    let mut feed = Feed::default();
+    let mut episodes: Vec<(Option<i64>, Episode)> = vec![];
+    let mut ids = HashSet::new();
+    let mut at: Vec<String> = vec![];
+    let mut item: Option<Item> = None;
+    let mut words = String::new();
+    let mut complete = false;
+    let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    loop {
+        let event = reader.read_event().ok()?;
+        match event {
+            Event::Eof => break,
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let name = e.name().as_ref().to_string();
+                words.clear();
+                if name == "item" {
+                    item = Some(Item::default());
+                }
+                if let (Some(item), "enclosure") = (&mut item, &name[..]) {
+                    let get = |name: &str| {
+                        let found = e.html_attributes().flatten().find(|a| a.key.as_ref() == name);
+                        let value = found?.normalized_value(XmlVersion::Implicit1_0).ok()?;
+                        Some(value.trim().to_string())
+                    };
+                    let file = get("url").map(|url| (url, get("type").unwrap_or_default()));
+                    item.file = item.file.take().or(file);
+                }
+                if matches!(event, Event::Start(_)) {
+                    at.push(name);
+                }
+            }
+            Event::Text(e) => words.push_str(&e.xml10_content()),
+            Event::CData(e) => words.push_str(&e.xml10_content()),
+            Event::GeneralRef(e) => {
+                let named = || quick_xml::escape::resolve_predefined_entity(e.as_ref());
+                match e.resolve_char_ref().ok().flatten() {
+                    Some(c) => words.push(c),
+                    None => words.push_str(named().unwrap_or(" ")),
+                }
+            }
+            Event::End(e) => {
+                let name = e.name().as_ref().to_string();
+                let Some(open) = at.iter().rposition(|n| *n == name) else { continue };
+                at.truncate(open);
+                let inside = at.last().map(String::as_str).unwrap_or_default();
+                let said = clean(&words);
+                words.clear();
+                match (&name[..], inside, &mut item) {
+                    ("title", "item", Some(item)) => item.title = said,
+                    ("guid", "item", Some(item)) => item.guid = said,
+                    ("pubDate", "item", Some(item)) => item.day = said,
+                    ("title", "channel", _) => feed.title = said,
+                    ("itunes:author", "channel", _) => feed.author = said,
+                    ("rss" | "rdf:RDF", _, _) => complete = true,
+                    ("item", _, _) => {
+                        let Some(item) = item.take() else { continue };
+                        let Some((url, mime)) = item.file else { continue };
+                        let Some((url, kind)) =
+                            address(&url).and_then(|u| Some((u.clone(), kind(&mime, &u)?)))
+                        else {
+                            continue;
+                        };
+                        let id = mark(if item.guid.is_empty() { &url } else { &item.guid });
+                        if !ids.insert(id.clone()) {
+                            continue;
+                        }
+                        let date = jiff::fmt::rfc2822::DateTimeParser::new()
+                            .relaxed_weekday(true)
+                            .parse_zoned(&item.day)
+                            .ok();
+                        let day = date.as_ref().map(|d| d.date().to_string()).unwrap_or_default();
+                        let title = Some(item.title).filter(|t| !t.is_empty());
+                        let title = title.unwrap_or_else(|| feed.title.clone());
+                        let since = date.map(|d| d.timestamp().as_second());
+                        episodes.push((since, Episode { id, title, day, url, kind }));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    // Without a day somewhere the order of the feed is the best there is.
+    if episodes.iter().all(|e| e.0.is_some()) {
+        episodes.sort_by_key(|e| std::cmp::Reverse(e.0));
+    }
+    feed.episodes = episodes.into_iter().map(|e| e.1).collect();
+    complete.then_some(feed)
+}
+
+const DIRECTORY: &str = "https://itunes.apple.com";
+
+/// Podcasts from the open list of Apple.
+fn listed(text: &str) -> Vec<Found> {
+    let answer: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let all = answer["results"].as_array().cloned().unwrap_or_default();
+    let mut seen = HashSet::new();
+    all.iter()
+        .filter_map(|p| {
+            let said = |name: &str| p[name].as_str().unwrap_or_default().to_string();
+            let feed = address(&said("feedUrl"))?;
+            let id = format!("{FEED}{}", mark(&feed));
+            Some(Found { id, title: said("collectionName"), author: said("artistName"), feed })
+        })
+        .filter(|f| !f.title.is_empty() && seen.insert(f.id.clone()))
+        .collect()
+}
+
+/// The number of a podcast in a link of Apple Podcasts.
+fn number_at_apple(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let of_apple = ["podcasts.apple.com", "itunes.apple.com"].contains(&url.host_str()?);
+    let last = url.path_segments()?.rev().find(|s| !s.is_empty())?.strip_prefix("id")?.to_string();
+    (of_apple && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+}
+
+/// Podcasts by name, or the one at an address: of its feed or of its page at Apple.
+pub fn search(web: &dyn Fetch, text: &str, lang: &str) -> Result<Vec<Found>, Msg> {
+    let ask = |url: &str| {
+        let answer = web.text(url, &Seen::default())?;
+        answer.map(|a| a.0).ok_or_else(|| Msg::new("podcast.offline"))
+    };
+    let Some(url) = address(text) else {
+        let country = if lang == "en" { "US" } else { "NL" };
+        let about = [("media", "podcast"), ("limit", "25"), ("country", country), ("term", text)];
+        let url = reqwest::Url::parse_with_params(&format!("{DIRECTORY}/search"), about);
+        return Ok(listed(&ask(url.map_err(|_| Msg::new("podcast.offline"))?.as_str())?));
+    };
+    if let Some(number) = number_at_apple(&url) {
+        return Ok(listed(&ask(&format!("{DIRECTORY}/lookup?id={number}"))?));
+    }
+    let feed = read(&ask(&url)?).ok_or_else(|| Msg::new("podcast.no_feed"))?;
+    if feed.episodes.is_empty() {
+        return Err(Msg::new("podcast.empty"));
+    }
+    let title = if feed.title.is_empty() { "Podcast".into() } else { feed.title };
+    Ok(vec![Found { id: format!("{FEED}{}", mark(&url)), title, author: feed.author, feed: url }])
+}
+
+/// The feeds as last read, for as long as OffSync is open.
+#[derive(Default)]
+pub struct Feeds(Mutex<HashMap<String, (Seen, Feed, Instant)>>);
+
+impl Feeds {
+    fn all(&self) -> MutexGuard<'_, HashMap<String, (Seen, Feed, Instant)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn get(&self, web: &dyn Fetch, url: &str, quiet: bool) -> Result<Feed, Msg> {
+        let before = self.all().get(url).cloned();
+        let (seen, feed, at) = match before {
+            Some((seen, feed, at)) => (seen, Some(feed), Some(at)),
+            None => (Seen::default(), None, None),
+        };
+        let can_ask = seen != Seen::default();
+        if let (Some(feed), Some(at), true, false) = (&feed, at, quiet, can_ask) {
+            if at.elapsed() < SELDOM {
+                return Ok(feed.clone());
+            }
+        }
+        let answer = web.text(url, &seen)?;
+        let (seen, feed) = match (answer, feed) {
+            (None, Some(feed)) => (seen, feed),
+            (None, None) => return Err(Msg::new("podcast.offline")),
+            (Some((text, seen)), _) => {
+                let feed = read(&text).ok_or_else(|| Msg::new("podcast.no_feed"))?;
+                if feed.episodes.is_empty() {
+                    return Err(Msg::new("podcast.empty"));
+                }
+                (seen, feed)
+            }
+        };
+        self.all().insert(url.into(), (seen, feed.clone(), Instant::now()));
+        Ok(feed)
+    }
+}
+
+pub struct Podcasts<'a> {
+    pub env: &'a Env,
+    pub state: &'a State,
+    pub store: &'a Store,
+    pub feeds: &'a Feeds,
+    pub web: &'a dyn Fetch,
+    /// Between two tries.
+    pub pause: Duration,
+    /// Started by OffSync itself: only say what changed, and leave episodes that failed just now.
+    pub quiet: bool,
+    /// This podcast only.
+    pub only: Option<&'a str>,
+}
+
+impl Podcasts<'_> {
+    fn rules(&self, cfg: &Config) -> Vec<Rule> {
+        let mut seen = HashSet::new();
+        let asked = |r: &&Rule| r.enabled && r.is_podcast() && self.only.is_none_or(|o| r.id == o);
+        let all = cfg.playlists.iter().filter(asked);
+        all.filter(|r| seen.insert(r.id.clone())).cloned().collect()
+    }
+
+    pub fn any(&self) -> bool {
+        !self.rules(&self.store.load()).is_empty()
+    }
+
+    /// Part of a download that runs. Returns true when there is something new for the devices.
+    pub fn run(&self, running: &Running) -> bool {
+        let mut changed = false;
+        for rule in self.rules(&self.store.load()) {
+            let mut part = running.part(&download_part(&rule));
+            // Another rule is being removed, which does not take long.
+            while part.is_none() && !running.cancelled() {
+                std::thread::sleep(Duration::from_millis(50));
+                part = running.part(&download_part(&rule));
+            }
+            if running.cancelled() {
+                break;
+            }
+            // As it is now: the user can have changed or removed it.
+            let cfg = self.store.load();
+            if let Some(rule) = self.rules(&cfg).into_iter().find(|r| r.id == rule.id) {
+                let on_a_device = |r: &Rule| r.id == rule.id && !r.device.is_empty();
+                changed |= self.one(&cfg, &rule, running) && cfg.playlists.iter().any(on_a_device);
+            }
+        }
+        changed
+    }
+
+    /// Get an episode, and look whether it is one that can be played.
+    fn get(&self, episode: &Episode, dir: &Path, name: &str, running: &Running) -> bool {
+        // Hidden, so that no sync takes a half one.
+        let part = dir.join(format!(".download-{}.{}", episode.id, episode.kind));
+        let result = self.web.save(&episode.url, &part, &|| running.cancelled()).and_then(|()| {
+            let plays =
+                self.env.tool("ffmpeg").is_none() || rate_and_cover(self.env, &part).is_some();
+            if !plays {
+                return Err("not a sound file".into());
+            }
+            fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())
+        });
+        let _ = fs::remove_file(&part);
+        if let (Err(why), false) = (&result, running.cancelled()) {
+            self.state.write(&format!("download failed: {}: {why}", episode.name()));
+        }
+        result.is_ok()
+    }
+
+    /// Returns true when there are other episodes than before.
+    fn one(&self, cfg: &Config, rule: &Rule, running: &Running) -> bool {
+        let name = &rule.name;
+        let feed = match self.feeds.get(self.web, &rule.feed, self.quiet) {
+            Ok(feed) => {
+                self.state.set_broken(&rule.id, "", None);
+                feed
+            }
+            Err(why) => {
+                let said = why.text(&cfg.language);
+                let news = self.state.set_broken(&rule.id, "", Some(why));
+                if news || !self.quiet {
+                    self.state.note(Msg::new("rip.skipped").with("name", name).with("why", said));
+                }
+                return false;
+            }
+        };
+        let dir = cfg.rule_dir(rule, &self.env.home);
+        let Some(dir) = dir.filter(|d| fs::create_dir_all(d).is_ok()) else {
+            self.state.note(Msg::new("rip.bad_folder").with("name", name));
+            return false;
+        };
+        let mut index = Index::load(&dir);
+        let here = |index: &Index, id: &str| {
+            index.files.get(id).is_some_and(|name| dir.join(name).is_file())
+        };
+        let keep = rule.keep.max(1) as usize;
+        let newest = &feed.episodes[..keep.min(feed.episodes.len())];
+        let missing: Vec<&Episode> = newest.iter().filter(|e| !here(&index, &e.id)).collect();
+        self.state.keep_missed(&rule.id, &|id| missing.iter().any(|e| e.id == id));
+        let mut news = false;
+        let mut fresh = 0;
+        let mut failed = 0;
+        for (at, episode) in missing.iter().enumerate() {
+            if self.quiet && self.state.missed_lately(&rule.id, &episode.id) {
+                continue;
+            }
+            // Another file can have this name, also one of the user.
+            let taken: HashSet<String> = fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| same_name_key(&e.file_name().to_string_lossy()))
+                .collect();
+            let base = sanitize(&episode.name());
+            let names = std::iter::once(format!("{base}.{}", episode.kind))
+                .chain((2..).map(|n| format!("{base} ({n}).{}", episode.kind)));
+            let file = names.into_iter().find(|n| !taken.contains(&same_name_key(n)));
+            let Some(file) = file else { continue };
+            running.progress(
+                Msg::new("rip.progress")
+                    .with("name", name)
+                    .with("at", at + 1)
+                    .with("of", missing.len())
+                    .with("track", episode.name())
+                    .with("id", &rule.id)
+                    .with("have", newest.len() - missing.len() + fresh)
+                    .with("all", newest.len()),
+            );
+            let came = (0..TRIES).any(|time| {
+                if time > 0 && !running.cancelled() {
+                    std::thread::sleep(self.pause);
+                }
+                !running.cancelled() && self.get(episode, &dir, &file, running)
+            });
+            if came {
+                fresh += 1;
+                index.files.insert(episode.id.clone(), file.clone());
+                index.made.insert(file);
+                let _ = index.save(&dir);
+                self.state.keep_missed(&rule.id, &|id| id != episode.id);
+            } else if !running.cancelled() {
+                failed += 1;
+                let first = self.state.missed(&rule.id, &episode.id, &episode.name(), false);
+                if first || !self.quiet {
+                    let why = Msg::new("rip.missed").with("name", name);
+                    self.state.note(why.with("track", episode.name()));
+                }
+                news |= first;
+            }
+        }
+        // An episode makes room only for one that is here: until then the older one stays.
+        let before = index.playlists.get(&rule.id).cloned().unwrap_or_default();
+        let have = newest.iter().filter(|e| here(&index, &e.id)).count();
+        let stays = if running.cancelled() { usize::MAX } else { keep - have };
+        let track =
+            |id: &str, title: String| Track { video_id: id.into(), title, artist: String::new() };
+        let mut now: Vec<Track> = newest.iter().map(|e| track(&e.id, e.name())).collect();
+        let older = before.iter().filter(|id| !newest.iter().any(|e| e.id == **id));
+        now.extend(older.filter(|id| here(&index, id)).take(stays).map(|id| {
+            track(id, index.names.get(id).cloned().unwrap_or_else(|| index.files[id].clone()))
+        }));
+        let mut removed = 0;
+        for file in index.update(&rule.id, &now) {
+            removed += usize::from(fs::remove_file(dir.join(&file)).is_ok());
+            index.made.remove(&file);
+        }
+        if index.save(&dir).is_err() {
+            self.state.note(Msg::new("rip.bad_folder").with("name", name));
+            return false;
+        }
+        let changed = fresh + removed > 0 || index.playlists.get(&rule.id) != Some(&before);
+        if fresh + removed > 0 || news || !self.quiet {
+            self.state.note(
+                Msg::new("podcast.done")
+                    .with("name", name)
+                    .with("new", fresh)
+                    .with("removed", removed)
+                    .with("failed", failed),
+            );
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Device;
+    use crate::state::Task;
+
+    fn item(n: usize) -> String {
+        format!(
+            "<item><title>Part {n}</title><guid>g{n}</guid><pubDate>Tue, {n:02} Jan 2030 10:00:00 GMT</pubDate>\
+             <enclosure url=\"https://example.test/{n}?a=1&amp;b=2\" type=\"audio/mpeg\"/></item>"
+        )
+    }
+    fn feed(items: &[usize]) -> String {
+        let items: String = items.iter().map(|n| item(*n)).collect();
+        format!("<?xml version=\"1.0\"?><rss><channel><title>Show</title>{items}</channel></rss>")
+    }
+
+    /// Answers with this feed; an episode that `fails` does not come in.
+    #[derive(Default)]
+    struct Made {
+        feed: Mutex<Option<String>>,
+        fails: Mutex<Vec<String>>,
+        asked: Mutex<Vec<String>>,
+    }
+    impl Made {
+        fn say(&self, text: Option<String>) {
+            *self.feed.lock().unwrap() = text;
+        }
+        fn fail(&self, episodes: &[usize]) {
+            *self.fails.lock().unwrap() = episodes.iter().map(|n| format!("/{n}?")).collect();
+        }
+    }
+    impl Fetch for Made {
+        fn text(&self, url: &str, _: &Seen) -> Result<Option<(String, Seen)>, Msg> {
+            self.asked.lock().unwrap().push(url.into());
+            let text = self.feed.lock().unwrap().clone();
+            text.map(|t| Some((t, Seen { etag: Some("x".into()), modified: None })))
+                .ok_or_else(|| Msg::new("podcast.offline"))
+        }
+        fn save(&self, url: &str, to: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
+            self.asked.lock().unwrap().push(url.into());
+            if self.fails.lock().unwrap().iter().any(|f| url.contains(f)) {
+                fs::write(to, "ha").unwrap();
+                return Err("not complete".into());
+            }
+            fs::write(to, url).map_err(|e| e.to_string())
+        }
+    }
+
+    struct World {
+        dir: tempfile::TempDir,
+        env: Env,
+        state: State,
+        store: Store,
+        feeds: Feeds,
+        web: Made,
+    }
+    impl World {
+        fn new(keep: u32) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path();
+            let env = Env { home: at.into(), data: at.join("data"), bins: vec![] };
+            let store = Store { path: at.join("c.json"), older: at.join("d.json") };
+            let rule = Rule {
+                name: "Show".into(),
+                id: "feed:1".into(),
+                device: "mass:U-1".into(),
+                rip_dir: "Show".into(),
+                feed: "https://example.test/feed".into(),
+                keep,
+                ..Rule::default()
+            };
+            store.save(&Config { playlists: vec![rule], ..Config::default() }).unwrap();
+            let state = State::new(at.join("x.log"));
+            World { dir, env, state, store, feeds: Feeds::default(), web: Made::default() }
+        }
+        fn run(&self, quiet: bool) -> bool {
+            let podcasts = Podcasts {
+                env: &self.env,
+                state: &self.state,
+                store: &self.store,
+                feeds: &self.feeds,
+                web: &self.web,
+                pause: Duration::ZERO,
+                quiet,
+                only: None,
+            };
+            podcasts.run(&self.state.start(Task::Download).unwrap())
+        }
+        fn folder(&self) -> std::path::PathBuf {
+            self.dir.path().join("Music/OffSync/Show")
+        }
+        fn here(&self) -> Vec<String> {
+            let files = crate::files::audio_files(&self.folder());
+            files.iter().map(|p| crate::files::file_name(p)).collect()
+        }
+    }
+    fn names(parts: &[usize]) -> Vec<String> {
+        parts.iter().map(|n| format!("2030-01-{n:02} Part {n}.mp3")).collect()
+    }
+
+    #[test]
+    fn a_feed_gives_its_episodes_with_the_newest_first() {
+        let text = "\u{feff}<?xml version='1.0'?><rss><channel><title>A &amp; B</title>\
+            <image><title>Not this</title></image><itunes:author>Me</itunes:author>\
+            <item><title><![CDATA[Old <b>]]></title><pubDate>Mon, 01 Jan 2029 10:00:00 +0100</pubDate>\
+            <enclosure url='http://example.test/a.m4a?x' type=''/></item>\
+            <item><title>Film</title><enclosure url='https://example.test/f.mp4' type='video/mp4'/></item>\
+            <item><title>Text only</title></item>\
+            <item><title>New &#233;n\n beter</title><guid>n</guid><pubDate>Fri, 4 Jan 2030 23:30:00 GMT</pubDate>\
+            <enclosure url='https://example.test/n' type='audio/mpeg'/></item>\
+            <item><title>Twice</title><guid>n</guid><enclosure url='https://example.test/2' type='audio/mpeg'/></item>\
+            <item><title>Bad</title><enclosure url='file:///etc/passwd' type='audio/mpeg'/></item>\
+            </channel></rss>";
+        let feed = read(text).unwrap();
+        assert_eq!((&feed.title[..], &feed.author[..]), ("A & B", "Me"));
+        let all: Vec<_> = feed.episodes.iter().map(|e| (e.name(), e.kind)).collect();
+        let want = [("2030-01-04 New én beter", "mp3"), ("2029-01-01 Old <b>", "m4a")];
+        assert_eq!(all, want.map(|(n, k)| (n.to_string(), k)));
+        // A part of a feed, or a page of a site, is no feed.
+        assert_eq!(read(&text[..text.len() - 20]), None);
+        assert_eq!(read("<html><body>Hello</body></html>"), None);
+        assert_eq!(read("hello"), None);
+    }
+
+    #[test]
+    fn only_the_newest_stay_and_a_file_of_the_user_too() {
+        let w = World::new(2);
+        w.web.say(Some(feed(&[3, 2, 1])));
+        assert!(w.run(true));
+        assert_eq!(w.here(), names(&[2, 3]));
+        fs::write(w.folder().join("Mine.mp3"), "x").unwrap();
+        assert!(!w.run(true));
+        w.web.say(Some(feed(&[4, 3, 2, 1])));
+        assert!(w.run(true));
+        assert_eq!(w.here(), [names(&[3, 4]), vec!["Mine.mp3".into()]].concat());
+        // Fewer: at once. More: the older one comes back.
+        w.store.change(|c| c.playlists[0].keep = 1).unwrap();
+        w.run(true);
+        assert_eq!(w.here().len(), 2);
+        w.store.change(|c| c.playlists[0].keep = 3).unwrap();
+        w.run(true);
+        assert_eq!(w.here().len(), 4);
+    }
+
+    #[test]
+    fn without_a_good_feed_nothing_goes() {
+        let w = World::new(1);
+        w.web.say(Some(feed(&[1])));
+        w.run(true);
+        for bad in [None, Some(feed(&[])), Some("<html>".into()), Some(feed(&[2])[..150].into())] {
+            w.web.say(bad);
+            assert!(!w.run(true));
+            assert_eq!(w.here(), names(&[1]));
+            assert!(w.state.broken("feed:1", "").is_some());
+        }
+        w.web.say(Some(feed(&[2, 1])));
+        w.run(true);
+        assert_eq!((w.here(), w.state.broken("feed:1", "")), (names(&[2]), None));
+    }
+
+    #[test]
+    fn the_older_episode_stays_until_the_new_one_is_here() {
+        let w = World::new(1);
+        w.web.say(Some(feed(&[1])));
+        w.run(true);
+        w.web.say(Some(feed(&[2, 1])));
+        w.web.fail(&[2]);
+        w.run(true);
+        assert_eq!(w.here(), names(&[1]));
+        assert_eq!(fs::read_dir(w.folder()).unwrap().count(), 2);
+        assert!(w.state.missed_lately("feed:1", &mark("g2")));
+        // Tried three times, and then left for a while.
+        let tries = |w: &World| {
+            w.web.asked.lock().unwrap().iter().filter(|u| u.contains("/2?a=1&b=2")).count()
+        };
+        w.run(true);
+        assert_eq!(tries(&w), TRIES);
+        w.web.fail(&[]);
+        w.run(false);
+        assert_eq!(w.here(), names(&[2]));
+        assert!(!w.state.missed_lately("feed:1", &mark("g2")));
+    }
+
+    #[test]
+    fn a_podcast_is_found_by_name_by_address_and_by_its_page_at_apple() {
+        let web = Made::default();
+        web.say(Some(
+            r#"{"results":[{"collectionName":"Show","artistName":"Me","feedUrl":"https://example.test/feed"},
+            {"collectionName":"No feed"},{"collectionName":"Bad","feedUrl":"file:///x"}]}"#
+                .into(),
+        ));
+        let found = search(&web, "my show & more", "nl").unwrap();
+        assert_eq!(found.len(), 1);
+        let page = "https://podcasts.apple.com/nl/podcast/show/id123?i=9";
+        assert_eq!(search(&web, page, "nl").unwrap(), found);
+        let asked = web.asked.lock().unwrap().clone();
+        assert!(asked[0].ends_with("country=NL&term=my+show+%26+more"));
+        assert_eq!(asked[1], "https://itunes.apple.com/lookup?id=123");
+        web.say(Some(feed(&[1])));
+        let one = search(&web, " feed://example.test/feed ", "nl").unwrap();
+        assert_eq!((&one[0].id, &one[0].title), (&found[0].id, &found[0].title));
+        web.say(Some("<html></html>".into()));
+        assert_eq!(
+            search(&web, page.replace("apple", "x").as_str(), "nl").unwrap_err().key,
+            "podcast.no_feed"
+        );
+    }
+
+    #[test]
+    fn a_device_shows_the_name_of_the_user_and_is_found_by_its_own() {
+        let mut d = Device { name: "SWIM".into(), kind: "mass".into(), ..Device::default() };
+        assert_eq!((d.shown(), &d.key()[..]), ("SWIM", "mass:SWIM"));
+        d.alias = "  Red \n player ".into();
+        let cfg = Config { devices: vec![d], ..Config::default() }.tidy();
+        assert_eq!(cfg.devices[0].shown(), "Red player");
+        assert_eq!(cfg.devices[0].key(), "mass:SWIM");
+    }
+}

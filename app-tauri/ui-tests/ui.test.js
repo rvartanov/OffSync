@@ -103,6 +103,10 @@ function core() {
       w.state.paired[0].connected = false;
       return null;
     },
+    podcast_search: ({ text }) => {
+      if (text.startsWith('bad')) throw 'Op dit adres staat geen volledige podcastfeed.';
+      return w.podcasts || [];
+    },
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
     check_update: () => { w.state.fresh = w.found || { offsync: null, downloader: null, known: true }; return w.state.fresh; },
@@ -131,6 +135,86 @@ test('titles from outside stay text', async () => {
   const page = await open();
   assert.equal(await page.locator('main b, main i, #latest i').count(), 0);
   assert.equal(await page.locator('#rules h3').textContent(), '<b>Calm</b> → PLAYER');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a podcast is found, chosen and followed, with a number of episodes to keep', async () => {
+  const page = await open();
+  await page.evaluate(() => {
+    window.podcasts = [{ id: 'feed:1', title: '<b>Show</b>', author: 'Me', feed: 'https://example.test/1' },
+      { id: 'feed:2', title: 'Other', author: '', feed: 'https://example.test/2' }];
+  });
+  await go(page, 'podcasts');
+  await page.getByText('Nog geen podcast.').waitFor();
+  await page.getByRole('button', { name: 'Podcast toevoegen' }).click();
+  const dialog = page.locator('#rule');
+  assert.equal(await page.locator('#source-list').isVisible(), false);
+  assert.equal(await page.locator('#source-kind').isVisible(), false);
+  await dialog.getByRole('button', { name: 'Opslaan' }).click();
+  await page.locator('#rule-problem').getByText('Zoek en kies een podcast.').waitFor();
+  const text = page.locator('#podcast-text');
+  await text.fill('bad');
+  await text.press('Enter');
+  await page.locator('#podcast-note').getByText('geen volledige podcastfeed').waitFor();
+  await text.fill('show');
+  await dialog.getByRole('button', { name: 'Zoeken' }).click();
+  await dialog.getByLabel('<b>Show</b> · Me').check();
+  await page.locator('#podcast-keep').selectOption({ label: 'alleen de laatste aflevering' });
+  const found = await page.evaluate((axe) => { (0, eval)(axe); return window.axe.run('#rule', { runOnly: ['wcag2a', 'wcag2aa'] }); }, AXE);
+  assert.deepEqual(found.violations.map((v) => v.id), []);
+  if (process.env.SHOT_POD) await page.screenshot({ path: `${process.env.SHOT_POD}-dialog.png` });
+  await dialog.locator('#rule-devices label').filter({ hasText: 'PLAYER' }).locator('input').check();
+  await dialog.locator('#rule-devices label').filter({ hasText: 'Garmin' }).locator('input').check();
+  await dialog.getByRole('button', { name: 'Opslaan' }).click();
+  await page.locator('#podcast-rules h3').waitFor();
+  assert.equal(await page.locator('#podcast-rules h3').textContent(), '<b>Show</b> → PLAYER, Garmin Example');
+  // The playlists stay where they are.
+  assert.equal(await page.locator('#rules h3').count(), 1);
+  const saved = () => page.evaluate(() => window.cfg.playlists.filter((r) => r.id === 'feed:1').map((r) => [r.keep, r.feed, r.source_dir, r.device]));
+  assert.deepEqual(await saved(), [[1, 'https://example.test/1', '', 'mass:U-1'], [1, 'https://example.test/1', '', 'mtp:1']]);
+  await page.locator('#podcast-rules').getByRole('button', { name: /^Wijzigen/ }).click();
+  assert.equal(await text.isVisible(), false);
+  await page.locator('#podcast-keep').selectOption('3');
+  await dialog.getByRole('button', { name: 'Opslaan' }).click();
+  await page.locator('#podcast-rules').getByText('de laatste 3 afleveringen').waitFor();
+  assert.deepEqual((await saved()).map((r) => r[0]), [3, 3]);
+  if (process.env.SHOT_POD) await page.screenshot({ path: `${process.env.SHOT_POD}-tab.png` });
+  // The same podcast a second time is said, and a playlist can be made as before.
+  await page.getByRole('button', { name: 'Podcast toevoegen' }).click();
+  await text.fill('show');
+  await text.press('Enter');
+  await dialog.getByLabel('<b>Show</b> · Me').check();
+  await dialog.getByRole('button', { name: 'Opslaan' }).click();
+  await page.locator('#rule-problem').getByText('Voor deze podcast is er al een regel.').waitFor();
+  await dialog.getByRole('button', { name: 'Annuleren' }).click();
+  await page.locator('#podcast-rules').getByRole('button', { name: /^Verwijderen/ }).click();
+  await page.locator('#remove-text').getByText('De podcast zelf verandert niet.').waitFor();
+  await page.locator('#remove-cancel').click();
+  await go(page, 'playlists');
+  await page.getByRole('button', { name: 'Regel maken' }).click();
+  assert.equal(await page.locator('#source-podcast').isVisible(), false);
+  assert.equal(await page.locator('#source-list').isVisible(), true);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a device gets a name of the user, everywhere', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  const name = page.locator('#paired .ds-card').first().getByLabel('Eigen naam');
+  await name.fill('Zwemmen');
+  await name.press('Tab');
+  await page.locator('#paired h3').getByText('Zwemmen').waitFor();
+  await page.locator('#paired').getByText('Speler (USB), heet zelf PLAYER').waitFor();
+  if (process.env.SHOT_POD) await page.screenshot({ path: `${process.env.SHOT_POD}-device.png` });
+  await go(page, 'playlists');
+  assert.equal(await page.locator('#rules h3').textContent(), '<b>Calm</b> → Zwemmen');
+  await page.locator('#storage').getByText('Zwemmen').first().waitFor();
+  await go(page, 'devices');
+  await page.locator('#paired .ds-card').first().getByLabel('Eigen naam').fill('');
+  await page.keyboard.press('Tab');
+  await page.locator('#paired h3').getByText('PLAYER').waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });

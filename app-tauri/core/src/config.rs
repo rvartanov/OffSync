@@ -18,8 +18,11 @@ pub const VERSION: u32 = 2;
 /// The id of a rule without a playlist begins with this. Its music is a folder of the user.
 const FOLDER: &str = "folder:";
 
+/// The id of a rule for a podcast begins with this.
+pub const FEED: &str = "feed:";
+
 /// Keep one playlist the same on this computer and, when one was chosen, on a device. Or keep a
-/// folder of the user the same on a device.
+/// folder of the user the same on a device, or the newest episodes of a podcast.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Rule {
@@ -34,12 +37,23 @@ pub struct Rule {
     pub rip_dir: String,
     pub source_dir: String,
     pub enabled: bool,
+    /// The address of a podcast. It can hold a key, so it is in no message and no other list.
+    pub feed: String,
+    /// So many episodes of a podcast, the newest.
+    pub keep: u32,
 }
 
 impl Rule {
     /// The music is a folder of the user, `source_dir`. OffSync never changes anything there.
     pub fn is_folder(&self) -> bool {
         self.id.starts_with(FOLDER)
+    }
+    pub fn is_podcast(&self) -> bool {
+        self.id.starts_with(FEED)
+    }
+    /// A playlist, for which OffSync needs the sign-in at YouTube.
+    pub fn is_playlist(&self) -> bool {
+        !self.is_folder() && !self.is_podcast()
     }
 }
 
@@ -53,6 +67,8 @@ impl Default for Rule {
             rip_dir: String::new(),
             source_dir: String::new(),
             enabled: true,
+            feed: String::new(),
+            keep: 0,
         }
     }
 }
@@ -62,7 +78,9 @@ impl Default for Rule {
 pub struct Device {
     /// `mass` (a USB disk) or `mtp` (a watch).
     pub kind: String,
+    /// As the device says it. The user's own name for it is `alias`.
     pub name: String,
+    pub alias: String,
     pub uuid: String,
     pub serial: String,
     pub enabled: bool,
@@ -79,6 +97,7 @@ impl Default for Device {
         Device {
             kind: String::new(),
             name: String::new(),
+            alias: String::new(),
             uuid: String::new(),
             serial: String::new(),
             enabled: true,
@@ -91,6 +110,15 @@ impl Default for Device {
 }
 
 impl Device {
+    /// The name for the user.
+    pub fn shown(&self) -> &str {
+        if self.alias.is_empty() {
+            &self.name
+        } else {
+            &self.alias
+        }
+    }
+
     /// How a rule names its device: by its own number, or by name when it has none.
     pub fn key(&self) -> String {
         let number = if self.kind == "mtp" { &self.serial } else { &self.uuid };
@@ -179,6 +207,9 @@ impl Default for Config {
     }
 }
 
+/// Episodes are large, and a podcast can have thousands.
+const MOST_EPISODES: u32 = 50;
+
 impl Config {
     /// Too many at once and YouTube says no to all of them.
     pub fn at_once(&self) -> usize {
@@ -209,6 +240,11 @@ impl Config {
         }
         for d in &mut self.devices {
             d.bitrate = d.bitrate.clamp(64, ORIGINAL);
+            let words: Vec<&str> = d.alias.split_whitespace().collect();
+            d.alias = words.join(" ").chars().take(60).collect();
+        }
+        for r in self.playlists.iter_mut().filter(|r| r.is_podcast()) {
+            r.keep = r.keep.clamp(1, MOST_EPISODES);
         }
         self
     }

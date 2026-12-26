@@ -17,13 +17,14 @@ use offsync_core::known::{Known, Room};
 use offsync_core::links::{Memory, Runner, Service, Start, YouTube};
 use offsync_core::local;
 use offsync_core::mtp::Watch;
+use offsync_core::podcast::{self, Feeds, Podcasts};
 use offsync_core::proc::run;
 use offsync_core::rip::Rip;
 use offsync_core::rules::Rules;
 use offsync_core::session::Session;
 use offsync_core::shop::Shop;
 use offsync_core::startup::{Startup, BACKGROUND};
-use offsync_core::state::{State, Task};
+use offsync_core::state::{Running, State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
@@ -53,6 +54,7 @@ pub struct App {
     pub known: Known,
     /// What is known of the songs of rules between music services.
     pub links: Memory,
+    feeds: Feeds,
     pub startup: Startup,
     devices: Mutex<Devices>,
     /// A playlist changed since the last automatic sync.
@@ -99,6 +101,7 @@ impl App {
             rates: Rates::default(),
             known: Known::load(data.join("known.json")),
             links: Memory::load(data.join("links.json")),
+            feeds: Feeds::default(),
             startup: Startup::new(&home, &dirs::config_dir().unwrap_or_default(), program()?),
             devices: Mutex::default(),
             news: AtomicBool::new(false),
@@ -223,7 +226,40 @@ impl App {
             quiet,
             only,
         };
-        rip.run(&mut Web::new(&self.session, &self.lang()))
+        let podcasts = Podcasts {
+            env: &self.env,
+            state: &self.state,
+            store: &self.store,
+            feeds: &self.feeds,
+            web: &podcast::Web,
+            pause: Duration::from_secs(5),
+            quiet,
+            only,
+        };
+        // Podcasts first: a few episodes do not have to wait for a playlist of a thousand songs.
+        let first = |running: &Running| podcasts.run(running);
+        let first: Option<&dyn Fn(&Running) -> bool> = podcasts.any().then_some(&first);
+        rip.run_after(first, &mut Web::new(&self.session, &self.lang()))
+    }
+
+    /// Before a device is filled: begin to look for what is new. The sync sees that this runs, so a
+    /// player is ejected only when that is on it too.
+    pub fn look_first(self: &Shared) {
+        if !self.store.load().live || self.state.running(Task::Download) {
+            return;
+        }
+        let app = self.clone();
+        let look = std::thread::spawn(move || {
+            if app.download(true) {
+                app.news.store(true, Ordering::Relaxed);
+            }
+        });
+        for _ in 0..40 {
+            if look.is_finished() || self.state.running(Task::Download) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// False when it could not begin, because of another one or a removal.
@@ -393,6 +429,7 @@ impl App {
         let mut round = 0u32;
         let mut tries = 0;
         let mut waiting = BTreeSet::new();
+        let mut arrived = false;
         loop {
             std::thread::sleep(Duration::from_secs(4));
             let now: HashSet<PathBuf> = mount_points().into_iter().collect();
@@ -423,6 +460,7 @@ impl App {
             if !fresh.is_empty() && cfg.paused {
                 self.state.note(Msg::new("sync.paused"));
             }
+            arrived |= !fresh.is_empty() && !cfg.paused;
             waiting.extend(fresh);
             if self.news.swap(false, Ordering::Relaxed) {
                 waiting.extend(ready.iter().cloned());
@@ -449,7 +487,11 @@ impl App {
                 let app = self.clone();
                 // While paused there is only what the user asked for.
                 let asked = cfg.paused;
+                let look = std::mem::take(&mut arrived);
                 std::thread::spawn(move || {
+                    if look {
+                        app.look_first();
+                    }
                     let devices: Vec<String> = all.keys().cloned().collect();
                     let how = if asked { How::Only(&devices) } else { How::Automatic(&devices) };
                     if !app.sync(how) {
@@ -543,6 +585,7 @@ fn main() {
             commands::quit,
             commands::space,
             commands::service_playlists,
+            commands::podcast_search,
             commands::link_matches,
             commands::link_search,
             commands::link_choose,

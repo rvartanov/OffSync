@@ -10,6 +10,7 @@ use offsync_core::known::Room;
 use offsync_core::library::{songs_of, Listed};
 use offsync_core::links::{Count, Match, Playlist, Service, Start};
 use offsync_core::mtp::Watch;
+use offsync_core::podcast::{self, Found};
 use offsync_core::proc::run;
 use offsync_core::rules::Space;
 use offsync_core::session::{parse_cookie_file, Cookie};
@@ -165,6 +166,16 @@ pub async fn link_search(
     text: String,
 ) -> Result<Vec<Song>, String> {
     ask_service(app, service, move |s| s.search(&text)).await
+}
+
+/// Find podcasts by name, or by an address that the user gives.
+#[tauri::command]
+pub async fn podcast_search(app: State<'_, Shared>, text: String) -> Result<Vec<Found>, String> {
+    background(&app, move |app| {
+        let lang = app.lang();
+        podcast::search(&podcast::Web, &text, &lang).map_err(|m| m.text(&lang))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -407,7 +418,10 @@ pub fn start(app: State<Shared>, task: String) {
                 app.news.store(true, Ordering::Relaxed);
             }
         }
-        "sync" => _ = app.sync(How::All),
+        "sync" => {
+            app.look_first();
+            app.sync(How::All);
+        }
         _ => {}
     });
 }

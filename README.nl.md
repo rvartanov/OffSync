@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-OffSync downloadt playlists van YouTube Music en zet ze op een speler zonder internet: een
+OffSync downloadt playlists van YouTube Music en afleveringen van podcasts, en zet ze op een speler zonder internet: een
 USB-koptelefoon (zoals een Shokz) of een Garmin-horloge dat muziek afspeelt. Het is een app voor
 macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube of Google.
 
@@ -43,6 +43,11 @@ Open Systeeminstellingen, Privacy en beveiliging, en kies daar "Open toch". Na e
    van de playlist; de map voor alle downloads staat in Instellingen.
 4. **Downloaden**, dan **Nu syncen**.
 
+**Podcasts** (eigen tabblad): kies "Podcast toevoegen" en zoek op naam, of plak een RSS-adres of een link van Apple
+Podcasts. Kies hoeveel afleveringen je wilt bewaren, van alleen de laatste tot 20, en de apparaten. Je hoeft hiervoor niet in
+te loggen. OffSync zoekt in de open lijst van Apple Podcasts; wat alleen bij Spotify staat, zit daar niet in en kun je niet
+volgen. Een podcast op YouTube volg je als playlist.
+
 Daarna:
 
 - Zolang OffSync open is, kijkt het elk kwartier naar de playlists, downloadt het nieuwe nummers en
@@ -50,6 +55,12 @@ Daarna:
 - Een gekoppelde USB-speler synct als je hem aansluit en wordt daarna uitgeworpen. Wordt er nog
   gedownload, dan blijft hij aangesloten tot de rest er ook op staat. Bij een horloge
   staat syncen bij aansluiten uit totdat je het aanzet.
+- Muziek en podcasts gaan in één rij met downloads en in één sync. Sluit je een apparaat aan, dan begint OffSync eerst te kijken
+  of er iets nieuws is. Zo staat een nieuwe aflevering erop voordat de speler wordt uitgeworpen.
+- Heeft een podcast een nieuwe aflevering, dan downloadt OffSync die en wist het daarna de oudste, op de computer en bij
+  de volgende sync op de apparaten. Het wist alleen wat het er zelf heeft gezet. Komt de nieuwe niet binnen, dan blijft de oudere
+  staan. Is de feed leeg of niet helemaal te lezen, dan wordt er niets gewist.
+- "Eigen naam" bij een apparaat (Apparaten) is de naam die OffSync laat zien. Op het apparaat zelf verandert er niets.
 - Geef je een regel een andere playlist of haal je er een apparaat af, dan vraagt OffSync wat er met de
   oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.
 - Nummers downloaden naast elkaar, vijf tegelijk. Met "Downloads tegelijk" in Instellingen kies je 1 tot 10. Bij veel

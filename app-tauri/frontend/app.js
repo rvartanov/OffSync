@@ -1,7 +1,7 @@
 'use strict';
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['playlists', 'devices', 'services', 'settings', 'log'];
+const VIEWS = ['playlists', 'podcasts', 'devices', 'services', 'settings', 'log'];
 const RATES = [128, 192, 256, 320]; // 320 is the download as it is
 
 const texts = {};
@@ -114,7 +114,8 @@ function view() {
 }
 /** A rule that does not work is worth a look from every page. */
 function markViews() {
-  const broken = { playlists: groups().some((rule) => whyBroken(rule).length), services: cfg.links.some((l) => status.broken.some((b) => b.id === l.id)) };
+  const bad = (rules) => rules.some((rule) => whyBroken(rule).length);
+  const broken = { playlists: bad(groups().filter((r) => !isPodcast(r))), podcasts: bad(groups().filter(isPodcast)), services: cfg.links.some((l) => status.broken.some((b) => b.id === l.id)) };
   for (const [name, bad] of Object.entries(broken)) {
     const link = document.querySelector(`.ds-destinations a[href="#${name}"]`);
     if (Boolean(link.querySelector('svg')) === bad) continue;
@@ -139,6 +140,8 @@ function showView() {
 
 /** How a rule names its device; the same as `Device::key` in the core. */
 const keyOf = (d) => `${d.kind}:${(d.kind === 'mtp' ? d.serial : d.uuid) || d.name}`;
+/** The user's own name for a device, or else what it calls itself. */
+const nameOf = (d) => d.alias || d.name;
 const deviceOf = (key) => cfg.devices.find((d) => keyOf(d) === key);
 function size(bytes) {
   const [n, unit] = bytes >= 1e9 ? [bytes / 1e9, 'GB'] : [bytes / 1e6, 'MB'];
@@ -155,7 +158,7 @@ const measure = (next) => invoke('space', { cfg: next, counts: counts() });
 function sayRoom(node, key, spaces, asked) {
   const s = spaces.find((x) => x.device === key);
   const room = roomOf(key);
-  const values = { size: size(asked === undefined ? s.needs : asked), device: deviceOf(key).name };
+  const values = { size: size(asked === undefined ? s.needs : asked), device: nameOf(deviceOf(key)) };
   const left = room ? room.free + s.filled - s.needs : 0;
   if (room && left < 0) { tell(node, 'warning', t('room.no_fit', { ...values, short: size(-left) })); return; }
   node.className = 'ds-hint';
@@ -213,7 +216,7 @@ function roomBar(dev, on) {
   const parts = [];
   if (room) {
     const text = t(on ? 'room.used' : 'room.last', { used: size(room.total - room.free), free: size(room.free) });
-    parts.push(el('meter', { min: 0, max: room.total, value: room.total - room.free, 'aria-label': `${dev.name}: ${text}` }),
+    parts.push(el('meter', { min: 0, max: room.total, value: room.total - room.free, 'aria-label': `${nameOf(dev)}: ${text}` }),
       el('p', { className: 'ds-hint', textContent: text }));
   }
   const s = space.find((x) => x.device === key);
@@ -242,7 +245,7 @@ function renderStorage() {
   const here = cfg.devices.filter(isOn);
   $('storage').hidden = here.length === 0 || view() === 'devices';
   const cards = here.map((dev) => el('div', { className: 'ds-card' },
-    el('div', { className: 'name', textContent: dev.name }), connectedMark(true), ...roomBar(dev, true),
+    el('div', { className: 'name', textContent: nameOf(dev) }), connectedMark(true), ...roomBar(dev, true),
     ...(dev.kind === 'mtp' ? [] : [ejectLine(dev)])));
   // Only after a change, so that the button keeps the focus.
   if ($('storage-list').innerHTML !== cards.map((c) => c.outerHTML).join('')) $('storage-list').replaceChildren(...cards);
@@ -255,14 +258,18 @@ const connectedMark = (on) => el('span', {},
 
 /** The music is a folder of the user, not a playlist. The same as `Rule::is_folder` in the core. */
 const isFolder = (rule) => rule.id.startsWith('folder:');
-/** One rule on the page: a playlist or folder, with everything the core keeps for it. That is one
+/** The same as `Rule::is_podcast` in the core. */
+const isPodcast = (rule) => rule.id.startsWith('feed:');
+/** A text about songs, or the one about episodes. */
+const tOf = (rule, song, episode, values) => t(isPodcast(rule) ? episode : song, values);
+/** One rule on the page: a playlist, folder or podcast, with everything the core keeps for it. That is one
  * part for each device, or one without a device when the music stays on this computer. */
 function groups(now = cfg) {
   const all = new Map();
   for (const part of now.playlists) all.set(part.id, [...(all.get(part.id) || []), part]);
   return [...all.values()].map((parts) => ({ ...parts[0], parts }));
 }
-const placeName = (key) => { const d = deviceOf(key); return d ? d.name : t(key ? 'rule.nowhere' : 'rule.here'); };
+const placeName = (key) => { const d = deviceOf(key); return d ? nameOf(d) : t(key ? 'rule.nowhere' : 'rule.here'); };
 /** What is wrong, for each device. `again`: trying again can help. */
 function whyBroken({ id, parts }) {
   const broken = status ? status.broken.filter((b) => b.id === id) : [];
@@ -280,10 +287,10 @@ const opened = new Set();
 const listed = new Map();
 function songList(rule, missed) {
   const [, , all] = songsOf('', rule.id) || songsOf(rule.parts[0].device, rule.id) || [];
-  const title = el('summary', {}, all === undefined ? t('list.title') : t('list.count', { count: all }),
+  const title = el('summary', {}, all === undefined ? tOf(rule, 'list.title', 'podcast.list') : tOf(rule, 'list.count', 'podcast.list_count', { count: all }),
     ...(missed.length ? [' ', mark('warning', t('missed.count', { count: missed.length }))] : []));
   const wrong = new Set(missed.map((s) => s.name));
-  const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${t('list.title')}: ${rule.name}` });
+  const list = el('ul', { tabIndex: 0, hidden: true, 'aria-label': `${tOf(rule, 'list.title', 'podcast.list')}: ${rule.name}` });
   const none = el('p', { className: 'ds-hint', role: 'status' });
   const show = (songs) => {
     const rows = [...missed.map((s) => el('li', { className: 'ds-icon-item ds-icon-item--warning failed' },
@@ -292,7 +299,7 @@ function songList(rule, missed) {
         .map((s) => el('li', { textContent: s.here ? s.name : `${s.name} (${t('list.not_here')})` }))];
     list.hidden = !rows.length;
     list.replaceChildren(...rows);
-    none.textContent = rows.length ? '' : t('list.none');
+    none.textContent = rows.length ? '' : tOf(rule, 'list.none', 'podcast.list_none');
   };
   const node = el('details', { className: 'songs', open: opened.has(rule.id) }, title,
     ...(missed.length ? [el('p', { className: 'ds-hint', textContent: t('missed.how') })] : []), list, none);
@@ -311,8 +318,8 @@ function ruleCard(rule) {
     return own === undefined ? '' : t('room.on', { size: size(own), place });
   };
   const paired = rule.parts.map((p) => deviceOf(p.device)).filter(Boolean);
-  const facts = [isFolder(rule) ? t('rule.source_is', { path: rule.source_dir }) : on('', t('room.place')),
-    ...paired.map((d) => [on(keyOf(d), d.name), t('rate.kbps', { rate: d.bitrate })].filter(Boolean).join(', '))].filter(Boolean).join(' · ');
+  const facts = [isPodcast(rule) ? keeps(rule.keep) : '', isFolder(rule) ? t('rule.source_is', { path: rule.source_dir }) : on('', t('room.place')),
+    ...paired.map((d) => [on(keyOf(d), nameOf(d)), t('rate.kbps', { rate: d.bitrate })].filter(Boolean).join(', '))].filter(Boolean).join(' · ');
   const places = rule.parts.filter((p) => p.device);
   const name = `${rule.name} → ${(places.length ? places : rule.parts).map((p) => placeName(p.device)).join(', ')}`;
   const wrong = whyBroken(rule);
@@ -343,7 +350,7 @@ function ruleCard(rule) {
   }));
   const { asked, songs } = (status && (status.missed || []).find((m) => m.id === rule.id)) || { songs: [] };
   if (songs.length) {
-    const label = t(asked ? 'missed.busy' : 'missed.again');
+    const label = asked ? t('missed.busy') : tOf(rule, 'missed.again', 'podcast.again');
     buttons.unshift(button(label, async () => {
       await ask('retry_songs', { id: rule.id });
       await refresh();
@@ -358,21 +365,26 @@ function renderRules() {
   const now = JSON.stringify([cfg, space, status && [status.broken, status.missed]]);
   if (now === drawnRules) { renderHealth(); return; }
   drawnRules = now;
-  $('rules-none').hidden = cfg.playlists.length > 0;
-  $('rules').replaceChildren(...groups().map(ruleCard));
+  const podcasts = groups().filter(isPodcast);
+  const others = groups().filter((rule) => !isPodcast(rule));
+  $('rules-none').hidden = others.length > 0;
+  $('rules').replaceChildren(...others.map(ruleCard));
+  $('podcasts-none').hidden = podcasts.length > 0;
+  $('podcast-rules').replaceChildren(...podcasts.map(ruleCard));
   renderHealth();
 }
 /** Per rule: what is there, and what is going on now. Only the text and the bar change. */
 function renderHealth() {
-  for (const node of document.querySelectorAll('#rules .health')) {
+  for (const node of document.querySelectorAll('#rules .health, #podcast-rules .health')) {
     const { id, device } = node.dataset;
     const job = status && (device ? status.sync : status.download);
     const busy = Boolean(job && job.running && job.id === id && job.device === device);
     const [, have, all] = songsOf(device, id) || [];
     const place = device ? placeName(device) : t('health.downloads');
     const done = all !== undefined && have >= all;
-    const text = busy && job.of > 0 ? t(device ? 'health.copying' : 'health.downloading', { done: job.done, of: job.of })
-      : busy ? t('health.reading') : all === undefined ? '' : t(done ? 'health.all' : 'health.some', { have, all });
+    const text = busy && job.of > 0 ? t(device ? 'health.copying' : isPodcast({ id }) ? 'podcast.downloading' : 'health.downloading', { done: job.done, of: job.of })
+      : busy ? t('health.reading') : all === undefined ? ''
+        : done ? tOf({ id }, 'health.all', 'podcast.all', { all }) : tOf({ id }, 'health.some', 'podcast.some', { have, all });
     node.hidden = !text;
     const line = text && `${place}: ${text}`;
     if (node.firstChild.textContent !== line) {
@@ -384,18 +396,22 @@ function renderHealth() {
   }
 }
 
+const KEEP = [1, 2, 3, 5, 10, 20];
+const keeps = (count) => (count > 1 ? t('podcast.keep_some', { count }) : t('podcast.keep_one'));
+let podcast = false; // is the dialog about a podcast?
 let editing = null; // the rule that is changed, or nothing for a new one
-let picked = null; // the playlist: { id, title }, or a folder: { id, title, path }
+let picked = null; // the playlist: { id, title }, a folder: { id, title, path }, or a podcast: { id, title, feed }
 let pickedBefore = null; // the choice at the other source, to come back to
 const chosenDevices = () => [...document.querySelectorAll('#rule-devices input:checked')].map((i) => i.value);
 function draft(now = cfg) {
   const next = structuredClone(now);
-  if (!picked || (picked.path !== undefined) !== $('from-folder').checked) return null;
+  if (!picked || !podcast && (picked.path !== undefined) !== $('from-folder').checked) return null;
   const chosen = chosenDevices();
   const before = editing ? next.playlists.filter((r) => r.id === editing.id) : [];
   const parts = (chosen.length ? chosen : ['']).map((device) => {
     const same = before.find((r) => r.device === device);
     const part = { ...(same || { ...(before[0] || (editing ? editing.parts[0] : { enabled: true })), folder: '' }), name: picked.title, id: picked.id, device };
+    if (podcast) Object.assign(part, { feed: picked.feed, keep: Number($('podcast-keep').value) });
     // The core gives new folders. A playlist never takes over the folder of another one.
     if (!editing || editing.id !== part.id) Object.assign(part, { folder: '', rip_dir: '', source_dir: picked.path || '' });
     return part;
@@ -446,18 +462,62 @@ function renderRemote() {
 }
 /** A playlist, or a folder of the user. */
 function renderSource() {
-  const folder = $('from-folder').checked;
+  const folder = !podcast && $('from-folder').checked;
+  $('source-podcast').hidden = !podcast;
+  $('podcast-find').hidden = Boolean(editing);
+  $('source-kind').hidden = podcast;
   $('source-folder').hidden = !folder;
-  $('source-list').hidden = folder;
+  $('source-list').hidden = folder || podcast;
   $('rule-devices-how').hidden = folder;
   setText($('source-path'), picked && picked.path ? picked.path : t('rule.no_folder'));
 }
-function openRule(rule) {
+let offers = []; // the podcasts that were found
+let searches = 0;
+function renderOffers() {
+  $('podcast-choices').hidden = !offers.length;
+  $('podcast-offers').replaceChildren(...offers.map((p) => {
+    const input = el('input', { type: 'radio', name: 'podcast', checked: Boolean(picked) && picked.id === p.id });
+    input.onchange = () => { picked = p; ruleChanged(); };
+    return el('li', {}, el('label', { className: 'ds-check' }, input,
+      el('span', {}, p.title, el('span', { className: 'ds-hint', textContent: p.author ? ` · ${p.author}` : '' }))));
+  }));
+}
+function findPodcasts() {
+  const text = $('podcast-text').value.trim();
+  if (!text) { $('podcast-text').focus(); return undefined; }
+  return busy($('podcast-go'), 'podcast.going', async () => {
+    const mine = ++searches;
+    let note = '';
+    let found = [];
+    try {
+      found = await invoke('podcast_search', { text });
+      if (!found.length) note = t('podcast.nothing');
+    } catch (e) { note = t(String(e)); }
+    if (mine !== searches) return; // the dialog was opened again
+    offers = found;
+    // An address gives one podcast: that is the choice.
+    picked = offers.length === 1 ? offers[0] : null;
+    setText($('podcast-note'), note);
+    renderOffers();
+    ruleChanged();
+  });
+}
+function openRule(rule, asPodcast = Boolean(rule) && isPodcast(rule)) {
+  podcast = asPodcast;
+  searches++;
+  offers = [];
+  $('podcast-text').value = '';
+  $('podcast-note').textContent = '';
+  const keep = rule && podcast ? rule.keep : 2;
+  $('podcast-keep').replaceChildren(...[...new Set([...KEEP, keep])].sort((a, b) => a - b)
+    .map((n) => el('option', { value: String(n), textContent: keeps(n) })));
+  $('podcast-keep').value = String(keep);
+  renderOffers();
   pickedBefore = null;
   editing = rule ? { ...rule, at: cfg.playlists.findIndex((r) => r.id === rule.id) } : null;
-  picked = rule ? { id: rule.id, title: rule.name, ...(isFolder(rule) ? { path: rule.source_dir } : {}) } : null;
+  picked = rule ? { id: rule.id, title: rule.name, ...(isFolder(rule) ? { path: rule.source_dir } : podcast ? { feed: rule.feed } : {}) } : null;
   $(rule && isFolder(rule) ? 'from-folder' : 'from-list').checked = true;
-  $('rule-title').textContent = t(rule ? 'rule.change' : 'rules.new');
+  $('rule-title').textContent = podcast ? rule ? `${t('podcast.change')}: ${rule.name}` : t('podcast.new') : t(rule ? 'rule.change' : 'rules.new');
   $('search').value = '';
   // A device that is not paired any more stays the choice until the user takes it off.
   const now = rule ? rule.parts.map((p) => p.device).filter(Boolean) : cfg.devices.length === 1 ? [keyOf(cfg.devices[0])] : [];
@@ -474,12 +534,12 @@ function openRule(rule) {
 }
 function saveRule(e) {
   e.preventDefault();
-  const folder = $('from-folder').checked;
-  if (!draft()) { ruleProblem(t(folder ? 'rule.need_folder' : 'rule.need_playlist')); return; }
+  const folder = !podcast && $('from-folder').checked;
+  if (!draft()) { ruleProblem(t(podcast ? 'podcast.need' : folder ? 'rule.need_folder' : 'rule.need_playlist')); return; }
   if (folder && !chosenDevices().length) { ruleProblem(t('rule.need_device')); return; }
   const made = draft();
   // Before anything of the old one goes, the new one has to be possible.
-  if (cfg.playlists.some((r) => r.id === made.id) && (!editing || editing.id !== made.id)) { ruleProblem(t('rule.exists')); return; }
+  if (cfg.playlists.some((r) => r.id === made.id) && (!editing || editing.id !== made.id)) { ruleProblem(t(podcast ? 'podcast.exists' : 'rule.exists')); return; }
   const old = leaves(made);
   const places = old.some((p) => deviceOf(p.device)) || editing && editing.id !== made.id && !isFolder(editing);
   if (places) openRemove({ ...editing, parts: old }, editing.id !== made.id);
@@ -499,7 +559,7 @@ async function storeRule() {
   $('rule').close();
   renderRules();
   measureAll();
-  $('rule-new').focus();
+  $(podcast ? 'podcast-new' : 'rule-new').focus();
 }
 
 let removing = null;
@@ -516,7 +576,7 @@ function openRemove(rule, other) {
   const downloads = !isFolder(rule) && other !== false;
   $('remove-downloads').checked = changing && downloads;
   $('remove-downloads').closest('label').hidden = !downloads;
-  $('remove-text').textContent = t(changing ? 'change.text' : isFolder(rule) ? 'remove.folder' : 'remove.text');
+  $('remove-text').textContent = t(changing ? 'change.text' : isFolder(rule) ? 'remove.folder' : isPodcast(rule) ? 'podcast.remove' : 'remove.text');
   $('remove-problem').hidden = true;
   $('remove').showModal();
 }
@@ -545,7 +605,7 @@ function removeRule(e) {
     if (changing) await storeRule();
     renderRules();
     await refresh();
-    if (!$('rule').open) $('rule-new').focus();
+    if (!$('rule').open) $(isPodcast(removing) ? 'podcast-new' : 'rule-new').focus();
   });
 }
 function keepFiles() {
@@ -602,7 +662,7 @@ let rating = null; // { key, rate, select }
 function openRate(key, select) {
   const rate = Number(select.value);
   rating = { key, rate, select };
-  $('rate-title').textContent = t('rate.title', { device: deviceOf(key).name, rate });
+  $('rate-title').textContent = t('rate.title', { device: nameOf(deviceOf(key)), rate });
   const next = structuredClone(cfg);
   next.devices.find((d) => keyOf(d) === key).bitrate = rate;
   showRoom($('rate-room'), next, [key]);
@@ -635,27 +695,34 @@ function deviceCard(dev, on) {
   if (on && dev.kind !== 'mtp') {
     end.push(ejectLine(dev));
   }
-  const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${dev.name}` });
+  const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${nameOf(dev)}` });
   bar.dataset.device = key;
   const doing = el('p', { className: 'doing', hidden: true });
   doing.dataset.device = key;
   const roomHere = el('div', { className: 'room' });
   roomHere.dataset.device = key;
+  const alias = el('input', { className: 'ds-input', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 60, value: dev.alias || '', placeholder: dev.name });
+  alias.onchange = async () => {
+    const now = alias.value.trim();
+    if (!await changeDevice(key, (d) => { d.alias = now; })) alias.value = dev.alias || '';
+    else { renderRules(); await refresh(); }
+  };
   return el('div', { className: 'ds-card' },
     el('div', { className: 'line' },
-      el('div', { className: 'grow' }, el('h3', { className: 'name', textContent: dev.name }),
-        el('div', { className: 'ds-hint', textContent: kindName(dev.kind) })),
+      el('div', { className: 'grow' }, el('h3', { className: 'name', textContent: nameOf(dev) }),
+        el('div', { className: 'ds-hint', textContent: dev.alias ? t('dev.alias_how', { kind: kindName(dev.kind), name: dev.name }) : kindName(dev.kind) })),
       connectedMark(on),
       button(t('dev.unpair'), async () => {
         await save((c) => { c.devices = c.devices.filter((d) => keyOf(d) !== key); });
         await refresh();
         $('find').focus();
-      }, { 'aria-label': `${t('dev.unpair')}: ${dev.name}` })),
+      }, { 'aria-label': `${t('dev.unpair')}: ${nameOf(dev)}` })),
+    el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('dev.alias') }), alias),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
     ...switches, roomHere, doing, bar, ...end);
 }
 const ejectLine = (dev) => el('div', { className: 'line gap' }, button(t('eject.do'),
-  (e) => busy(e.target, 'eject.busy', () => eject(keyOf(dev), false)), { 'aria-label': `${t('eject.do')}: ${dev.name}` }));
+  (e) => busy(e.target, 'eject.busy', () => eject(keyOf(dev), false)), { 'aria-label': `${t('eject.do')}: ${nameOf(dev)}` }));
 let ejecting = null;
 async function eject(key, stop) {
   try {
@@ -664,7 +731,7 @@ async function eject(key, stop) {
   } catch (e) {
     if (String(e) !== 'dev.sync_busy') { problem(t(String(e))); } else {
       ejecting = key;
-      $('eject-title').textContent = t('eject.title', { name: deviceOf(key).name });
+      $('eject-title').textContent = t('eject.title', { name: nameOf(deviceOf(key)) });
       $('eject').showModal();
     }
   }
@@ -844,7 +911,11 @@ $('startup').onchange = async () => {
 $('background-close').onclick = () => invoke('close_window');
 $('background-quit').onclick = () => invoke('quit');
 $('quit').onclick = () => invoke('quit');
-$('rule-new').onclick = () => openRule(null);
+$('rule-new').onclick = () => openRule(null, false);
+$('podcast-new').onclick = () => openRule(null, true);
+$('podcast-go').onclick = findPodcasts;
+$('podcast-text').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); findPodcasts(); } };
+$('podcast-keep').onchange = () => ruleChanged();
 $('rule-form').onsubmit = saveRule;
 $('from-list').onchange = $('from-folder').onchange = () => {
   [picked, pickedBefore] = [pickedBefore, picked];

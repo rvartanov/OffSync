@@ -98,7 +98,7 @@ fn remove_parts(dir: &Path, track: &Track) {
 }
 
 /// What a download of this rule works on.
-fn download_part(rule: &Rule) -> String {
+pub fn download_part(rule: &Rule) -> String {
     [&rule.id[..], &rule.rip_dir, &rule.source_dir].join("\n")
 }
 
@@ -533,12 +533,22 @@ impl Rip<'_> {
 
     /// `None` when nothing was started; otherwise, is there something new for the devices?
     pub fn run(&self, web: &mut dyn Browse) -> Option<bool> {
+        self.run_after(None, web)
+    }
+
+    /// The same, with other downloads before it in the same row. Those need no sign-in.
+    pub fn run_after(
+        &self,
+        first: Option<&dyn Fn(&Running) -> bool>,
+        web: &mut dyn Browse,
+    ) -> Option<bool> {
         let cfg = self.store.load();
         let rules: Vec<&Rule> =
-            cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()).collect();
+            cfg.playlists.iter().filter(|r| r.enabled && r.is_playlist()).collect();
         let rules: Vec<&Rule> =
             rules.into_iter().filter(|r| self.only.is_none_or(|id| r.id == id)).collect();
-        if !self.session.signed_in() {
+        let signed_in = self.session.signed_in();
+        if !signed_in {
             let why = Msg::new("yt.signed_out");
             let mut news = false;
             for rule in &rules {
@@ -548,7 +558,8 @@ impl Rip<'_> {
             if news || !self.quiet && !(rules.is_empty() && !cfg.playlists.is_empty()) {
                 self.state.note(why);
             }
-            return None;
+            // Without those there is nothing to do.
+            first?;
         }
         let running = if self.quiet {
             self.state.start_automatic(Task::Download)?
@@ -558,7 +569,8 @@ impl Rip<'_> {
         if self.quiet && self.store.load().paused {
             return None;
         }
-        let mut changed = false;
+        let mut changed = first.is_some_and(|first| first(&running));
+        let rules = if signed_in { rules } else { vec![] };
         let mut done = HashSet::new();
         let mut held = vec![];
         let mut one = |rule: &Rule, held: Option<&mut Vec<Rule>>| {

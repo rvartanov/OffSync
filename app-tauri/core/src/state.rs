@@ -323,7 +323,7 @@ impl State {
             "sync.not_connected" => cfg
                 .devices
                 .iter()
-                .any(|d| msg.args.iter().any(|(_, name)| *name == d.name) && !connected(d)),
+                .any(|d| msg.args.iter().any(|(_, name)| name == d.shown()) && !connected(d)),
             _ => true,
         };
         self.lock().log.iter().rev().find(|(_, m)| holds(m)).cloned()
@@ -350,7 +350,7 @@ impl State {
     pub fn summary(&self, cfg: &Config, signed_in: bool) -> (Msg, bool) {
         let rules: Vec<_> = cfg.playlists.iter().filter(|r| r.enabled).collect();
         let links: Vec<_> = cfg.links.iter().filter(|l| l.enabled).collect();
-        if !signed_in && (rules.iter().any(|r| !r.is_folder()) || !links.is_empty()) {
+        if !signed_in && (rules.iter().any(|r| r.is_playlist()) || !links.is_empty()) {
             return (Msg::new("yt.signed_out"), true);
         }
         let s = self.lock();

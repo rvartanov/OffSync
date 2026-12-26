@@ -15,6 +15,7 @@
   <a class="ds-brand" href="#playlists"><img src="icon.png" alt="" width="32" height="32">OffSync</a>
   <nav class="ds-destinations" data-t-label="nav.label">
     <a href="#playlists" data-t="nav.playlists"></a>
+    <a href="#podcasts" data-t="nav.podcasts"></a>
     <a href="#devices" data-t="nav.devices"></a>
     <a href="#services" data-t="nav.services"></a>
     <a href="#settings" data-t="nav.settings"></a>
@@ -55,6 +56,13 @@
     <p class="ds-hint" id="rules-none" data-t="rules.none"></p>
     <div id="rules" class="stack"></div>
     <p><button type="button" class="ds-btn ds-btn--primary" id="rule-new" data-t="rules.new"></button></p>
+  </section>
+
+  <section id="podcasts" hidden>
+    <p class="ds-hint" data-t="podcast.how"></p>
+    <p class="ds-hint" id="podcasts-none" data-t="podcast.none"></p>
+    <div id="podcast-rules" class="stack"></div>
+    <p><button type="button" class="ds-btn ds-btn--primary" id="podcast-new" data-t="podcast.new"></button></p>
   </section>
 
   <section id="devices" hidden>
@@ -132,6 +140,11 @@
         <p data-t="faq.keychain_when"></p>
       </details>
       <details>
+        <summary data-t="faq.podcast"></summary>
+        <p data-t="faq.podcast_a"></p>
+        <p data-t="faq.podcast_goes"></p>
+      </details>
+      <details>
         <summary data-t="faq.missing"></summary>
         <p data-t="faq.missing_a"></p>
       </details>
@@ -196,7 +209,25 @@
 <dialog id="rule" class="ds-card" aria-labelledby="rule-title">
   <form id="rule-form" novalidate>
     <h2 id="rule-title"></h2>
-    <fieldset class="choices">
+    <div id="source-podcast" hidden>
+      <div id="podcast-find">
+        <div class="line find">
+          <label class="ds-field grow"><span class="ds-label" data-t="podcast.search"></span>
+            <input class="ds-input" id="podcast-text" type="search" autocomplete="off" spellcheck="false" aria-describedby="podcast-where"></label>
+          <button type="button" class="ds-btn" id="podcast-go" data-t="podcast.go"></button>
+        </div>
+        <p id="podcast-where" class="ds-hint" data-t="podcast.where"></p>
+        <p id="podcast-note" class="ds-hint" role="status"></p>
+        <fieldset class="choices" id="podcast-choices" hidden>
+          <legend class="ds-label" data-t="podcast.offers"></legend>
+          <ul id="podcast-offers" class="plain"></ul>
+        </fieldset>
+      </div>
+      <label class="ds-field"><span class="ds-label" data-t="podcast.keep"></span>
+        <select class="ds-select" id="podcast-keep" aria-describedby="podcast-keep-how"></select></label>
+      <p id="podcast-keep-how" class="ds-hint" data-t="podcast.keep_how"></p>
+    </div>
+    <fieldset class="choices" id="source-kind">
       <legend class="ds-label" data-t="rule.source"></legend>
       <div class="line">
         <label class="ds-check"><input type="radio" name="source" id="from-list" value="list"><span data-t="rule.from_list"></span></label>

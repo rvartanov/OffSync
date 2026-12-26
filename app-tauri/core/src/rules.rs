@@ -18,8 +18,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Bytes of an average song of four minutes, for songs that were not downloaded yet.
-fn guess(bitrate: u32) -> u64 {
+/// Bytes of an average song of four minutes, or of an episode, for what were not downloaded yet.
+fn guess(rule: &Rule, bitrate: u32) -> u64 {
+    if rule.is_podcast() {
+        // Three quarters of an hour of speech.
+        return u64::from(bitrate.min(128)) * 1000 / 8 * 2700;
+    }
     // A download itself has 256 kbps at most.
     u64::from(bitrate.min(256)) * 1000 / 8 * 240
 }
@@ -61,7 +65,8 @@ impl Rules<'_> {
         let dir = cfg.rule_dir(rule, &self.env.home);
         let index = dir.as_deref().map(Index::load).unwrap_or_default();
         let listed = index.playlists.get(&rule.id).map(Vec::len);
-        let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize)).unwrap_or(0);
+        let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize));
+        let all = all.unwrap_or(if rule.is_podcast() { rule.keep as usize } else { 0 });
         let mut files =
             dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
         files.truncate(all);
@@ -88,7 +93,7 @@ impl Rules<'_> {
             return local::estimate(&files, device.bitrate, plays);
         }
         let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
-        ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(device.bitrate)
+        ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(rule, device.bitrate)
     }
 
     /// How much room the downloads of all rules take on this computer.
@@ -98,7 +103,7 @@ impl Rules<'_> {
         for rule in cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()) {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
-            let size = there + missing * guess(ORIGINAL);
+            let size = there + missing * guess(rule, ORIGINAL);
             let all = files.len() + missing as usize;
             if all > 0 && songs.iter().all(|s| s.0 != rule.id) {
                 songs.push((rule.id.clone(), files.len(), all));
@@ -192,7 +197,7 @@ impl Rules<'_> {
     }
 
     fn eject_target(&self, target: &Target, eject: &dyn Fn(&Path) -> bool) -> Result<(), Msg> {
-        let name = &target.device.name;
+        let name = target.device.shown();
         let At::Disk(volume) = &target.at else { return Err(Msg::new("dev.not_there")) };
         if !eject(&target.disk(volume)?) {
             return Err(Msg::new("sync.not_ejected").with("name", name));
@@ -305,7 +310,7 @@ impl Rules<'_> {
             At::Watch(watch) => mtp::clear(self.env, watch, &shown)?,
         };
         self.known.forget(&rule.device, &shown);
-        self.say_cleared(&target.device.name, removed);
+        self.say_cleared(target.device.shown(), removed);
         Ok(())
     }
 

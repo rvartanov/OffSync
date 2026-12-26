@@ -2,7 +2,7 @@
 
 [Nederlands](README.nl.md)
 
-OffSync downloads playlists from YouTube Music and puts them on an offline player: a USB headset
+OffSync downloads playlists from YouTube Music and episodes of podcasts, and puts them on an offline player: a USB headset
 (such as a Shokz) or a Garmin watch that plays music. It is a desktop app for macOS and Linux, part
 of MegaVibe, and not affiliated with YouTube or Google.
 
@@ -42,6 +42,11 @@ once whether OffSync may use the keychain; enter the password of your Mac and ch
    playlist; the folder for all downloads is in Settings.
 4. **Download**, then **Sync now**.
 
+**Podcasts** (their own tab): choose "Add podcast" and search by name, or paste an RSS address or a link of Apple
+Podcasts. Choose how many episodes to keep, from only the latest up to 20, and the devices. You do not have to
+sign in for this. OffSync searches the open list of Apple Podcasts; what is only on Spotify is not in it and cannot be
+followed. You follow a podcast on YouTube as a playlist.
+
 After that:
 
 - While OffSync is open it looks at the playlists every 15 minutes, downloads new tracks and brings
@@ -49,6 +54,12 @@ After that:
 - A paired USB player syncs when you connect it, and is ejected afterwards. While songs are still being
   downloaded it stays connected; the rest follows, and then it is ejected. For a watch, syncing when
   connected is off until you switch it on.
+- Music and podcasts share one row of downloads and one sync. When you connect a device, OffSync first begins to look for what
+  is new, so that a new episode is on it before the player is ejected.
+- When a podcast has a new episode, OffSync downloads it and then deletes the oldest one, on the computer and with the
+  next sync on the devices. It deletes only what it put there. When the new episode does not come in, the older one stays. When the
+  feed cannot be read completely or is empty, nothing is deleted.
+- "Your own name" at a device (Devices) is the name that OffSync shows. The device itself does not change.
 - When you give a rule another playlist or take a device off it, OffSync asks what to do with the old
   files: delete them or leave them. It deletes only what it put there itself.
 - Songs download beside each other, five at once. "Downloads at once" in Settings changes that, from 1 to 10. With many
