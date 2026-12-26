@@ -4,7 +4,7 @@
 
 ## Docs and changelog
 
-<!-- Which docs and which line under "Unreleased" changed with it. Nothing to update: say so and
+<!-- Which docs, which frequently asked questions in the app and which line under "Unreleased" changed with it. Nothing to update: say so and
 add the label `no-docs`. -->
 
 ## Checks

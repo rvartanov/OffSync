@@ -12,7 +12,9 @@ everybody can read every file, commit, issue and pull request.
 - Run the checks below yourself before a merge and name them in the pull request. CI runs them
   too, and nothing merges unless every check is green.
 - A change in behaviour, settings or install steps updates the docs that describe it and adds a
-  line under `## Unreleased` in `CHANGELOG.md`, in the same pull request.
+  line under `## Unreleased` in `CHANGELOG.md`, in the same pull request. Read the frequently asked questions
+  in the app too (`faq.*` in `app-tauri/frontend/i18n/`, Dutch and English): correct an answer that is no longer
+  true, and add a question when the change raises one.
 - Tests first for new behaviour, with made-up data only.
 - Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on. Existing tags are never rewritten.
 
