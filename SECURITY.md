@@ -20,6 +20,7 @@ differs.
   cookies of all sites to such a private file; OffSync keeps those of YouTube, or with the button for Apple Music only
   `media-user-token`, and removes the file.
   For Apple Music the downloader then goes to no site at all.
+  macOS 27 allows this only after the user turns it on for OffSync in System Settings; it can be off again afterwards.
 - **Signature (macOS).** Without a certificate each build is another app to macOS. `make-signing-key.sh`
   makes one that stays on this Mac, in a folder that only you can read. Who has that folder can make an app
   that macOS takes for OffSync, so do not share it or put it in a backup that others can read. The

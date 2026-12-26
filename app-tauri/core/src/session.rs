@@ -287,6 +287,11 @@ impl Session {
     }
 }
 
+/// Whether the system keeps this folder from OffSync. A folder that is not there is not kept from it.
+pub fn kept_from(folder: &Path) -> bool {
+    matches!(fs::read_dir(folder), Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+}
+
 pub struct LentCookies<'a> {
     session: &'a Session,
     pub file: PathBuf,
@@ -371,6 +376,19 @@ mod tests {
     fn session(dir: &Path) -> (Session, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         (Session::new(Box::new(store.clone()), dir), store)
+    }
+
+    #[test]
+    fn a_folder_that_may_not_be_read_is_told_from_one_that_is_not_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shut = dir.path().join("shut");
+        fs::create_dir(&shut).unwrap();
+        assert!(!kept_from(&shut));
+        assert!(!kept_from(&dir.path().join("none")));
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(kept_from(&shut));
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

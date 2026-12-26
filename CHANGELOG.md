@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.0-beta.12 (26-12-2026)
+
+- macOS 27 keeps the data of Chrome from other apps without asking you. OffSync now recognises that when you take over a sign-in, says
+  where to turn it on, and opens System Settings there.
+- When a sign-in cannot be taken over from Chrome, the log holds what the downloader said about it.
+
 ## 0.1.0-beta.11 (26-12-2026)
 
 - The sign-in at Apple Music can be taken over from Chrome, where a passkey works. OffSync keeps only the sign-in of Apple Music.

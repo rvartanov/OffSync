@@ -110,6 +110,8 @@ function core() {
       return w.podcasts || [];
     },
     open_about: () => null,
+    import_chrome: () => w.taken || 'done',
+    import_apple_chrome: () => w.taken || 'done',
     open_episode: () => null,
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
@@ -1094,7 +1096,7 @@ test('a running task can be stopped, in English too', async () => {
   await page.close();
 });
 
-const dialogs = ['folder', 'rule', 'remove', 'rate', 'eject', 'background', 'link', 'songs', 'pick', 'unlink'];
+const dialogs = ['folder', 'rule', 'remove', 'rate', 'eject', 'background', 'link', 'songs', 'pick', 'unlink', 'blocked'];
 for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
   test(`accessible at ${width} px, ${scheme}`, async () => {
     const page = await open({ width, height: 720 }, scheme);
@@ -1115,6 +1117,11 @@ for (const [width, scheme] of [[980, 'light'], [380, 'dark']]) {
         await page.locator(`#${view}`).waitFor();
       } else if (view === 'background') {
         await page.evaluate(() => window.sayBackground());
+      } else if (view === 'blocked') {
+        await go(page, 'settings');
+        await page.evaluate(() => { window.taken = 'blocked'; });
+        await page.locator('#chrome').click();
+        await page.locator('#blocked').waitFor();
       } else if (view === 'eject') {
         await go(page, 'devices');
         await page.evaluate(() => { window.state.sync = { running: true, progress: 'x', device: 'mass:U-1', done: 3, of: 10 }; });
@@ -1152,6 +1159,13 @@ test('signed in at Apple Music, a rule looks further than the library', async ()
   await box.getByText('Niet ingelogd bij Apple Music').waitFor();
   await box.getByRole('button', { name: 'Login uit Chrome overnemen' }).click();
   await page.waitForFunction(() => window.calls.some((c) => c[0] === 'import_apple_chrome'));
+  assert.equal(await page.locator('#blocked').isVisible(), false);
+  // macOS does not allow it: OffSync says where to turn it on.
+  await page.evaluate(() => { window.taken = 'blocked'; });
+  await box.getByRole('button', { name: 'Login uit Chrome overnemen' }).click();
+  await page.locator('#blocked').getByRole('button', { name: 'Systeeminstellingen openen' }).click();
+  assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'open_chrome_access')));
+  await page.locator('#blocked').getByRole('button', { name: 'Sluiten' }).click();
   if (process.env.SHOT_APPLE) await page.screenshot({ path: process.env.SHOT_APPLE });
   await box.getByRole('button', { name: 'Inloggen met wachtwoord' }).click();
   assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'open_apple_login')));

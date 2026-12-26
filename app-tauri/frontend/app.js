@@ -1050,7 +1050,15 @@ $('rate').onclose = () => {
   const dev = deviceOf(rating.key);
   if (dev) rating.select.value = inRates(dev.bitrate);
 };
-$('chrome').onclick = () => busy($('chrome'), '', async () => { await ask('import_chrome'); await refresh(); });
+/** Take over a sign-in from Chrome. When macOS does not allow it, say where the user can. */
+const fromChrome = (node, command) => busy(node, '', async () => {
+  const taken = await ask(command);
+  await refresh();
+  if (taken === 'blocked') $('blocked').showModal();
+});
+$('chrome').onclick = () => fromChrome($('chrome'), 'import_chrome');
+$('blocked-open').onclick = () => ask('open_chrome_access');
+$('blocked-close').onclick = () => $('blocked').close();
 const sayUpdate = (notes) => $('update-note').replaceChildren(...notes.map((n) => el('p', { textContent: n })));
 $('check').onclick = () => busy($('check'), 'set.checking', async () => {
   const found = await ask('check_update');

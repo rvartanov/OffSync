@@ -615,7 +615,11 @@ pub async fn apple_logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(
 
 /// The cookies of Chrome, of every site: the caller keeps only what it needs. `None`: not read. The
 /// downloader wants an address to go to, and takes the cookies of that site along.
-fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Cookie>> {
+fn chrome_cookies(
+    app: &crate::App,
+    name: &str,
+    address: &str,
+) -> Option<(Vec<Cookie>, Vec<String>)> {
     let downloader = app.env.tool("yt-dlp")?;
     // The downloader writes the cookies of every site, so the file is private from the start and
     // gone as soon as it is read.
@@ -632,47 +636,93 @@ fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Coo
         "--flat-playlist",
         "--playlist-items",
         "0",
-        "--no-warnings",
         address,
     ];
-    run(&downloader, &args, Duration::from_secs(180));
+    let r = run(&downloader, &args, Duration::from_secs(180));
     let text = std::fs::read_to_string(&file);
     let _ = std::fs::remove_file(&file);
-    Some(parse_cookie_file(&text.ok()?))
+    let why = if r.stopped { "it took too long" } else { r.err.as_str() };
+    // That nobody answers at the address on this computer is meant to be so.
+    let why = why.lines().filter(|l| !l.trim().is_empty() && !l.contains("127.0.0"));
+    Some((parse_cookie_file(&text.ok()?), why.take(3).map(str::to_string).collect()))
+}
+
+/// The sign-in was not in what came from Chrome. The messages of the downloader hold no cookie.
+fn say_why(app: &crate::App, why: &[String]) {
+    why.iter().for_each(|l| app.state.write(&format!("chrome: {l}")));
+}
+
+/// What came of taking over a sign-in from Chrome.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Taken {
+    Done,
+    /// It was not found, and what was there stays.
+    None,
+    /// macOS keeps the data of Chrome from other apps, without asking the user.
+    Blocked,
+}
+
+fn chrome_blocked(app: &crate::App) -> bool {
+    let folder = app.env.home.join("Library/Application Support/Google/Chrome");
+    let blocked = cfg!(target_os = "macos") && offsync_core::session::kept_from(&folder);
+    if blocked {
+        app.state.note(Msg::new("chrome.blocked"));
+    }
+    blocked
+}
+
+/// The place in the settings of macOS where the user can allow it.
+#[tauri::command]
+pub async fn open_chrome_access(app: State<'_, Shared>) -> Result<(), String> {
+    background(&app, |_| {
+        let page =
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+        run(Path::new("/usr/bin/open"), &[page], Duration::from_secs(20));
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn import_chrome(app: State<'_, Shared>) -> Result<bool, String> {
+pub async fn import_chrome(app: State<'_, Shared>) -> Result<Taken, String> {
     background(&app, |app| {
-        let cookies =
+        if chrome_blocked(app) {
+            return Taken::Blocked;
+        }
+        let (cookies, why) =
             chrome_cookies(app, "chrome", "https://music.youtube.com/").unwrap_or_default();
         let ok = keep_sign_in(app, cookies, Msg::new("login.imported"));
         if !ok {
+            say_why(app, &why);
             app.state.note(Msg::new("login.not_imported"));
+            return Taken::None;
         }
-        ok
+        Taken::Done
     })
     .await
 }
 
 /// In Chrome a passkey works, and in a window of OffSync it does not. Only the one cookie of Apple
-/// Music is kept. `false`: it was not found, and what was there stays.
+/// Music is kept.
 #[tauri::command]
-pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<bool, String> {
+pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<Taken, String> {
     background(&app, |app| {
+        if chrome_blocked(app) {
+            return Taken::Blocked;
+        }
         // Nobody answers at this address: nothing of Chrome leaves the computer.
-        let cookies =
+        let (cookies, why) =
             chrome_cookies(app, "chrome-apple", "http://127.0.0.1:9/").unwrap_or_default();
-        let found = offsync_core::session::apple_sign_in(&cookies);
-        let ok = found.is_some();
-        match found {
+        match offsync_core::session::apple_sign_in(&cookies) {
             Some(cookie) => {
                 keep_apple(app, Some(cookie), "apple.login_done", "login.no_keychain");
+                return Taken::Done;
             }
             None if cookies.is_empty() => app.state.note(Msg::new("apple.chrome_unread")),
             None => app.state.note(Msg::new("apple.chrome_none")),
         }
-        ok
+        say_why(app, &why);
+        Taken::None
     })
     .await
 }
