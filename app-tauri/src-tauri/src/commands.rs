@@ -214,8 +214,12 @@ pub async fn link_choose(
 #[tauri::command]
 pub fn link_run(app: State<Shared>, id: String, automatic: bool) {
     let app = app.inner().clone();
-    let start = if automatic { Start::Automatic } else { Start::Now };
-    std::thread::spawn(move || app.link(&id, start));
+    if automatic {
+        std::thread::spawn(move || app.link(&id, Start::Automatic));
+    // Known before the page asks how it goes.
+    } else if app.state.ask_link(&id) {
+        std::thread::spawn(move || app.link_in_turn(&id));
+    }
 }
 
 /// Look for a song in Apple Music, so that the user can add it to the library.

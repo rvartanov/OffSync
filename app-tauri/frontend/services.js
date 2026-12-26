@@ -36,15 +36,47 @@ function linkCard(link) {
   const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
     ...(broken ? [callout('danger', t('link.why', { why: broken.why }), t('rule.broken'))] : []),
     el('p', { className: 'ds-hint', textContent: t('link.counts', { ...count, failed }) }));
+  const work = el('div', { className: 'link-work' }, el('progress', { hidden: true, 'aria-label': `${t('link.progress')}: ${name}` }),
+    el('p', { className: 'ds-hint', hidden: true }));
+  work.dataset.link = link.id;
+  card.append(work);
   if (cfg.paused || !cfg.live) card.append(el('p', { className: 'ds-hint', textContent: t('link.paused') }));
   if (failed) card.append(failures(link, failed, 'fail'));
   if (count.other) card.append(failures(link, count.other, 'other'));
+  const update = button(t('link.update'), () => runLink(link.id), label('link.update'));
+  update.dataset.update = link.id;
   card.append(check('enabled', 'link.on'), check('remove', 'link.remove'));
   card.append(el('div', { className: 'line' },
     button(t('link.songs'), () => openSongs(link.id), label('link.songs')),
-    button(t('link.update'), () => runLink(link.id), label('link.update')),
+    update,
     button(t('act.remove'), () => openUnlink(link), label('act.remove'))));
   return card;
+}
+
+/** What a rule is doing. Changed in place, so that a button keeps the focus. */
+const pressed = new Set(); // asked by the user a moment ago, and not in the status yet
+function linkWork(id) {
+  const { link = {}, links_asked: asked = [], links_last: last = {} } = status || {};
+  if (link.running && link.id === id) return { busy: true, text: link.progress, done: link.done, of: link.of };
+  if (pressed.has(id) || asked.includes(id)) return { busy: true, text: t('link.waits') };
+  return { busy: false, text: last[id] || '' };
+}
+function renderLinkWork() {
+  for (const node of $('links').querySelectorAll('.link-work')) {
+    const work = linkWork(node.dataset.link);
+    const [bar, text] = node.children;
+    bar.hidden = !work.busy;
+    if (work.of) { bar.max = work.of; bar.value = work.done; } else bar.removeAttribute('value');
+    text.hidden = !work.text;
+    setText(text, work.text);
+  }
+  for (const node of $('links').querySelectorAll('[data-update]')) {
+    const { busy: now } = linkWork(node.dataset.update);
+    if (now) node.setAttribute('aria-disabled', 'true'); else node.removeAttribute('aria-disabled');
+    setText(node, t(now ? 'link.busy' : 'link.update'));
+    const name = node.closest('.ds-card').querySelector('.name').textContent;
+    node.setAttribute('aria-label', `${t(now ? 'link.busy' : 'link.update')}: ${name}`);
+  }
 }
 
 // ---------- What did not work, inside the rule itself ----------
@@ -54,8 +86,15 @@ let waiting = {}; // for each rule the songs that did not work
 const isOther = (m) => Boolean(m.other) && kindOf(m) === 'found';
 const failedOf = (list) => list.filter((m) => isOther(m) || ['open', 'missing'].includes(kindOf(m)));
 async function runLink(id, automatic = false) {
+  if (!automatic) {
+    if (linkWork(id).busy) return;
+    pressed.add(id);
+    renderLinkWork();
+  }
   await ask('link_run', { id, automatic });
   await refresh();
+  // Not longer than this, also when it is done already.
+  setTimeout(() => { pressed.delete(id); renderLinkWork(); }, 1000);
 }
 /** After a choice OffSync goes on by itself; a few choices in a row go together. */
 const later = {};
@@ -125,6 +164,7 @@ function drawLinks() {
   const focus = document.activeElement && $('links').contains(document.activeElement)
     ? document.activeElement.getAttribute('aria-label') : null;
   $('links').replaceChildren(...cfg.links.map(linkCard));
+  renderLinkWork();
   if (focus) {
     const same = [...$('links').querySelectorAll('[aria-label]')].find((n) => n.getAttribute('aria-label') === focus);
     if (same) same.focus();
@@ -142,7 +182,8 @@ function renderLinks() {
   setText($('apple-text'), t(inApple ? 'apple.login_in' : 'apple.login_no'));
   ['apple-login', 'apple-chrome', 'apple-how', 'apple-hint'].forEach((id) => { $(id).hidden = inApple; });
   $('apple-logout').hidden = !inApple;
-  $('link-stop').hidden = !(status && status.link.running);
+  $('link-stop').hidden = !(status && (status.link.running || (status.links_asked || []).length));
+  renderLinkWork();
   // Drawn again only after a change, so that a button keeps the focus.
   const now = JSON.stringify([cfg.links, cfg.language, cfg.paused, cfg.live, status && [status.links, status.broken, status.apple_in]]);
   if (now === drawnLinks) return;

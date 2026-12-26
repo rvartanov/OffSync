@@ -4,7 +4,7 @@
 use crate::config::{Link, Store};
 use crate::files::write_private;
 use crate::i18n::Msg;
-use crate::songs::{offers, plain, same_name, Offer, Song, Sure};
+use crate::songs::{judge, offers, plain, same_name, Offer, Song, Sure};
 use crate::state::{Running, State, Task};
 use crate::ytm;
 use serde::{Deserialize, Serialize};
@@ -119,7 +119,7 @@ impl Service for YouTube<'_> {
             }
             std::thread::sleep(self.pause);
             found.extend(ytm::search(self.web, &text, kind)?);
-            if best(song, found.clone()).is_some() {
+            if is_exact(song, &found) {
                 break;
             }
         }
@@ -158,12 +158,16 @@ pub struct Match {
     chosen: bool,
     /// The pick is another recording of the song. OffSync found nothing better.
     pub other: bool,
+    /// What OffSync put in the target before it found this pick. It stays until the pick is there.
+    before: Option<Song>,
     /// What it can be, when that is not certain. For the user to choose.
     pub offers: Vec<Offer>,
     /// How often the target would not take it.
     pub refused: u32,
     /// When OffSync looked for it, in seconds.
     looked: u64,
+    /// It has a pick, and OffSync looks whether there is a better one.
+    better: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -230,10 +234,51 @@ impl Kept {
         for m in self.songs.values_mut().filter(|m| m.pick.as_ref().is_some_and(|p| p.id == old)) {
             m.pick = Some(new.clone());
         }
+        for before in self.songs.values_mut().filter_map(|m| m.before.as_mut()) {
+            if before.id == old {
+                *before = new.clone();
+            }
+        }
     }
 
     fn wanted(&self) -> BTreeSet<String> {
-        self.songs.values().filter_map(|m| Some(m.pick.as_ref()?.id.clone())).collect()
+        let both = self.songs.values().flat_map(|m| [&m.pick, &m.before]);
+        both.flatten().map(|s| s.id.clone()).collect()
+    }
+
+    /// Look again for what is missing, and for what OffSync put in the target while it is not exactly
+    /// the song. What the user chose, took out or put there stays.
+    fn look_again(&mut self) {
+        for m in self.songs.values_mut().filter(|m| !m.skip && !m.chosen && m.before.is_none()) {
+            let better = |p: &Song| {
+                (m.other || !is_exact(&m.song, std::slice::from_ref(p)))
+                    && self.added.contains(&p.id)
+            };
+            if m.pick.as_ref().is_none_or(better) {
+                m.looked = 0;
+                m.better = m.pick.is_some();
+            }
+        }
+    }
+
+    /// A better pick that got to the target takes the place of the one before it. One that the
+    /// target does not take gives it back.
+    fn settle(&mut self, here: &HashSet<&str>) {
+        let mut old = vec![];
+        for m in self.songs.values_mut().filter(|m| m.before.is_some()) {
+            let there = m.pick.as_ref().is_some_and(|p| here.contains(p.id.as_str()));
+            if there {
+                old.extend(m.before.take().map(|s| s.id));
+            } else if m.pick.is_none() || m.refused > 0 {
+                m.pick = m.before.take();
+                m.refused = 0;
+                m.other = m
+                    .pick
+                    .as_ref()
+                    .is_some_and(|p| judge(&m.song, p).is_none_or(|sure| sure > Sure::Probable));
+            }
+        }
+        self.wrong.extend(old.into_iter().filter(|id| self.added.contains(id)));
     }
 }
 
@@ -335,9 +380,11 @@ impl Memory {
         let m = kept.songs.get_mut(song).ok_or_else(|| Msg::new("link.song_gone"))?;
         let before = std::mem::replace(&mut m.pick, pick.clone());
         m.skip = pick.is_none();
-        (m.refused, m.chosen, m.other) = (0, true, false);
+        (m.refused, m.chosen, m.other, m.better) = (0, true, false, false);
+        let before = [before, m.before.take()];
         let wanted = kept.wanted();
-        kept.wrong.extend(before.map(|s| s.id).filter(|id| kept.added.contains(id)));
+        let before = before.into_iter().flatten().map(|s| s.id);
+        kept.wrong.extend(before.filter(|id| kept.added.contains(id)));
         kept.wrong.retain(|id| !wanted.contains(id));
         self.put(link, &kept).map_err(|_| Msg::new("save.failed"))
     }
@@ -367,7 +414,7 @@ struct Pass<'a> {
 }
 
 /// Goes up when OffSync gets better at finding songs. Then it looks again for what is missing.
-const WAY: u32 = 3;
+const WAY: u32 = 4;
 
 /// How many songs go to a service at once.
 const BATCH: usize = 25;
@@ -380,6 +427,12 @@ fn unsaved(_: io::Error) -> Msg {
 pub(crate) fn best(song: &Song, found: Vec<Song>) -> Option<Song> {
     let first = offers(song, found).into_iter().next()?;
     (first.sure <= Sure::Probable).then_some(first.song)
+}
+
+/// Is the song itself among these, and not only something close to it?
+pub(crate) fn is_exact(song: &Song, found: &[Song]) -> bool {
+    best(song, found.to_vec())
+        .is_some_and(|b| song.seconds.zip(b.seconds).is_none_or(|(x, y)| x.abs_diff(y) <= 3))
 }
 
 /// The same release of the same song, by what the service itself says of it.
@@ -408,6 +461,11 @@ const UNSURE: u64 = 3600;
 /// A playlist that was just made takes a while to get to the web: how often to look, and how long between.
 const LOOKS: (u32, Duration) = (6, Duration::from_secs(5));
 
+fn looking(running: &Running, link: &Link, at: usize, list: &Listing) {
+    let looking = Msg::new("link.looking").with("n", at + 1).with("total", list.items.len());
+    running.progress(looking.with("id", &link.id));
+}
+
 /// What came of looking for the songs.
 enum Looked {
     Stopped,
@@ -416,23 +474,37 @@ enum Looked {
 }
 
 impl Runner<'_> {
-    pub fn run(&self, id: &str, start: Start, source: &mut dyn Service, target: &mut dyn Service) {
+    /// False when something else was busy, so that it has to be tried again.
+    pub fn run(
+        &self,
+        id: &str,
+        start: Start,
+        source: &mut dyn Service,
+        target: &mut dyn Service,
+    ) -> bool {
         let running = match start {
             Start::Automatic => self.state.start_automatic(Task::Link),
-            _ => self.state.start(Task::Link),
+            _ => self.state.start_link(id),
         };
-        let Some(running) = running else { return };
+        let Some(running) = running else { return false };
         let cfg = self.store.load();
         self.memory.keep_only(&cfg.links);
-        let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return };
+        let Some(link) = cfg.links.iter().find(|l| l.id == id) else { return true };
         if start == Start::Automatic && (cfg.paused || !link.enabled) {
-            return;
+            return true;
         }
         let name = link.source.name.clone();
         match self.work(link, start, &running, source, target) {
-            Ok(None) => self.state.note(Msg::new("link.stopped").with("name", name)),
+            // It only makes way for what the user asks, and goes on later.
+            Ok(None) if start == Start::Automatic && self.state.link_waits() => {}
+            Ok(None) => {
+                self.state.link_ended(id, Some(Msg::new("link.last_stopped")));
+                self.state.note(Msg::new("link.stopped").with("name", name));
+            }
             Ok(Some((added, removed))) => {
                 self.state.set_broken(id, "", None);
+                let last = Msg::new("link.last").with("added", added).with("removed", removed);
+                self.state.link_ended(id, Some(last));
                 if start != Start::Automatic || added + removed > 0 {
                     let n = self.memory.count(id);
                     self.state.note(
@@ -445,12 +517,14 @@ impl Runner<'_> {
                 }
             }
             Err(why) => {
+                self.state.link_ended(id, None);
                 let text = why.text(&cfg.language);
                 if self.state.set_broken(id, "", Some(why)) || start != Start::Automatic {
                     self.state.note(Msg::new("link.broken").with("name", name).with("why", text));
                 }
             }
         }
+        true
     }
 
     /// `None` when the rule is gone or the settings cannot be saved.
@@ -475,7 +549,8 @@ impl Runner<'_> {
         source: &mut dyn Service,
         target: &mut dyn Service,
     ) -> Result<Option<(usize, usize)>, Msg> {
-        running.progress(Msg::new("link.reading").with("name", &link.source.name));
+        let reading = Msg::new("link.reading").with("name", &link.source.name);
+        running.progress(reading.with("id", &link.id));
         let list = source.songs(&link.source.id)?;
         if list.items.is_empty() {
             return Err(Msg::new("link.empty"));
@@ -490,6 +565,9 @@ impl Runner<'_> {
         let way = WAY + 100 * target.reach();
         if start == Start::Now || kept.way != way {
             kept.songs.values_mut().filter(|m| m.pick.is_none()).for_each(|m| m.looked = 0);
+            if kept.way != way && target.reach() > 0 {
+                kept.look_again();
+            }
             kept.way = way;
         }
         kept.arrive(&there);
@@ -522,6 +600,66 @@ impl Runner<'_> {
             let m = kept.songs.entry(song.id.clone()).or_default();
             (m.song, m.at) = (song.clone(), at);
             if m.skip {
+                continue;
+            }
+            if m.better && target.reach() == 0 {
+                m.better = false;
+            }
+            if m.better {
+                if running.cancelled() {
+                    self.memory.put(&link.id, kept).map_err(unsaved)?;
+                    return Ok(Looked::Stopped);
+                }
+                // The user can have it there already.
+                let there = there.iter().map(|i| i.song.clone());
+                let there =
+                    there.filter(|s| m.pick.as_ref().is_none_or(|p| p.id != s.id)).collect();
+                let brought = m.pick.as_ref().is_some_and(|p| kept.added.contains(&p.id));
+                let own = best(song, there);
+                if let Some(own) =
+                    own.filter(|o| !brought || is_exact(song, std::slice::from_ref(o)))
+                {
+                    m.before = m.pick.replace(own).filter(|_| brought);
+                    (m.better, m.other, m.refused) = (false, false, 0);
+                    m.offers.clear();
+                    continue;
+                }
+                looking(running, link, at, list);
+                match target.like(song) {
+                    Ok(found) => {
+                        (m.better, m.looked) = (false, now);
+                        let found =
+                            best(song, found).filter(|b| is_exact(song, std::slice::from_ref(b)));
+                        let new = found.filter(|b| m.pick.as_ref().is_none_or(|p| p.id != b.id));
+                        // One that the user took out stays out.
+                        if let Some(new) = new.filter(|b| !kept.taken_out.contains(&b.id)) {
+                            m.before = m.pick.replace(new);
+                            (m.other, m.refused) = (false, 0);
+                            m.offers.clear();
+                        }
+                    }
+                    Err(why) if is_web(&why) => _ = late.get_or_insert(why),
+                    Err(why) => {
+                        self.memory.put(&link.id, kept).map_err(unsaved)?;
+                        return Err(why);
+                    }
+                }
+                if at % 20 == 19 {
+                    self.memory.put(&link.id, kept).map_err(unsaved)?;
+                }
+                continue;
+            }
+            if m.before.is_some() {
+                // Signed out before it got there.
+                let gone = m.pick.as_ref().is_some_and(|p| {
+                    target.reach() == 0
+                        && target.comes_later(&p.id)
+                        && !kept.sent.contains_key(&p.id)
+                        && !kept.trying.contains_key(&p.id)
+                });
+                if gone {
+                    m.pick = None;
+                }
                 continue;
             }
             if let Some(pick) = &m.pick {
@@ -562,14 +700,17 @@ impl Runner<'_> {
                 }
                 continue;
             }
-            running.progress(
-                Msg::new("link.looking").with("n", at + 1).with("total", list.items.len()),
-            );
+            looking(running, link, at, list);
             let found = target.like(song);
             let mut found = match found {
                 Ok(f) => offers(song, f),
                 Err(why) if is_web(&why) => {
                     late.get_or_insert(why);
+                    // Something close to it does for now.
+                    if let Some(near) = best(song, target.near(song)?) {
+                        (m.pick, m.better, m.other) = (Some(near), true, false);
+                        m.offers.clear();
+                    }
                     continue;
                 }
                 Err(why) => {
@@ -626,6 +767,8 @@ impl Runner<'_> {
         kept.songs.retain(|id, m| {
             now.contains(id.as_str()) || list.unplayable.iter().any(|u| same_name(u, &m.song))
         });
+        let here: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
+        kept.settle(&here);
         let wanted = kept.wanted();
         kept.wrong.retain(|id| !wanted.contains(id));
         for m in kept.songs.values_mut() {
@@ -634,7 +777,6 @@ impl Runner<'_> {
             }
         }
         // What OffSync added before and is not there now was taken out by the user.
-        let here: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
         let taken: Vec<String> =
             kept.added.iter().filter(|id| !here.contains(id.as_str())).cloned().collect();
         let taken = taken.into_iter().filter(|id| !kept.sent.contains_key(id));
@@ -644,6 +786,19 @@ impl Runner<'_> {
             kept.wrong.remove(&id);
             kept.taken_out.insert(id);
         }
+        // One that the user took out does not come back as a better one.
+        for m in kept.songs.values_mut() {
+            let out = m.before.as_ref().is_some_and(|b| kept.taken_out.contains(&b.id));
+            let on_its_way = |p: &Song| {
+                here.contains(p.id.as_str())
+                    || kept.sent.contains_key(&p.id)
+                    || kept.trying.contains_key(&p.id)
+            };
+            if out && !m.pick.as_ref().is_some_and(on_its_way) {
+                m.pick = m.before.take();
+            }
+        }
+        let wanted = kept.wanted();
         kept.taken_out.retain(|id| wanted.contains(id));
         let left: BTreeSet<String> = kept.added.difference(&wanted).cloned().collect();
         if !link.remove {
@@ -654,8 +809,9 @@ impl Runner<'_> {
         let out: BTreeSet<String> = out.cloned().collect();
         let ours = kept.added.iter().filter(|id| here.contains(id.as_str())).count();
         // A source that is still being filled looks like this. Then the user says whether it is right.
-        if start == Start::Automatic && out.len() >= 5 && out.len() * 2 > ours {
-            return Err(Msg::new("link.many").with("count", out.len()));
+        let less = out.difference(&kept.wrong).count();
+        if start == Start::Automatic && less >= 5 && less * 2 > ours {
+            return Err(Msg::new("link.many").with("count", less));
         }
 
         let mut seen: HashSet<&str> = there.iter().map(|i| i.song.id.as_str()).collect();
@@ -697,7 +853,8 @@ impl Runner<'_> {
             if !self.may_go_on(link, start, running) {
                 return Ok(None);
             }
-            running.progress(Msg::new("link.adding").with("n", added).with("total", new.len()));
+            let adding = Msg::new("link.adding").with("n", added).with("total", new.len());
+            running.progress(adding.with("id", &link.id));
             if !kept.tried {
                 kept.tried = true;
                 save(kept)?;
@@ -995,6 +1152,9 @@ mod tests {
         }
         fn run(&mut self, start: Start) {
             let r = Runner { state: &self.state, store: &self.store, memory: &self.memory };
+            if start == Start::Now {
+                self.state.ask_link("l1");
+            }
             r.run("l1", start, &mut self.from, &mut self.to);
         }
         fn ids(&self) -> Vec<&str> {
@@ -1003,6 +1163,141 @@ mod tests {
         fn change(&self, work: impl FnOnce(&mut Config)) {
             self.store.change(work).unwrap();
         }
+    }
+
+    /// A rule that brought over something close to the song, before the shop could be asked.
+    fn with_something_close(remove: bool) -> World {
+        let mut w = World::new(remove, "T");
+        w.from.list = vec![song("a1", "One", "Band", 300)];
+        w.to.shop = vec![song("y1", "One", "Band", 280)];
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y1"]);
+        w.to.shop.push(song("c.1", "One", "Band", 300));
+        // As an earlier version kept it.
+        let mut kept = w.memory.get("l1");
+        kept.way = 3;
+        w.memory.put("l1", &kept).unwrap();
+        w
+    }
+
+    #[test]
+    fn the_song_itself_takes_the_place_of_something_close() {
+        for remove in [true, false] {
+            let mut w = with_something_close(remove);
+            w.to.list.push(song("own", "One", "Band", 260));
+            w.run(Start::Automatic);
+            // The first one stays until the other is seen there.
+            assert_eq!((w.ids(), &w.to.far[..]), (vec!["y1", "own"], &["c.1".to_string()][..]));
+            w.run(Start::Automatic);
+            assert_eq!(w.ids(), ["y1", "own"]);
+            w.to.list.push(song("y9", "One", "Band", 300));
+            w.run(Start::Automatic);
+            // Only what OffSync itself added goes out.
+            assert_eq!(w.ids(), ["own", "y9"]);
+            let writes = w.to.writes;
+            w.run(Start::Now);
+            assert_eq!((w.to.writes, w.to.far.len()), (writes, 1));
+        }
+    }
+
+    #[test]
+    fn something_close_stays_when_the_song_itself_does_not_come() {
+        // The target refuses it.
+        let mut w = with_something_close(true);
+        w.to.dislikes = Some("c.1");
+        w.run(Start::Automatic);
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.memory.count("l1").found), (vec!["y1"], 1));
+        // The web does not answer: later again.
+        let mut w = with_something_close(true);
+        w.to.web = Some("apple.web_offline");
+        w.run(Start::Automatic);
+        assert_eq!(w.ids(), ["y1"]);
+        w.to.web = None;
+        w.run(Start::Automatic);
+        assert_eq!(w.to.far, ["c.1"]);
+        // The user chose it, or took it out.
+        for choose in [true, false] {
+            let mut w = with_something_close(true);
+            if choose {
+                let pick = Some(song("y1", "One", "Band", 280));
+                w.memory.choose(&w.state, "l1", "a1", pick).unwrap();
+            } else {
+                w.to.list.clear();
+                let mut kept = w.memory.get("l1");
+                kept.added.clear();
+                kept.taken_out.insert("y1".into());
+                w.memory.put("l1", &kept).unwrap();
+            }
+            w.run(Start::Automatic);
+            assert!(w.to.far.is_empty(), "{choose}");
+        }
+    }
+
+    #[test]
+    fn a_better_one_never_undoes_what_the_user_did() {
+        // Taken out just before OffSync looks for a better one.
+        let mut w = with_something_close(true);
+        w.to.list.clear();
+        w.run(Start::Automatic);
+        w.run(Start::Automatic);
+        assert!(w.to.far.is_empty() && w.to.list.is_empty());
+        // The user put the song itself there, from another album.
+        let mut w = with_something_close(true);
+        let own = Song { album: "Own".into(), ..song("own", "One", "Band", 301) };
+        w.to.list.push(own);
+        w.run(Start::Automatic);
+        w.run(Start::Automatic);
+        assert_eq!((w.ids(), w.to.far.len()), (vec!["own"], 0));
+    }
+
+    #[test]
+    fn a_better_one_comes_after_a_refusal_and_after_a_new_number() {
+        // Something close in the library was refused, while the web did not answer.
+        let mut w = with_something_close(true);
+        let mut kept = w.memory.get("l1");
+        let m = kept.songs.get_mut("a1").unwrap();
+        (m.refused, m.better) = (1, true);
+        kept.added.clear();
+        w.memory.put("l1", &kept).unwrap();
+        w.to.list.clear();
+        w.run(Start::Automatic);
+        assert_eq!(w.to.far, ["c.1"]);
+        w.run(Start::Automatic);
+        let pick = w.memory.matches("l1")[0].pick.clone().unwrap();
+        assert_eq!((pick.id.as_str(), w.to.far.len()), ("c.1", 1));
+        // The one before gets the number of the target.
+        let mut kept = Kept::default();
+        let before = song("c.5", "One", "Band", 280);
+        let m = Match { before: Some(before.clone()), ..Match::default() };
+        kept.songs.insert("a1".into(), m);
+        kept.added.insert("c.5".into());
+        kept.sent.insert("c.5".into(), before);
+        let new = Item { handle: "h".into(), song: song("y8", "One", "Band", 280) };
+        kept.arrive(&[new]);
+        assert!(kept.wanted().contains("y8") && kept.added.contains("y8"));
+    }
+
+    #[test]
+    fn what_the_user_asks_goes_before_what_goes_by_itself() {
+        let mut w = World::new(false, "T");
+        assert!(w.state.ask_link("l1") && !w.state.ask_link("l1"));
+        w.run(Start::Automatic);
+        assert_eq!(w.to.asked, 0);
+        assert_eq!(w.state.view("en").links_asked, ["l1"]);
+        assert_eq!((w.state.link_turn("l1"), w.state.link_turn("l2")), (Some(true), None));
+        w.run(Start::Now);
+        let view = w.state.view("en");
+        assert!(view.links_asked.is_empty() && view.links_last["l1"].contains("1 added"));
+        // Another one that goes by itself makes way, and the user can take it back.
+        let busy = w.state.start_automatic(Task::Link).unwrap();
+        w.state.ask_link("l1");
+        assert_eq!((w.state.link_turn("l1"), busy.cancelled()), (Some(false), true));
+        drop(busy);
+        w.state.cancel(Task::Link);
+        assert_eq!(w.state.link_turn("l1"), None);
+        // Stopped just before it began.
+        assert!(w.state.start_link("l1").is_none() && !w.state.running(Task::Link));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! user's own library. With a sign-in at Apple Music, songs that are not in it come from `shop.rs`.
 
 use crate::i18n::Msg;
-use crate::links::{best, Added, Item, Listing, Playlist, Service};
+use crate::links::{is_exact, Added, Item, Listing, Playlist, Service};
 use crate::proc::run;
 use crate::shop::{is_from_shop, Shop};
 use crate::songs::{compare, take_apart, Song, Title};
@@ -266,11 +266,12 @@ impl Service for AppleMusic {
 
     fn like(&mut self, song: &Song) -> Result<Vec<Song>, Msg> {
         let mut own = self.near(song)?;
-        if let Some(shop) = self.shop.as_mut().filter(|_| best(song, own.clone()).is_none()) {
+        // Something close to it in the library does for now, but the shop can have the song itself.
+        if let Some(shop) = self.shop.as_mut().filter(|_| !is_exact(song, &own)) {
             if let Some(why) = &self.trouble {
                 return Err(why.clone());
             }
-            let found = shop.like(song, &|found| best(song, found.to_vec()).is_some());
+            let found = shop.like(song, &|found| is_exact(song, found));
             own.extend(found.inspect_err(|why| {
                 self.failed += u8::from(why.key == "apple.web_failed");
                 if why.key != "apple.web_failed" || self.failed > 3 {
