@@ -653,6 +653,10 @@ impl Podcasts<'_> {
             if !plays {
                 return Err("not a sound file".into());
             }
+            // Put there by somebody else while the episode came in.
+            if dir.join(name).symlink_metadata().is_ok() {
+                return Err("another file has this name".into());
+            }
             fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())
         });
         let _ = fs::remove_file(&part);

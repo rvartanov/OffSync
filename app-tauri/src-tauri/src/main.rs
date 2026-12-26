@@ -24,7 +24,7 @@ use offsync_core::rules::Rules;
 use offsync_core::session::Session;
 use offsync_core::shop::Shop;
 use offsync_core::startup::{Startup, BACKGROUND};
-use offsync_core::state::{State, Task};
+use offsync_core::state::{Stand, State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
@@ -421,8 +421,9 @@ impl App {
             let cfg = self.store.load();
             let due = looked.is_none_or(|at| at.elapsed() >= cfg.every());
             if due && cfg.live && !cfg.paused && any(&cfg) {
-                looked = Some(Instant::now());
                 look(&cfg);
+                // From its end, so that the devices have time to finish in between.
+                looked = Some(Instant::now());
             }
             std::thread::sleep(Duration::from_secs(10));
         }
@@ -466,14 +467,16 @@ impl App {
         let mut arrived = false;
         loop {
             std::thread::sleep(Duration::from_secs(4));
+            let cfg = self.store.load();
             let now: HashSet<PathBuf> = mount_points().into_iter().collect();
-            if now != mounted {
+            // An ejected device can be back between two looks, and then its cable has to stay again.
+            let ejected = |d: &Device| self.state.leaving(&d.key()) == Some(Stand::Ejected);
+            if now != mounted || cfg.devices.iter().any(ejected) {
                 self.look_for_volumes();
                 mounted = now;
             } else {
                 self.look_at_room();
             }
-            let cfg = self.store.load();
             // Asked less often when no sync waits for it.
             let often = watches(&cfg);
             let on_usb = if often || round.is_multiple_of(4) { watch_on_usb() } else { garmin };

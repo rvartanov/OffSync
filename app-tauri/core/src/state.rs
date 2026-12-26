@@ -441,6 +441,8 @@ impl State {
     pub fn sync_begins(&self, devices: Vec<String>) {
         let mut s = self.lock();
         s.synced.retain(|key, _| !devices.contains(key));
+        // About to be written to, so what was said about its cable no longer holds.
+        s.leaving.retain(|key, _| !devices.contains(key));
         s.looked.clear();
         s.new = false;
         s.sync.devices = Some(devices);
@@ -930,6 +932,10 @@ mod tests {
         s.is_back("mass:other", Instant::now());
         assert_eq!(stand(), Stand::Ejected);
         s.is_back(&key, Instant::now());
+        assert_eq!(stand(), Stand::Idle);
+        // Written to again, also when no look noticed that it was back.
+        assert!(s.ejecting(&key, || Ok::<_, ()>(())).is_ok());
+        s.sync_begins(vec![key.clone()]);
         assert_eq!(stand(), Stand::Idle);
     }
 }
