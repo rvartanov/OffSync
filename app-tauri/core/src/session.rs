@@ -563,6 +563,12 @@ mod tests {
         ]);
         assert_eq!(apple.as_ref().unwrap().domain, ".music.apple.com");
         assert!(apple_sign_in(&[made("music.apple.com", "media-user-token", "a\r\nb")]).is_none());
+        // The same from the file with the cookies of Chrome.
+        let file = format!(
+            "# Netscape HTTP Cookie File\n.apple.com\tTRUE\t/\tTRUE\t0\tother\tx\n\
+             #HttpOnly_.music.apple.com\tTRUE\t/\tTRUE\t0\tmedia-user-token\t{token}\n"
+        );
+        assert_eq!(apple_sign_in(&parse_cookie_file(&file)).unwrap().value, token);
 
         let dir = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(MemoryStore::default());

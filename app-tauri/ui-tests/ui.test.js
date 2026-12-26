@@ -1150,11 +1150,14 @@ test('signed in at Apple Music, a rule looks further than the library', async ()
   await go(page, 'services');
   const box = page.locator('#apple-card');
   await box.getByText('Niet ingelogd bij Apple Music').waitFor();
-  await box.getByRole('button', { name: 'Inloggen' }).click();
+  await box.getByRole('button', { name: 'Login uit Chrome overnemen' }).click();
+  await page.waitForFunction(() => window.calls.some((c) => c[0] === 'import_apple_chrome'));
+  if (process.env.SHOT_APPLE) await page.screenshot({ path: process.env.SHOT_APPLE });
+  await box.getByRole('button', { name: 'Inloggen met wachtwoord' }).click();
   assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'open_apple_login')));
   await page.evaluate(() => { window.state.apple_in = true; });
   await box.getByText('Ingelogd bij Apple Music', { exact: true }).waitFor();
-  assert.equal(await page.locator('#apple-login').isVisible(), false);
+  for (const id of ['#apple-login', '#apple-chrome', '#apple-how']) assert.equal(await page.locator(id).isVisible(), false);
   await box.getByRole('button', { name: 'Uitloggen' }).click();
   assert.ok(await page.evaluate(() => window.calls.some((c) => c[0] === 'apple_logout')));
   assert.deepEqual(page.errors, []);

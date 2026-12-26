@@ -135,10 +135,13 @@ via de Muziek-app van de Mac. Voor nummers die niet in je bibliotheek staan, log
 - Is een playlist leeg, weg of niet helemaal te lezen, of ben je uitgelogd, dan verandert er niets en
   zegt de regel waarom.
 - De Muziek-app kan alleen nummers toevoegen die al in je bibliotheek staan. Log je in bij Apple Music (bij
-  SongShift, in een venster van Apple), dan zoekt OffSync ook in alles wat Apple in jouw land heeft en voegt het toe via
+  SongShift), dan zoekt OffSync ook in alles wat Apple in jouw land heeft en voegt het toe via
   de website. Je hebt een abonnement nodig, en in de Muziek-app moet "Synchroniseer bibliotheek" aanstaan. Het nummer
   staat iets later op je Mac. Dit is geen officiële koppeling: Apple biedt die niet gratis aan en de voorwaarden staan dit
   misschien niet toe, dus je kiest er zelf voor. Werkt het niet meer, dan gaan nummers uit je bibliotheek nog gewoon door.
+- Zo log je het makkelijkst in bij Apple Music: open music.apple.com in Chrome, log daar in met je passkey of wachtwoord, en kies
+  bij SongShift "Login uit Chrome overnemen". In het venster van OffSync zelf kan alleen een wachtwoord, en daar
+  vraagt Apple soms om je account te ontgrendelen.
 - Deze route zoekt de playlist op naam. Hebben twee playlists dezelfde naam, dan voegt OffSync daar niets toe en zegt dat. Dat geldt
   ook als er op internet andere nummers in staan dan in de Muziek-app, bijvoorbeeld bij een ander Apple-account.
 

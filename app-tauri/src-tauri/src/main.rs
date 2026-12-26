@@ -663,6 +663,7 @@ fn main() {
             commands::open_apple_login,
             commands::apple_logout,
             commands::import_chrome,
+            commands::import_apple_chrome,
             commands::logout,
             commands::versions,
             commands::check_update,

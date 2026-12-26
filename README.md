@@ -127,10 +127,13 @@ the Mac for this. For songs that are not in your library, sign in to Apple Music
 - When a playlist is empty, gone or not completely readable, or you are signed out, nothing changes and
   the rule says why.
 - To Apple Music, the Music app can only add songs that are already in your library. With a sign-in at Apple Music
-  (under SongShift, in a window of Apple) OffSync also looks in everything that Apple has, in your country, and adds
+  (under SongShift) OffSync also looks in everything that Apple has, in your country, and adds
   what it finds through the website. You need a subscription, and "Sync Library" on in the Music app. The song reaches
   your Mac a little later. This is no official connection: Apple does not offer one for free and its terms may not allow it,
   so using it is your own choice. When it stops working, songs from your library still go.
+- The easiest way to sign in at Apple Music: open music.apple.com in Chrome, sign in there with your passkey or password, and choose
+  "Take over the sign-in from Chrome" under SongShift. The window of OffSync itself takes only a password, and Apple
+  sometimes asks you to unlock your account there.
 - That route finds the playlist by its name. If two of your playlists have that name, OffSync adds nothing there and says so. The same
   goes when it holds other songs there than in the Music app, for example with another Apple account.
 

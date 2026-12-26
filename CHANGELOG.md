@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-beta.11 (26-12-2026)
+
+- The sign-in at Apple Music can be taken over from Chrome, where a passkey works. OffSync keeps only the sign-in of Apple Music.
+
 ## 0.1.0-beta.10 (26-12-2026)
 
 - On a device all podcasts are together in one folder "Podcasts", the newest episode first. The name of the podcast is in the name of

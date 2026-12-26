@@ -17,7 +17,8 @@ differs.
   songs to the playlist of a rule. The web player's own public key is read from its page each time and not kept.
   Signing out at one service leaves the other.
 - **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
-  cookies of all sites to such a private file; OffSync keeps those of YouTube and removes the file.
+  cookies of all sites to such a private file; OffSync keeps those of YouTube, or with the button for Apple Music only
+  `media-user-token`, and removes the file.
 - **Signature (macOS).** Without a certificate each build is another app to macOS. `make-signing-key.sh`
   makes one that stays on this Mac, in a folder that only you can read. Who has that folder can make an app
   that macOS takes for OffSync, so do not share it or put it in a backup that others can read. The
