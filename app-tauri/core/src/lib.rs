@@ -12,6 +12,7 @@ pub mod local;
 pub mod mirror;
 pub mod mtp;
 pub mod older;
+pub mod podcast;
 pub mod proc;
 pub mod rip;
 pub mod rules;

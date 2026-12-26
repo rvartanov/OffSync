@@ -6,7 +6,7 @@ h1 { margin-bottom: var(--space-3); }
 .jobs__text p { margin: 0; overflow-wrap: anywhere; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .line .ds-field { margin: 0; }
-form.line { align-items: end; }
+form.line, .find { align-items: end; }
 .grow { flex: 1 1 200px; min-width: 0; }
 .stack { display: grid; gap: var(--space-3); }
 .plain { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
@@ -31,11 +31,17 @@ progress { accent-color: var(--action); }
 details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .songs ul { max-height: 40vh; overflow: auto; margin: 0; padding-inline-start: 1.5em; font-size: var(--type-small); }
 .songs li { padding-block: var(--space-1); overflow-wrap: anywhere; }
+.link { min-height: 24px; padding: 0 var(--space-1); border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .songs summary { line-height: 2; }
 .songs li.ds-icon-item { margin-inline-start: -1.5em; }
 /* What did not work: a small symbol with a colour, and further as quiet as the lines beside it. */
 .why { color: var(--muted); }
 .mark { display: inline-flex; vertical-align: middle; gap: var(--space-1); align-items: center; font-size: var(--type-small); color: var(--muted); }
+.stand { display: flex; gap: var(--space-2); align-items: center; font-weight: 600; }
+.stand .ds-i { flex: none; }
+.stand--info .ds-i { color: var(--msg-info); }
+.stand--success .ds-i { color: var(--msg-success); }
+.stand--warning .ds-i { color: var(--msg-warning); }
 .mark--warning .ds-i { color: var(--msg-warning); }
 .mark--info .ds-i { color: var(--msg-info); }
 .failed .ds-i { width: 16px; height: 16px; }

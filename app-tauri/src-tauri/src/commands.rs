@@ -10,18 +10,20 @@ use offsync_core::known::Room;
 use offsync_core::library::{songs_of, Listed};
 use offsync_core::links::{Count, Match, Playlist, Service, Start};
 use offsync_core::mtp::Watch;
+use offsync_core::podcast::{self, Found};
 use offsync_core::proc::run;
 use offsync_core::rules::Space;
 use offsync_core::session::{parse_cookie_file, Cookie};
 use offsync_core::songs::Song;
-use offsync_core::state::{Task, View};
+use offsync_core::state::{Stand, Task, View};
 use offsync_core::sync::How;
 use offsync_core::tools::bundled_version;
 use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -78,6 +80,7 @@ pub struct Status {
 #[derive(Serialize)]
 pub struct Paired {
     connected: bool,
+    stand: Stand,
     /// As last seen, also when it is not connected now.
     room: Option<Room>,
 }
@@ -97,6 +100,8 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             }
         };
         let latest = app.state.latest(&cfg, &connected);
+        // Something came in, and the devices get it in a moment.
+        let soon = app.news.load(Ordering::Relaxed) && !cfg.paused;
         Status {
             latest: latest.map(|(at, m)| format!("{at}  {}", m.text(&cfg.language))),
             signed_in,
@@ -109,7 +114,11 @@ pub async fn get_status(app: State<'_, Shared>) -> Result<Status, String> {
             paired: cfg
                 .devices
                 .iter()
-                .map(|dev| Paired { connected: connected(dev), room: app.known.room(&dev.key()) })
+                .map(|dev| Paired {
+                    connected: connected(dev),
+                    stand: app.state.stand(&cfg, dev, soon && dev.auto_sync),
+                    room: app.known.room(&dev.key()),
+                })
                 .collect(),
             volumes: d.volumes.clone(),
             watch: d.watch.clone(),
@@ -165,6 +174,16 @@ pub async fn link_search(
     text: String,
 ) -> Result<Vec<Song>, String> {
     ask_service(app, service, move |s| s.search(&text)).await
+}
+
+/// Find podcasts by name, or by an address that the user gives.
+#[tauri::command]
+pub async fn podcast_search(app: State<'_, Shared>, text: String) -> Result<Vec<Found>, String> {
+    background(&app, move |app| {
+        let lang = app.lang();
+        podcast::search(&podcast::Web, &text, &lang).map_err(|m| m.text(&lang))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -374,6 +393,32 @@ pub async fn rule_songs(app: State<'_, Shared>, id: String) -> Result<Vec<Listed
     background(&app, move |app| songs_of(&app.store.load(), &id, &app.env.home)).await
 }
 
+/// The site of the maker, or the source of OffSync, in the browser of the user.
+#[tauri::command]
+pub async fn open_about(app: State<'_, Shared>, page: String) -> Result<(), String> {
+    let page = match page.as_str() {
+        "maker" => "https://megavibe.nl/",
+        "source" => "https://github.com/rvartanov/OffSync",
+        _ => return Err("error.generic".into()),
+    };
+    background(&app, move |app| offsync_core::podcast::open(page).map_err(|m| m.text(&app.lang())))
+        .await?
+}
+
+/// The page of an episode, with its show notes, in the browser of the user.
+#[tauri::command]
+pub async fn open_episode(app: State<'_, Shared>, id: String, name: String) -> Result<(), String> {
+    background(&app, move |app| {
+        let cfg = app.store.load();
+        let rule = cfg.playlists.iter().find(|r| r.id == id && r.is_podcast());
+        let page = rule
+            .ok_or_else(|| Msg::new("error.generic"))
+            .and_then(|r| app.feeds.page(&offsync_core::podcast::Web, &r.feed, &name));
+        page.and_then(|p| offsync_core::podcast::open(&p)).map_err(|m| m.text(&cfg.language))
+    })
+    .await?
+}
+
 /// Another try for the songs of a playlist that did not come in. After a download that is busy.
 #[tauri::command]
 pub fn retry_songs(app: State<Shared>, id: String) {
@@ -388,7 +433,7 @@ pub fn retry_songs(app: State<Shared>, id: String) {
                 continue;
             }
             if app.download_only(false, Some(&id)).unwrap_or(false) {
-                app.news.store(true, Ordering::Relaxed);
+                app.something_new();
             }
             // Tried, stopped or signed out: the next one is up to the user.
             if !app.state.running(Task::Download) {
@@ -404,10 +449,13 @@ pub fn start(app: State<Shared>, task: String) {
     std::thread::spawn(move || match task.as_str() {
         "download" => {
             if app.download(false) {
-                app.news.store(true, Ordering::Relaxed);
+                app.something_new();
             }
         }
-        "sync" => _ = app.sync(How::All),
+        "sync" => {
+            app.look_first();
+            app.sync(How::All);
+        }
         _ => {}
     });
 }
@@ -453,7 +501,8 @@ fn keep_sign_in(app: &crate::App, cookies: Vec<Cookie>, done: Msg) -> bool {
     true
 }
 
-/// A window to sign in at a service. `keep` gets its cookies until it says that it has the sign-in.
+/// A window to sign in at a service. `keep` gets its cookies until it says that it has the sign-in;
+/// it says nothing when the window did not give them.
 fn sign_in_window(
     handle: &AppHandle,
     app: &Shared,
@@ -474,10 +523,19 @@ fn sign_in_window(
         .user_agent(offsync_core::ytm::USER_AGENT)
         .build()
         .map_err(|e| e.to_string())?;
-    let app = app.clone();
+    let gone = Arc::new(AtomicBool::new(false));
+    let closed = gone.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            closed.store(true, Ordering::Relaxed);
+        }
+    });
+    let (app, name) = (app.clone(), label.to_string());
     std::thread::spawn(move || {
+        let gone = || gone.load(Ordering::Relaxed);
         let read = || -> Option<Vec<Cookie>> {
-            let cookies = window.cookies().ok()?;
+            // Signing out closes the window: then nothing of it is kept.
+            let cookies = window.cookies().ok().filter(|_| !gone())?;
             Some(
                 cookies
                     .iter()
@@ -492,16 +550,14 @@ fn sign_in_window(
             )
         };
         // Until the window closes, or half an hour.
-        for _ in 0..900 {
-            std::thread::sleep(Duration::from_secs(2));
-            match keep(&app, &read) {
-                None => return,
-                Some(true) => {
-                    let _ = window.close();
-                    return;
-                }
-                Some(false) => {}
+        let pause = Duration::from_secs(2);
+        match offsync_core::session::wait_for_sign_in(900, pause, gone, || keep(&app, &read)) {
+            Ok(()) => {
+                let _ = window.close();
             }
+            Err(unread) => app.state.write(&format!(
+                "{name}: no sign-in found in the window; it gave no answer {unread} times"
+            )),
         }
     });
     Ok(())
@@ -511,13 +567,12 @@ fn sign_in_window(
 pub async fn open_login(handle: AppHandle, app: State<'_, Shared>) -> Result<(), String> {
     let window = ("login", "https://music.youtube.com/", "login.title");
     sign_in_window(&handle, app.inner(), window, |app, read| {
-        let cookies = read()?;
-        if !offsync_core::session::holds_sign_in(&cookies) {
+        if !offsync_core::session::holds_sign_in(&read()?) {
             return Some(false);
         }
         // The last cookies arrive with the page that follows the sign-in.
         std::thread::sleep(Duration::from_secs(3));
-        Some(keep_sign_in(app, read().unwrap_or(cookies), Msg::new("login.done")))
+        Some(keep_sign_in(app, read()?, Msg::new("login.done")))
     })
 }
 

@@ -18,8 +18,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Bytes of an average song of four minutes, for songs that were not downloaded yet.
-fn guess(bitrate: u32) -> u64 {
+/// Bytes of an average song of four minutes, or of an episode, for what were not downloaded yet.
+fn guess(rule: &Rule, bitrate: u32) -> u64 {
+    if rule.is_podcast() {
+        // Three quarters of an hour of speech.
+        return u64::from(bitrate.min(128)) * 1000 / 8 * 2700;
+    }
     // A download itself has 256 kbps at most.
     u64::from(bitrate.min(256)) * 1000 / 8 * 240
 }
@@ -61,12 +65,29 @@ impl Rules<'_> {
         let dir = cfg.rule_dir(rule, &self.env.home);
         let index = dir.as_deref().map(Index::load).unwrap_or_default();
         let listed = index.playlists.get(&rule.id).map(Vec::len);
-        let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize)).unwrap_or(0);
+        let all = listed.or_else(|| counts.get(&rule.id).map(|c| *c as usize));
+        let all = all.unwrap_or(if rule.is_podcast() { rule.keep as usize } else { 0 });
         let mut files =
             dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
+        // Fewer than before was chosen in the dialog.
+        let all = if rule.is_podcast() { all.min(rule.keep as usize) } else { all };
         files.truncate(all);
         let missing = (all - files.len()) as u64;
         (files, missing)
+    }
+
+    /// Room for episodes that are not in the list yet, because more are kept from now on.
+    /// A podcast that has no more than this keeps the size it has.
+    fn more(&self, rule: &Rule, all: usize) -> u64 {
+        let saved = self.store.load().playlists;
+        if saved.iter().any(|r| r.id == rule.id && r.keep == rule.keep) {
+            return 0;
+        }
+        if rule.is_podcast() {
+            (rule.keep as usize).saturating_sub(all) as u64
+        } else {
+            0
+        }
     }
 
     /// How many downloads are there, and how many songs there are in all.
@@ -87,8 +108,9 @@ impl Rules<'_> {
         if rule.is_folder() {
             return local::estimate(&files, device.bitrate, plays);
         }
+        let missing = missing + self.more(rule, files.len() + missing as usize);
         let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
-        ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(device.bitrate)
+        ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(rule, device.bitrate)
     }
 
     /// How much room the downloads of all rules take on this computer.
@@ -98,8 +120,8 @@ impl Rules<'_> {
         for rule in cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()) {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
-            let size = there + missing * guess(ORIGINAL);
             let all = files.len() + missing as usize;
+            let size = there + (missing + self.more(rule, all)) * guess(rule, ORIGINAL);
             if all > 0 && songs.iter().all(|s| s.0 != rule.id) {
                 songs.push((rule.id.clone(), files.len(), all));
             }
@@ -192,7 +214,7 @@ impl Rules<'_> {
     }
 
     fn eject_target(&self, target: &Target, eject: &dyn Fn(&Path) -> bool) -> Result<(), Msg> {
-        let name = &target.device.name;
+        let name = target.device.shown();
         let At::Disk(volume) = &target.at else { return Err(Msg::new("dev.not_there")) };
         if !eject(&target.disk(volume)?) {
             return Err(Msg::new("sync.not_ejected").with("name", name));
@@ -305,7 +327,7 @@ impl Rules<'_> {
             At::Watch(watch) => mtp::clear(self.env, watch, &shown)?,
         };
         self.known.forget(&rule.device, &shown);
-        self.say_cleared(&target.device.name, removed);
+        self.say_cleared(target.device.shown(), removed);
         Ok(())
     }
 
@@ -434,6 +456,24 @@ mod tests {
         assert_eq!((space.needs, space.filled), (15 + 10 * song, 7));
         cfg.devices[0].bitrate = 256;
         assert_eq!(w.rules().space(&cfg, &counts)[1].needs, 15 + 10 * song * 2);
+    }
+
+    #[test]
+    fn more_episodes_need_more_room_and_a_short_podcast_does_not() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        // Two episodes are all there is, though ten may stay.
+        let show = Rule { id: "feed:1".into(), keep: 10, ..cfg.playlists[0].clone() };
+        cfg.playlists = vec![show];
+        let w = World::new(&cfg);
+        let index = r#"{"files":{"a":"a.m4a","b":"b.m4a"},"playlists":{"feed:1":["a","b"]}}"#;
+        fs::write(w.downloads().join(".shokz-sync-index.json"), index).unwrap();
+        let needs = |cfg: &Config| w.rules().space(cfg, &HashMap::new())[1].needs;
+        assert_eq!(needs(&cfg), 10);
+        cfg.playlists[0].keep = 5;
+        assert_eq!(needs(&cfg), 10 + 3 * guess(&cfg.playlists[0], 128));
+        cfg.playlists[0].keep = 1;
+        assert_eq!(needs(&cfg), 5);
     }
 
     #[test]

@@ -116,6 +116,7 @@ impl Config {
                 rip_dir: p.rip_dir.clone(),
                 source_dir: p.source_dir.clone(),
                 enabled: p.enabled,
+                ..Rule::default()
             };
             let on_watch = sanitize(if p.garmin_dir.is_empty() { &p.name } else { &p.garmin_dir });
             let to_player = player.clone().filter(|_| p.to_shokz);

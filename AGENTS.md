@@ -1,6 +1,6 @@
 # Working rules for coding agents
 
-OffSync copies music from YouTube Music to a headset or sports watch, for listening offline. It is a
+OffSync copies music from YouTube Music and podcasts to a headset or sports watch, for listening offline. It is a
 desktop app. Exposure tier: offline ([SECURITY.md](SECURITY.md)). The repository is public:
 everybody can read every file, commit, issue and pull request.
 
@@ -69,7 +69,7 @@ request which of these were not.
   estimates its size; `older.rs` turns settings of earlier versions into rules; `startup.rs` starts the
   app at sign-in. `links.rs` keeps playlists the same between music services, `songs.rs` compares two
   songs, `apple.rs` talks to the Music app, and
-  `shop.rs` to the web player of Apple Music.
+  `shop.rs` to the web player of Apple Music. `podcast.rs` finds podcasts, reads feeds and gets episodes.
 - `app-tauri/src-tauri/`: the window (`window.rs`), the icon (`tray.rs`), the commands the page can
   call, and the keychain.
 - `app-tauri/frontend/`: the page. Plain scripts, no build step. `i18n/` is the one catalogue, for the

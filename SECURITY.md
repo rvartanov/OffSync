@@ -27,11 +27,18 @@ differs.
   your sign-in unless that finds nothing, and changes the playlist that you chose there. When you are signed in
   at Apple Music, it searches there too for titles and artists that are not in your library, without the sign-in. "Search in
   Apple Music" opens the page of Apple with the title and artist of that song, only when you press it.
+  For podcasts it sends what you search for to the open list of Apple (`itunes.apple.com`), without a sign-in, and gets the
+  feeds and episodes that you follow from their own servers. Those can be addresses without encryption, because many podcasts
+  have no other. A server of a podcast sees the address of your network, as with every podcast app.
   Nothing goes anywhere else, and there are no statistics.
+- **The address of a podcast** can hold a key, for example of a podcast that you pay for. It is in the settings file, which only
+  the user can read, and in no log or message, not in the music folder and not on a device.
+- **Feeds** are untrusted: only `http` and `https` addresses count, names are cleaned as below, sizes have a limit, and an
+  episode is used only when the converter recognises it as sound.
 - **The log** holds names of playlists and tracks, never cookies or the numbers of devices.
 - **The sign-in windows** show YouTube or Apple Music and cannot call the functions of the app. The app's own page
   loads nothing from outside.
-- **Files.** Names from YouTube are cleaned before they become file names, and programs get them as
+- **Files.** Names from YouTube and from podcasts are cleaned before they become file names, and programs get them as
   separate arguments, never through a shell. OffSync writes only to the chosen folders and paired
   devices, and removes there only what it put there (README.md says how it knows).
 - **The Music app** (macOS) is asked through `osascript` with fixed scripts; names and numbers go along as

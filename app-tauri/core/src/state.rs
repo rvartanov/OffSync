@@ -1,9 +1,9 @@
 //! What is going on now. Messages keep their key, so the window can show them in its language.
 
-use crate::config::{Config, Device};
+use crate::config::{Config, Device, Rule};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -30,6 +30,32 @@ struct Job {
     part: Option<String>,
     skip: bool,
     progress: Option<Msg>,
+    /// The devices that a sync still has to do. `None` while it looks which ones are there.
+    devices: Option<Vec<String>>,
+}
+
+/// How the last sync of a device ended, and what it was about.
+struct Synced {
+    rules: Vec<Rule>,
+    bitrate: u32,
+    ok: bool,
+}
+
+/// How far a connected device is.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Stand {
+    /// Nothing goes to it.
+    Idle,
+    Syncing,
+    /// It is next, or a download can still bring something for it.
+    Waiting,
+    /// Not synced since it was connected, or since something changed.
+    Behind,
+    /// The last sync could not do everything.
+    Problem,
+    /// Everything is on it, so it can go.
+    Done,
 }
 
 #[derive(Default)]
@@ -43,6 +69,10 @@ struct Shared {
     /// Why a rule does not work now, by playlist and device. The device is empty when the reason is
     /// the playlist itself.
     broken: BTreeMap<(String, String), Msg>,
+    synced: BTreeMap<String, Synced>,
+    /// Since the last sync began: a download ended, and there is something new.
+    looked: bool,
+    new: bool,
     /// Songs that could not be downloaded, by playlist and song.
     missed: BTreeMap<(String, String), Missed>,
 }
@@ -323,10 +353,83 @@ impl State {
             "sync.not_connected" => cfg
                 .devices
                 .iter()
-                .any(|d| msg.args.iter().any(|(_, name)| *name == d.name) && !connected(d)),
+                .any(|d| msg.args.iter().any(|(_, name)| name == d.shown()) && !connected(d)),
             _ => true,
         };
         self.lock().log.iter().rev().find(|(_, m)| holds(m)).cloned()
+    }
+
+    /// A sync begins with these devices.
+    pub fn sync_begins(&self, devices: Vec<String>) {
+        let mut s = self.lock();
+        s.synced.retain(|key, _| !devices.contains(key));
+        (s.looked, s.new) = (false, false);
+        s.sync.devices = Some(devices);
+    }
+
+    /// Can something have come in that this sync did not see? `folders`: the device gets only
+    /// folders of the user, for which a download changes nothing.
+    pub fn more_came(&self, folders: bool) -> bool {
+        let s = self.lock();
+        s.new || !folders && (s.looked || s.download.running)
+    }
+
+    /// A sync is done with this device. `ok`: whether everything went well; `None` when more follows.
+    pub fn sync_ends(&self, cfg: &Config, device: &Device, ok: Option<bool>) {
+        let key = device.key();
+        let mut s = self.lock();
+        if let Some(devices) = &mut s.sync.devices {
+            devices.retain(|d| *d != key);
+        }
+        if let Some(ok) = ok {
+            let rules = rules_of(cfg, &key).cloned().collect();
+            s.synced.insert(key, Synced { rules, bitrate: device.bitrate, ok });
+        }
+    }
+
+    /// There is something new on this computer, so no device has everything any more.
+    pub fn something_new(&self) {
+        let mut s = self.lock();
+        s.synced.clear();
+        s.new = true;
+    }
+
+    /// Only these devices are still connected.
+    pub fn connected(&self, devices: &BTreeSet<String>) {
+        self.lock().synced.retain(|key, _| devices.contains(key));
+    }
+
+    /// How far this connected device is. `soon`: a sync is about to begin.
+    pub fn stand(&self, cfg: &Config, device: &Device, soon: bool) -> Stand {
+        let key = device.key();
+        let mut rules = rules_of(cfg, &key).peekable();
+        if !device.enabled || rules.peek().is_none() {
+            return Stand::Idle;
+        }
+        let rules: Vec<&Rule> = rules.collect();
+        let later = self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key);
+        let s = self.lock();
+        if s.sync.running && s.sync.devices.as_ref().is_none_or(|d| d.contains(&key)) {
+            return Stand::Syncing;
+        }
+        let comes = s.download.running && rules.iter().any(|r| !r.is_folder());
+        if later || soon || comes {
+            return Stand::Waiting;
+        }
+        let broken = |r: &&Rule| {
+            ["", &key].iter().any(|d| s.broken.contains_key(&(r.id.clone(), d.to_string())))
+        };
+        match s.synced.get(&key) {
+            _ if rules.iter().any(broken) => Stand::Problem,
+            Some(was) if was.bitrate == device.bitrate && was.rules.iter().eq(rules) => {
+                if was.ok {
+                    Stand::Done
+                } else {
+                    Stand::Problem
+                }
+            }
+            _ => Stand::Behind,
+        }
     }
 
     /// Returns true when this is news.
@@ -350,7 +453,7 @@ impl State {
     pub fn summary(&self, cfg: &Config, signed_in: bool) -> (Msg, bool) {
         let rules: Vec<_> = cfg.playlists.iter().filter(|r| r.enabled).collect();
         let links: Vec<_> = cfg.links.iter().filter(|l| l.enabled).collect();
-        if !signed_in && (rules.iter().any(|r| !r.is_folder()) || !links.is_empty()) {
+        if !signed_in && (rules.iter().any(|r| r.is_playlist()) || !links.is_empty()) {
             return (Msg::new("yt.signed_out"), true);
         }
         let s = self.lock();
@@ -416,6 +519,10 @@ impl State {
     }
 }
 
+fn rules_of<'a>(cfg: &'a Config, device: &'a str) -> impl Iterator<Item = &'a Rule> {
+    cfg.playlists.iter().filter(move |r| r.enabled && r.device == device)
+}
+
 pub struct Running<'a> {
     state: &'a State,
     task: Task,
@@ -454,7 +561,9 @@ impl Running<'_> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        *self.state.lock().job(self.task) = Job::default();
+        let mut s = self.state.lock();
+        s.looked |= self.task == Task::Download;
+        *s.job(self.task) = Job::default();
     }
 }
 
