@@ -140,8 +140,7 @@ function renderLinks() {
   $('apple-card').hidden = !status || !status.apple;
   $('apple-light').className = `ds-light ds-light--${inApple ? 'ok' : 'warn'}`;
   setText($('apple-text'), t(inApple ? 'apple.login_in' : 'apple.login_no'));
-  $('apple-login').hidden = inApple;
-  $('apple-hint').hidden = inApple;
+  ['apple-login', 'apple-chrome', 'apple-how', 'apple-hint'].forEach((id) => { $(id).hidden = inApple; });
   $('apple-logout').hidden = !inApple;
   $('link-stop').hidden = !(status && status.link.running);
   // Drawn again only after a change, so that a button keeps the focus.
@@ -317,6 +316,7 @@ async function savePick(e) {
 }
 
 $('link-new').onclick = openLink;
+$('apple-chrome').onclick = () => busy($('apple-chrome'), '', async () => { await ask('import_apple_chrome'); await refresh(); });
 $('apple-login').onclick = () => ask('open_apple_login');
 $('apple-logout').onclick = async () => { await ask('apple_logout'); await refresh(); };
 $('link-stop').onclick = async () => { await ask('stop', { task: 'link' }); await refresh(); };

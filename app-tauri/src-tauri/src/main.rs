@@ -663,6 +663,7 @@ fn main() {
             commands::open_apple_login,
             commands::apple_logout,
             commands::import_chrome,
+            commands::import_apple_chrome,
             commands::logout,
             commands::versions,
             commands::check_update,
@@ -692,6 +693,8 @@ fn main() {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                // Also when a sign-in is being taken over from Chrome.
+                app.session.remove_files();
             }
         });
 }

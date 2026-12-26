@@ -438,5 +438,11 @@
   "set.theme": "Thema",
   "theme.auto": "Zoals het systeem",
   "theme.light": "Licht",
-  "theme.dark": "Donker"
+  "theme.dark": "Donker",
+  "apple.chrome": "Login uit Chrome overnemen",
+  "apple.password": "Inloggen met wachtwoord",
+  "apple.chrome_how": "Open music.apple.com in Chrome op deze computer en log daar in, bijvoorbeeld met je passkey. Klik daarna hier op \"Login uit Chrome overnemen\". OffSync leest daarvoor de cookies van Chrome en bewaart alleen de login van Apple Music. Je Mac kan om toestemming vragen. Een passkey werkt niet in het venster van OffSync zelf. Vraagt Apple daar om je account te ontgrendelen? Probeer het dan niet steeds opnieuw, maar gebruik Chrome.",
+  "apple.chrome_none": "In Chrome is geen login van Apple Music gevonden. Log in op music.apple.com in Chrome, wacht een minuut en probeer het opnieuw. Vraagt je Mac om toestemming, geef die dan.",
+  "apple.chrome_unread": "OffSync kon Chrome niet lezen. Staat Chrome op deze computer, en gaf je toestemming toen je Mac daarom vroeg?",
+  "faq.apple_how": "Log in Chrome in op music.apple.com, met je passkey of je wachtwoord, en kies dan bij SongShift \"Login uit Chrome overnemen\". Dat gaat het makkelijkst. In het venster van OffSync kun je alleen met je wachtwoord inloggen, en daar vraagt Apple soms om je account te ontgrendelen."
 }

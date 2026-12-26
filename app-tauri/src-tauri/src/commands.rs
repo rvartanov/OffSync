@@ -613,37 +613,64 @@ pub async fn apple_logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(
     background(&app, |app| keep_apple(app, None, "apple.login_out", "login.not_out")).await
 }
 
+/// The cookies of Chrome, of every site: the caller keeps only what it needs. `None`: not read. The
+/// downloader wants an address to go to, and takes the cookies of that site along.
+fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Cookie>> {
+    let downloader = app.env.tool("yt-dlp")?;
+    // The downloader writes the cookies of every site, so the file is private from the start and
+    // gone as soon as it is read.
+    let file = app.session.private_file(name).ok()?;
+    write_private(&file, b"# Netscape HTTP Cookie File\n").ok()?;
+    let path = file.to_string_lossy();
+    let args = [
+        "--ignore-config",
+        "--cookies-from-browser",
+        "chrome",
+        "--cookies",
+        &path,
+        "--skip-download",
+        "--flat-playlist",
+        "--playlist-items",
+        "0",
+        "--no-warnings",
+        address,
+    ];
+    run(&downloader, &args, Duration::from_secs(180));
+    let text = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    Some(parse_cookie_file(&text.ok()?))
+}
+
 #[tauri::command]
 pub async fn import_chrome(app: State<'_, Shared>) -> Result<bool, String> {
     background(&app, |app| {
-        let read = || -> Option<Vec<Cookie>> {
-            let downloader = app.env.tool("yt-dlp")?;
-            // The downloader writes the cookies of every site, so the file is private from the
-            // start and gone as soon as it is read.
-            let file = app.session.private_file("chrome").ok()?;
-            write_private(&file, b"# Netscape HTTP Cookie File\n").ok()?;
-            let path = file.to_string_lossy();
-            let args = [
-                "--ignore-config",
-                "--cookies-from-browser",
-                "chrome",
-                "--cookies",
-                &path,
-                "--skip-download",
-                "--flat-playlist",
-                "--playlist-items",
-                "0",
-                "--no-warnings",
-                "https://music.youtube.com/",
-            ];
-            run(&downloader, &args, Duration::from_secs(180));
-            let text = std::fs::read_to_string(&file);
-            let _ = std::fs::remove_file(&file);
-            Some(parse_cookie_file(&text.ok()?))
-        };
-        let ok = keep_sign_in(app, read().unwrap_or_default(), Msg::new("login.imported"));
+        let cookies =
+            chrome_cookies(app, "chrome", "https://music.youtube.com/").unwrap_or_default();
+        let ok = keep_sign_in(app, cookies, Msg::new("login.imported"));
         if !ok {
             app.state.note(Msg::new("login.not_imported"));
+        }
+        ok
+    })
+    .await
+}
+
+/// In Chrome a passkey works, and in a window of OffSync it does not. Only the one cookie of Apple
+/// Music is kept. `false`: it was not found, and what was there stays.
+#[tauri::command]
+pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<bool, String> {
+    background(&app, |app| {
+        // Nobody answers at this address: nothing of Chrome leaves the computer.
+        let cookies =
+            chrome_cookies(app, "chrome-apple", "http://127.0.0.1:9/").unwrap_or_default();
+        let found = offsync_core::session::apple_sign_in(&cookies);
+        let ok = found.is_some();
+        match found {
+            Some(cookie) => {
+                keep_apple(app, Some(cookie), "apple.login_done", "login.no_keychain");
+            }
+            None if cookies.is_empty() => app.state.note(Msg::new("apple.chrome_unread")),
+            None => app.state.note(Msg::new("apple.chrome_none")),
         }
         ok
     })
