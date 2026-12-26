@@ -1,8 +1,8 @@
 //! What the user does with a rule besides syncing it: see how much room it takes, and remove it.
 
-use crate::config::{Config, Device, Rule, Store, ORIGINAL};
+use crate::config::{expand_home, Config, Device, Rule, Store, ORIGINAL, PODCASTS};
 use crate::device::{eject, Volume};
-use crate::files::{file_name, same_name_key};
+use crate::files::{file_name, remove_empty, same_name_key};
 use crate::i18n::Msg;
 use crate::known::{Known, Room};
 use crate::library::Index;
@@ -196,19 +196,36 @@ impl Rules<'_> {
         }
     }
 
-    /// Eject a player. While a sync is busy this happens only with `stop`, which ends that sync first.
+    /// Eject a player. While a sync is busy this happens only with `stop`, which ends that sync first. A watch
+    /// is not ejected: nothing more goes there, so that it can be unplugged.
     pub fn eject(&self, device: &str, stop: bool) -> Result<(), Msg> {
         // Without `stop` a sync that is busy is no attempt to eject, only a question for the user.
         let sync = if stop { None } else { Some(self.end_sync(None, Duration::ZERO)?) };
+        let cfg = self.store.load();
+        let watch = cfg.devices.iter().any(|d| d.key() == device && d.kind == "mtp");
+        // The song of this moment still goes to a watch, because half a song is of no use there. What was
+        // to go to another device goes on later.
+        let how = if watch { State::interrupt } else { State::cancel };
+        let owed = self.state.owed(device);
         self.state.ejecting(device, || {
             let _sync = match sync {
                 Some(sync) => sync,
-                None => self.end_sync(Some(State::cancel), Duration::from_secs(180))?,
+                None => self.end_sync(Some(how), Duration::from_secs(180))?,
             };
-            let cfg = self.store.load();
-            let found = connected(self.env, self.state, &cfg, &|d| d.key() == device);
+            if watch {
+                self.state.let_go(device);
+                if owed {
+                    self.state.owe(device);
+                }
+                return Ok(());
+            }
+            let found = connected(self.env, Some(self.state), &cfg, &|d| d.key() == device);
             let target = found.first().ok_or_else(|| Msg::new("dev.not_there"))?;
-            self.eject_target(target, &eject)
+            self.eject_target(target, &eject)?;
+            if owed {
+                self.state.owe(device);
+            }
+            Ok(())
         })
     }
 
@@ -330,7 +347,7 @@ impl Rules<'_> {
     fn clear_device(&self, cfg: &Config, rule: &Rule) -> Result<(), Msg> {
         let absent = || Msg::new("rule.connect_first");
         let wants = |d: &Device| d.key() == rule.device;
-        let target = connected(self.env, self.state, cfg, &wants).pop().ok_or_else(absent)?;
+        let target = connected(self.env, Some(self.state), cfg, &wants).pop().ok_or_else(absent)?;
         let folder = device_folder(&target.device, rule)
             .ok_or_else(|| Msg::new("sync.bad_folder").with("name", &rule.name))?;
         let shown = folder.to_string_lossy();
@@ -398,6 +415,14 @@ impl Rules<'_> {
             .rule_dir(rule, &self.env.home)
             .ok_or_else(|| Msg::new("rip.bad_folder").with("name", &rule.name))?;
         let removed = clear_folder(&dir, &rule.id).ok_or_else(|| Msg::new("rule.not_cleared"))?;
+        // An empty folder in the sync folder has no use. One that the user chose stays.
+        if rule.source_dir.is_empty() {
+            remove_empty(&dir);
+            let all = expand_home(&cfg.rip_base, &self.env.home).join(PODCASTS);
+            if rule.is_podcast() && dir.parent() == Some(&all) {
+                remove_empty(&all);
+            }
+        }
         self.say_cleared(&file_name(&dir), removed);
         Ok(())
     }
@@ -424,7 +449,7 @@ fn clear_folder(dir: &Path, playlist: &str) -> Option<usize> {
         }
         index.made.remove(&name);
     }
-    index.save(dir).ok()?;
+    index.forget(dir).ok()?;
     Some(removed)
 }
 
@@ -595,6 +620,97 @@ mod tests {
         w.rules().remove("PL-a", "mass:U-1", false, true).unwrap();
         let left = |n: &str| music.join(n).exists();
         assert!(!left("a.m4a") && left("b.m4a") && left("mine.m4a"));
+    }
+
+    #[test]
+    fn an_empty_folder_goes_with_the_downloads() {
+        for (chosen, own, left) in [(false, false, false), (false, true, true), (true, false, true)]
+        {
+            let mut cfg = config();
+            cfg.playlists.truncate(1);
+            let w = World::new(&cfg);
+            let music = w.downloads();
+            if chosen {
+                w.store
+                    .change(|c| c.playlists[0].source_dir = music.to_string_lossy().into_owned())
+                    .unwrap();
+            }
+            // Only what OffSync put there, and what the Finder left.
+            let mut index = Index::load(&music);
+            index.playlists.retain(|id, _| id == "PL-a");
+            index.made = index.files.values().cloned().collect();
+            index.save(&music).unwrap();
+            fs::remove_file(music.join("mine.m4a")).unwrap();
+            fs::write(music.join(".DS_Store"), "x").unwrap();
+            if own {
+                fs::write(music.join("notes.txt"), "x").unwrap();
+            }
+            w.rules().remove("PL-a", "mass:U-1", false, true).unwrap();
+            assert_eq!(music.exists(), left, "{chosen} {own}");
+            // The sync folder itself always stays.
+            assert!(music.parent().unwrap().exists());
+        }
+    }
+
+    #[test]
+    fn the_folder_of_the_podcasts_goes_with_the_last_one() {
+        let mut cfg = config();
+        cfg.playlists.truncate(1);
+        cfg.playlists[0].id = "feed:1".into();
+        cfg.playlists[0].rip_dir = "Podcasts/One".into();
+        let two = Rule {
+            id: "feed:2".into(),
+            rip_dir: "Podcasts/Two".into(),
+            ..cfg.playlists[0].clone()
+        };
+        cfg.playlists.push(two);
+        let w = World::new(&cfg);
+        let all = w.dir.path().join("Music/OffSync/Podcasts");
+        for name in ["One", "Two"] {
+            fs::create_dir_all(all.join(name)).unwrap();
+        }
+        w.rules().remove("feed:1", "mass:U-1", false, true).unwrap();
+        assert!(!all.join("One").exists() && all.join("Two").exists());
+        w.rules().remove("feed:2", "mass:U-1", false, true).unwrap();
+        assert!(!all.exists() && all.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_watch_is_left_alone_until_it_was_unplugged() {
+        let mut cfg = config();
+        cfg.devices[0].kind = "mtp".into();
+        cfg.devices[0].serial = "1".into();
+        let w = World::new(&cfg);
+        let key = cfg.devices[0].key();
+        let busy = w.state.start(Task::Sync).unwrap();
+        // While a sync is busy the user is asked first.
+        assert_eq!(w.rules().eject(&key, false).unwrap_err().key, "dev.sync_busy");
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !busy.cancelled() {}
+                // The song of this moment is not cut off.
+                assert!(!busy.at_once());
+                w.state.sync_again(&key);
+                drop(busy);
+            });
+            w.rules().eject(&key, true).unwrap();
+        });
+        assert!(w.state.is_let_go(&key) && w.state.take_unfinished(false).is_empty());
+        let here = std::collections::BTreeSet::from([key.clone()]);
+        w.state.connected(&here);
+        w.state.is_back(&key, std::time::Instant::now());
+        assert_eq!(w.state.leaving(&key), Some(crate::state::Stand::Ejected));
+        w.state.connected(&Default::default());
+        assert!(!w.state.is_let_go(&key));
+        // Back again it gets the rest, because the user had asked for that sync.
+        assert!(w.state.asked().is_empty());
+        w.state.connected(&here);
+        assert_eq!(w.state.asked(), here);
+        w.state.take_unfinished(false);
+        // Or until the user wants a sync after all.
+        w.rules().eject(&key, false).unwrap();
+        w.state.sync_begins(vec![key.clone()]);
+        assert!(!w.state.is_let_go(&key) && w.state.leaving(&key).is_none());
     }
 
     #[test]

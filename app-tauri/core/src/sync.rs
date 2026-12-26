@@ -10,7 +10,7 @@ use crate::local;
 use crate::mirror::{May, Wanted};
 use crate::mtp::{self, Watch};
 use crate::session::Session;
-use crate::state::{Running, State, Task};
+use crate::state::{Came, Running, State, Task};
 use crate::tools::Env;
 use crate::transcode::{prepare, Rates};
 use crate::usb::{self, Job, Owner};
@@ -59,13 +59,19 @@ pub enum At {
     Watch(Watch),
 }
 
-/// The paired devices that are connected, of those that `wants` picks.
+/// The paired devices that are connected, of those that `wants` picks. With `state` it says which ones
+/// are not.
 pub fn connected(
     env: &Env,
-    state: &State,
+    state: Option<&State>,
     cfg: &Config,
     wants: &dyn Fn(&Device) -> bool,
 ) -> Vec<Target> {
+    let say = |msg| {
+        if let Some(state) = state {
+            state.note(msg);
+        }
+    };
     let mut found = vec![];
     let mut disks = None;
     let mut watch = None;
@@ -73,7 +79,7 @@ pub fn connected(
         let at = if d.kind == "mtp" {
             let seen = watch.get_or_insert_with(|| {
                 mtp::detect(env).unwrap_or_else(|why| {
-                    state.note(why);
+                    say(why);
                     None
                 })
             });
@@ -84,7 +90,7 @@ pub fn connected(
         };
         match at {
             Some(at) => found.push(Target { device: d.clone(), at, check: may_write }),
-            None => state.note(Msg::new("sync.not_connected").with("name", d.shown())),
+            None => say(Msg::new("sync.not_connected").with("name", d.shown())),
         }
     }
     found
@@ -187,8 +193,8 @@ impl Target {
 }
 
 impl Sync<'_> {
-    fn targets(&self, cfg: &Config, how: How) -> Vec<Target> {
-        connected(self.env, self.state, cfg, &|d| {
+    fn targets(&self, cfg: &Config, how: How, quiet: bool) -> Vec<Target> {
+        connected(self.env, (!quiet).then_some(self.state), cfg, &|d| {
             let key = d.key();
             let asked = match how {
                 How::Only(keys) | How::Automatic(keys) => keys.contains(&key),
@@ -213,10 +219,10 @@ impl Sync<'_> {
     }
 
     /// The episodes that the last download chose to keep here.
-    fn episodes(&self, dir: &Path, rule: &Rule) -> Music {
+    fn episodes(&self, dir: &Path, rule: &Rule, early: bool) -> Music {
         let index = Index::load(dir);
         let files = index.last_seen(&rule.id, dir);
-        if files.is_none() {
+        if files.is_none() && !early {
             self.state.note(Msg::new("sync.not_yet").with("name", &rule.name));
         }
         // What the user took away on this computer stays on the device.
@@ -282,9 +288,126 @@ impl Sync<'_> {
             return true;
         }
         running.progress(Msg::new("sync.looking"));
-        let targets = self.targets(&cfg, how);
+        let targets = self.targets(&cfg, how, false);
         self.to(&cfg, &targets, web, &running);
         true
+    }
+
+    /// As long as a download goes on, bring to these devices what comes in, at once. It only adds; a whole
+    /// sync after the download does the rest. `asked`: the user wanted this sync, also while paused.
+    pub fn follow(&self, devices: &[String], asked: bool) {
+        self.follow_to(asked, devices, &|cfg| self.targets(cfg, How::Only(devices), true));
+    }
+
+    fn follow_to(&self, asked: bool, devices: &[String], find: &dyn Fn(&Config) -> Vec<Target>) {
+        let started = if asked {
+            self.state.start(Task::Sync)
+        } else {
+            self.state.start_automatic(Task::Sync)
+        };
+        let Some(running) = started else { return };
+        if !asked && self.store.load().paused {
+            return;
+        }
+        self.state.follows(devices.to_vec());
+        while !running.cancelled() && !self.state.enough() {
+            let came = self.state.take_came();
+            if came.is_empty() {
+                if !self.state.downloading() {
+                    return;
+                }
+                running.progress(Msg::new("sync.waits"));
+                running.songs(vec![], std::iter::empty());
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                continue;
+            }
+            // Looked up each time: one can be gone by now, and the room on it changes.
+            let cfg = self.store.load();
+            let targets = find(&cfg);
+            if targets.is_empty() {
+                return;
+            }
+            for target in &targets {
+                self.bring(&cfg, target, &came, &running);
+            }
+        }
+    }
+
+    /// Bring what came in to one device.
+    fn bring(&self, cfg: &Config, target: &Target, came: &[Came], running: &Running) {
+        let key = target.device.key();
+        let has = |r: &Rule| came.iter().any(|(id, _)| *id == r.id);
+        let mine = cfg.playlists.iter().filter(|r| r.enabled && r.device == key);
+        let mut row = turns(mine);
+        row.retain(|rules| rules.iter().any(|r| has(r)));
+        for (at, rules) in row.iter().enumerate() {
+            if running.cancelled() || self.state.enough() {
+                return;
+            }
+            running.turn(rules[0], row[at + 1..].iter().map(|rules| rules[0]));
+            let Some(_part) = running.part(&sync_part(rules[0])) else { continue };
+            let mut rules = rules.clone();
+            rules.retain(|rule| self.wanted(rule));
+            match rules[..] {
+                [] => {}
+                [rule, ..] if rule.is_podcast() => {
+                    self.podcasts(cfg, target, &rules, &mut HashSet::new(), running, true);
+                }
+                [rule, ..] => self.songs(cfg, target, rule, came, running),
+            }
+        }
+    }
+
+    /// Add the songs of this playlist that came in. Nothing is compared or removed.
+    fn songs(&self, cfg: &Config, target: &Target, rule: &Rule, came: &[Came], running: &Running) {
+        let device = &target.device;
+        let key = device.key();
+        let Some(dir) = cfg.rule_dir(rule, &self.env.home) else { return };
+        let Some(folder) = device_folder(device, rule) else { return };
+        let shown = folder.to_string_lossy();
+        let shared = cfg.playlists.iter().filter(|r| r.device == key && r.id != rule.id).any(|r| {
+            device_folder(device, r)
+                .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
+        });
+        let owner = self.known.owner();
+        let filled = self.known.filled(&key, &shown);
+        let had_list = target.filled(self.env, &owner, &folder).is_some();
+        // Only in a folder that is of this rule, or that is new. Anything else a whole sync looks at first.
+        let own = filled.as_ref().map_or(!had_list, |f| f.playlist == rule.id);
+        if shared || !own {
+            return;
+        }
+        let files = came.iter().filter(|(id, file)| *id == rule.id && file.parent() == Some(&dir));
+        let files: Vec<PathBuf> = files.map(|(_, file)| file.clone()).collect();
+        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let wanted = prepare(self.env, self.rates, &files, device.bitrate, plays);
+        if wanted.is_empty() {
+            return;
+        }
+        let job = Job {
+            env: self.env,
+            state: self.state,
+            owner: &owner,
+            running,
+            rule: (&rule.id, &key),
+            name: &rule.name,
+            wanted: &wanted,
+            keep: &[],
+            may: May { remove: false, convert: false },
+            filled: filled.is_some(),
+            looked: Default::default(),
+            early: true,
+        };
+        match &target.at {
+            At::Disk(volume) => match target.disk(volume) {
+                Ok(path) => usb::mirror(&job, &path, &folder),
+                Err(_) => return,
+            },
+            At::Watch(watch) => mtp::mirror(&job, watch, &shown),
+        };
+        if let (true, Some(now)) = (job.looked.get(), target.filled(self.env, &owner, &folder)) {
+            self.known.fill(&key, &shown, &rule.id, now);
+        }
     }
 
     fn to(&self, cfg: &Config, targets: &[Target], web: &mut dyn Browse, running: &Running) {
@@ -319,7 +442,7 @@ impl Sync<'_> {
                 let ok = match rules[..] {
                     [] => continue,
                     [rule, ..] if rule.is_podcast() => {
-                        self.podcasts(cfg, target, &rules, &mut folders, running)
+                        self.podcasts(cfg, target, &rules, &mut folders, running, false)
                     }
                     [rule, ..] => self.rule(cfg, target, rule, &mut folders, web, running),
                 };
@@ -366,8 +489,8 @@ impl Sync<'_> {
         self.store.load().playlists.contains(rule)
     }
 
-    /// The podcasts of a device, in one folder with the newest episode first. Returns false when
-    /// something could not be done.
+    /// The podcasts of a device, in one folder with the newest episode first. `early`: others are still being
+    /// downloaded, and a whole sync follows. Returns false when something could not be done.
     fn podcasts(
         &self,
         cfg: &Config,
@@ -375,6 +498,7 @@ impl Sync<'_> {
         rules: &[&Rule],
         folders: &mut HashSet<String>,
         running: &Running,
+        early: bool,
     ) -> bool {
         let device = &target.device;
         let key = device.key();
@@ -396,7 +520,14 @@ impl Sync<'_> {
         let own = filled.as_ref().is_some_and(|f| f.playlist == FEED);
         let had_list = target.filled(self.env, &owner, &folder).is_some();
         if !own && had_list {
+            if early {
+                return false;
+            }
             self.state.note(Msg::new("sync.first").with("name", &name));
+        }
+        // Episodes in a folder of an earlier version move in the whole sync.
+        if early && rules.iter().any(|r| self.older_folder(cfg, device, r).is_some()) {
+            return false;
         }
         let shows: HashMap<&str, String> =
             rules.iter().map(|r| (&r.id[..], self.label(cfg, &key, r, &shown))).collect();
@@ -420,7 +551,7 @@ impl Sync<'_> {
                 return false;
             }
             let music = match cfg.rule_dir(rule, &self.env.home) {
-                Some(dir) => self.episodes(&dir, rule),
+                Some(dir) => self.episodes(&dir, rule, early),
                 None => {
                     self.state.note(Msg::new("rip.bad_folder").with("name", &rule.name));
                     Music { files: vec![], keep: vec![], certain: false }
@@ -442,7 +573,7 @@ impl Sync<'_> {
             each.push(Show { rule, label, wanted, stays, certain: music.certain });
         }
         let all_there = each.iter().all(|s| s.certain);
-        let freed = self.make_room(cfg, target, &each, &folder);
+        let freed = if early { 0 } else { self.make_room(cfg, target, &each, &folder) };
         // Whose they are is known before they come, also when this stops halfway.
         let sizes: HashMap<String, u64> = target
             .there(self.env, &owner, &folder)
@@ -461,7 +592,9 @@ impl Sync<'_> {
         }
         let mut wanted: Vec<Wanted> = each.iter().flat_map(|s| s.wanted.clone()).collect();
         wanted.sort_by(|a, b| usb::newest_first(&a.name, &b.name));
-        rules.iter().for_each(|r| _ = self.state.set_broken(&r.id, &key, None));
+        if !early {
+            rules.iter().for_each(|r| _ = self.state.set_broken(&r.id, &key, None));
+        }
         let job = Job {
             env: self.env,
             state: self.state,
@@ -472,15 +605,16 @@ impl Sync<'_> {
             wanted: &wanted,
             keep: &keep,
             // Without a list before, all that is on it now came from the own folders of these podcasts.
-            may: May { remove: own || !had_list, convert: !device.only_new },
+            may: May { remove: !early && (own || !had_list), convert: !early && !device.only_new },
             filled: filled.is_some(),
             looked: Default::default(),
+            early,
         };
         let disk = match &target.at {
             At::Disk(volume) => match target.disk(volume) {
                 Ok(path) => Some(path),
                 Err(why) => {
-                    self.state.note(why);
+                    job.note(why);
                     return false;
                 }
             },
@@ -495,7 +629,9 @@ impl Sync<'_> {
             _ => false,
         };
         let others = rules[1..].iter().map(|r| &r.id[..]);
-        self.state.share_broken(&lead.id, others, &key);
+        if !early {
+            self.state.share_broken(&lead.id, others, &key);
+        }
         if let (Some(path), false) = (&disk, running.cancelled()) {
             // A watch makes its own order.
             if let Err(why) = usb::arrange(&owner, path, &folder) {
@@ -754,6 +890,7 @@ impl Sync<'_> {
             may: May { remove: music.certain && own && !shared, convert: !device.only_new },
             filled: filled.is_some(),
             looked: Default::default(),
+            early: false,
         };
         let ok = match &target.at {
             At::Disk(volume) => match target.disk(volume) {
@@ -909,6 +1046,118 @@ mod tests {
         assert!(tried(&w) && w.state.take_unfinished(false).is_empty());
     }
 
+    /// Wait for something that another thread does.
+    fn soon(what: &dyn Fn() -> bool) {
+        for _ in 0..500 {
+            if what() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("it did not come");
+    }
+    fn disk(w: &World, cfg: &Config) -> Vec<Target> {
+        let path = w.dir.path().join("disk");
+        let at = Volume { name: "disk".into(), uuid: "U-1".into(), path, free: 0, total: 0 };
+        vec![Target { device: cfg.devices[0].clone(), at: At::Disk(at), check: |_| true }]
+    }
+
+    #[test]
+    fn a_song_goes_to_the_player_as_soon_as_it_came_in() {
+        let w = World::new();
+        w.sign_in();
+        let music = w.downloads("Calm", &["One"]);
+        let mut cfg = config(vec![rule("Calm", "Calm"), rule("Run", "Run")]);
+        cfg.devices[0].auto_eject = true;
+        w.to(&cfg, vec![songs(&["One"]), songs(&[])]);
+        let download = w.state.start(Task::Download).unwrap();
+        let comes = |playlist: &str, name: &str| {
+            let file = w.downloads(playlist, &[name]).join(format!("Band - {name}.m4a"));
+            w.state.came(&format!("PL-{playlist}"), &file);
+        };
+        std::thread::scope(|s| {
+            comes("Calm", "Two");
+            let keys = [PLAYER.to_string()];
+            let (sync, w) = (w.sync(), &w);
+            let follow = s.spawn(move || sync.follow_to(false, &keys, &|cfg| disk(w, cfg)));
+            soon(&|| w.on_disk("Calm").len() == 2);
+            // A playlist that is new on the player, and a song that is not in the folder of its rule.
+            comes("Run", "Three");
+            w.state.came("PL-Run", &music.join("Band - One.m4a"));
+            soon(&|| w.on_disk("Run") == ["Band - Three.m4a"]);
+            // It goes on, and the player stays: more can come.
+            soon(&|| w.state.view("en").sync.progress.starts_with("Waiting"));
+            assert_eq!(w.state.stand(&cfg, &cfg.devices[0], false), crate::state::Stand::Syncing);
+            assert!(!follow.is_finished());
+            drop(download);
+        });
+        assert!(!w.state.running(Task::Sync) && !w.state.keys().contains(&"sync.failed"));
+        // The whole sync after it takes away what has to go, and counts everything.
+        w.to(&cfg, vec![songs(&["Two"]), songs(&["Three"])]);
+        assert_eq!((w.on_disk("Calm"), w.on_disk("Run").len()), (vec!["Band - Two.m4a".into()], 1));
+    }
+
+    #[test]
+    fn what_comes_in_waits_after_a_stop_and_makes_way_for_a_whole_sync() {
+        let w = World::new();
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.store.save(&cfg).unwrap();
+        let file = w.downloads("Calm", &["One"]).join("Band - One.m4a");
+        // Without a download nothing is early.
+        w.state.came("PL-Calm", &file);
+        assert!(!w.state.has_come());
+        // And what is left of one does not go along with the next.
+        let one = w.state.start(Task::Download).unwrap();
+        w.state.came("PL-Calm", &file);
+        assert!(w.state.has_come());
+        drop(one);
+        assert!(!w.state.has_come() && w.state.take_came().is_empty());
+        let follow = |stop: fn(&State)| {
+            let download = w.state.start(Task::Download).unwrap();
+            w.state.came("PL-Calm", &file);
+            assert!(w.state.has_come());
+            std::thread::scope(|s| {
+                let keys = [PLAYER.to_string()];
+                let (sync, w) = (w.sync(), &w);
+                let follow = s.spawn(move || sync.follow_to(false, &keys, &|cfg| disk(w, cfg)));
+                soon(&|| w.on_disk("Calm").len() == 1 && !w.state.has_come());
+                stop(&w.state);
+                soon(&|| follow.is_finished());
+            });
+            download
+        };
+        // Another device was connected: afterwards this goes on.
+        let download = follow(|s| assert!(s.end_following()));
+        w.state.came("PL-Calm", &file);
+        assert!(w.state.has_come());
+        drop(download);
+        w.state.take_came();
+        // The user stopped it: then it is quiet until this download is over.
+        let download = follow(State::stop_sync);
+        w.state.came("PL-Calm", &file);
+        assert!(!w.state.has_come());
+        drop(download);
+        assert!(!w.state.has_come());
+        let _next = w.state.start(Task::Download).unwrap();
+        w.state.came("PL-Calm", &file);
+        assert!(w.state.has_come());
+    }
+
+    #[test]
+    fn a_folder_that_has_to_be_looked_at_first_gets_nothing_early() {
+        let w = World::new();
+        w.sign_in();
+        let file = w.downloads("Calm", &["One"]).join("Band - One.m4a");
+        let cfg = config(vec![rule("Calm", "Calm")]);
+        w.store.save(&cfg).unwrap();
+        // Filled for another playlist.
+        w.known.fill(PLAYER, "Calm", "PL-other", (1, 1));
+        let _download = w.state.start(Task::Download).unwrap();
+        let running = w.state.start(Task::Sync).unwrap();
+        w.sync().bring(&cfg, &disk(&w, &cfg)[0], &[("PL-Calm".into(), file)], &running);
+        assert!(w.on_disk("Calm").is_empty() && w.state.keys().is_empty());
+    }
+
     #[test]
     fn episodes_go_along_with_the_music_and_old_ones_leave_the_player() {
         let w = World::new();
@@ -941,6 +1190,12 @@ mod tests {
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!(ejected(&w), 1);
         has("New");
+        {
+            // The new one goes at once, and the old one leaves in the whole sync.
+            let running = w.state.start(Task::Sync).unwrap();
+            w.sync().bring(&cfg, &disk(&w, &cfg)[0], &[("feed:1".into(), "".into())], &running);
+            assert_eq!(w.on_disk("Show"), ["Show - New.mp3", "Show - Old.mp3"]);
+        }
         drop(download);
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!((w.on_disk("Show"), ejected(&w)), (vec!["Show - New.mp3".to_string()], 2));
@@ -1298,9 +1553,9 @@ mod tests {
         let watch = Device { kind: "mtp".into(), serial: "000EXAMPLE".into(), ..Device::default() };
         let mut cfg = config(vec![Rule { device: watch.key(), ..rule("Calm", "Calm") }]);
         cfg.devices.push(watch);
-        w.sync().targets(&cfg, How::Only(&[PLAYER.into()]));
+        w.sync().targets(&cfg, How::Only(&[PLAYER.into()]), false);
         assert!(!asked.exists());
-        w.sync().targets(&cfg, How::All);
+        w.sync().targets(&cfg, How::All, false);
         assert!(asked.exists());
     }
 

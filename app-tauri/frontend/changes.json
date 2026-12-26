@@ -1,5 +1,21 @@
 [
   {
+    "version": "1.0.0-beta.2",
+    "date": "26-12-2026",
+    "nl": [
+      "Een nummer gaat naar je apparaat zodra het gedownload is. Je hoeft niet meer te wachten tot alles binnen is.",
+      "Haast? Werp het apparaat halverwege uit, of kies bij een horloge Loskoppelen. De rest volgt als je het weer aansluit.",
+      "Verwijder je een regel met de downloads, dan gaat de lege map op je computer ook weg.",
+      "Op je computer staan de podcasts samen in de map Podcasts. Wat er al was, verhuist vanzelf."
+    ],
+    "en": [
+      "A song goes to your device as soon as it is downloaded. You no longer wait until everything is in.",
+      "In a hurry? Eject the device halfway, or choose Disconnect for a watch. The rest follows when you connect it again.",
+      "Removing a rule with its downloads removes the empty folder on your computer too.",
+      "On your computer the podcasts are together in the folder Podcasts. What was there already moves by itself."
+    ]
+  },
+  {
     "version": "1.0.0-beta.1",
     "date": "26-12-2026",
     "nl": [

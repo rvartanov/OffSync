@@ -87,6 +87,17 @@ impl Index {
         write_private(&dir.join(INDEX), text.as_bytes())
     }
 
+    /// No playlist has its downloads here any more, so this list can go too.
+    pub fn forget(&self, dir: &Path) -> io::Result<()> {
+        if self.playlists.is_empty() {
+            return match fs::remove_file(dir.join(INDEX)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        self.save(dir)
+    }
+
     /// Record the playlist as it is now and forget songs that no playlist here has any more.
     /// Returns the files of those songs that are in `made`.
     pub fn update(&mut self, playlist: &str, tracks: &[Track]) -> Vec<String> {

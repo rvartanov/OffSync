@@ -310,12 +310,46 @@ impl App {
             rates: &self.rates,
             known: &self.known,
         };
-        let begun = sync.run(&mut Web::new(&self.session, &self.lang()), how);
+        let mut web = Web::new(&self.session, &self.lang());
+        let mut begun = sync.run(&mut web, how);
+        // One that only takes along what comes in makes way.
+        while !begun && self.state.end_following() {
+            std::thread::sleep(Duration::from_millis(200));
+            begun = sync.run(&mut web, how);
+        }
         self.look_for_volumes();
         if self.devices().watch.is_some() {
             self.look_for_watch();
         }
         begun
+    }
+
+    /// A sync that the user wants. When something else is first, it follows after that.
+    pub fn sync_asked(&self, devices: Option<&[String]>) {
+        if self.sync(devices.map_or(How::All, How::Only)) {
+            return;
+        }
+        match devices {
+            Some(devices) => devices.iter().for_each(|d| self.state.ask_sync(d)),
+            None => {
+                let there = self.there(&self.store.load(), watch_on_usb());
+                there.iter().for_each(|d| self.state.ask_sync(d));
+            }
+        }
+    }
+
+    /// Bring to these devices what comes in, for as long as the download goes on.
+    fn sync_what_comes(&self, devices: &[String], asked: bool) {
+        let sync = Sync {
+            env: &self.env,
+            state: &self.state,
+            store: &self.store,
+            session: &self.session,
+            rates: &self.rates,
+            known: &self.known,
+        };
+        sync.follow(devices, asked);
+        self.look_for_volumes();
     }
 
     /// Ask a music service. `None` for a name that OffSync does not know.
@@ -374,6 +408,18 @@ impl App {
         }
     }
 
+    /// Before anything uses these folders.
+    fn gather_podcasts(&self) {
+        let home = &self.env.home;
+        if self.store.load().gather_podcasts(home) {
+            // Asked again: the folders have moved by now, so this only writes down where they are.
+            let kept = self.store.change(|c| _ = c.gather_podcasts(home));
+            if let Err(why) = kept {
+                self.state.write(&format!("the folders of podcasts: {why}"));
+            }
+        }
+    }
+
     /// Things left by an earlier version or before an update of the app.
     fn tidy_up(&self) {
         self.session.take_over_file(&self.env.data.join("cookies.txt"));
@@ -399,7 +445,9 @@ impl App {
 
     /// The ones that sync by themselves.
     fn ready(&self, cfg: &Config, watch: bool) -> BTreeSet<String> {
-        self.present(cfg, watch, |d| d.enabled && d.auto_sync)
+        let mut ready = self.present(cfg, watch, |d| d.enabled && d.auto_sync);
+        ready.retain(|d| !self.state.is_let_go(d));
+        ready
     }
 
     fn present(&self, cfg: &Config, watch: bool, which: fn(&Device) -> bool) -> BTreeSet<String> {
@@ -493,6 +541,8 @@ impl App {
             |cfg: &Config| cfg.devices.iter().any(|d| d.kind == "mtp" && d.enabled && d.auto_sync);
         // What was connected before OffSync started waits for "Sync now" or for a new song.
         let mut before = self.ready(&cfg, watches(&cfg) && watch_on_usb());
+        // The last answer, and the one for which the watch itself was looked at.
+        let mut seen = false;
         let mut garmin = false;
         let mut round = 0u32;
         let mut tries = 0;
@@ -512,7 +562,8 @@ impl App {
             }
             // Asked less often when no sync waits for it.
             let often = watches(&cfg);
-            let on_usb = if often || round.is_multiple_of(4) { watch_on_usb() } else { garmin };
+            let on_usb = if often || round.is_multiple_of(4) { watch_on_usb() } else { seen };
+            seen = on_usb;
             round = round.wrapping_add(1);
             // Shown without a question, once each time it is connected. A sync has the watch for itself.
             // It can be busy at first, or in its other way of talking and switched over a bit later.
@@ -520,6 +571,9 @@ impl App {
                 && tries < 8
                 && round.is_multiple_of(4)
                 && self.devices().watch_error.is_some();
+            if on_usb != garmin {
+                self.state.end_following();
+            }
             if (on_usb != garmin || again) && !self.state.running(Task::Sync) {
                 tries = if on_usb == garmin { tries + 1 } else { 0 };
                 garmin = on_usb;
@@ -537,7 +591,7 @@ impl App {
                 waiting.extend(ready.iter().cloned());
             }
             waiting.retain(|d| ready.contains(d));
-            before = ready;
+            before = ready.clone();
             if cfg.paused {
                 waiting.clear();
             }
@@ -545,11 +599,15 @@ impl App {
             let mut rest = self.state.take_unfinished(cfg.paused);
             if !rest.is_empty() {
                 let there = self.there(&cfg, watch_on_usb());
-                rest.retain(|d, _| there.contains(d));
+                rest.retain(|d, _| there.contains(d) && !self.state.is_let_go(d));
             }
             // A sync or a removal that is still busy goes first.
             if self.state.running(Task::Sync) {
                 rest.iter().for_each(|(d, asked)| _ = self.state.sync_later(d, *asked));
+                // A device that was just connected does not wait for the whole download.
+                if !waiting.is_empty() {
+                    self.state.end_following();
+                }
             } else if !waiting.is_empty() || !rest.is_empty() {
                 let mut all = rest;
                 std::mem::take(&mut waiting)
@@ -570,6 +628,22 @@ impl App {
                         all.iter().for_each(|(d, asked)| _ = app.state.sync_later(d, *asked));
                     }
                 });
+            } else if self.state.has_come() {
+                // While paused only what the user asked for.
+                let mut devices = self.state.asked();
+                devices
+                    .retain(|d| self.there(&cfg, on_usb).contains(d) && !self.state.is_let_go(d));
+                if !cfg.paused {
+                    devices.extend(ready);
+                }
+                if devices.is_empty() {
+                    // They go along with the sync after the next connection.
+                    self.state.take_came();
+                } else {
+                    let (app, asked) = (self.clone(), cfg.paused);
+                    let devices: Vec<String> = devices.into_iter().collect();
+                    std::thread::spawn(move || app.sync_what_comes(&devices, asked));
+                }
             }
         }
     }
@@ -617,6 +691,7 @@ fn main() {
 
             app.state.write(&format!("OffSync {} started", env!("CARGO_PKG_VERSION")));
             tauri_app.manage(app.clone());
+            app.gather_podcasts();
             window::look(tauri_app.handle(), &app.store.load().theme);
             // Before the page can ask for another update.
             if let Some(update) = app.update() {

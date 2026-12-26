@@ -1,6 +1,8 @@
 //! Mirror a playlist to a folder on a player that shows up as a disk.
 
-use crate::files::{audio_files, file_name, is_plain_name, same_name_key, write_private};
+use crate::files::{
+    audio_files, file_name, is_plain_name, remove_empty, same_name_key, write_private,
+};
 use crate::i18n::Msg;
 use crate::mirror::{claim, plan, shortage, unclaim, Made, May, Ours, Plan, Wanted};
 use crate::state::{Running, State};
@@ -61,10 +63,27 @@ pub struct Job<'a> {
     pub filled: bool,
     /// Set once the folder was read and compared.
     pub looked: Cell<bool>,
+    /// Only what just came in, while the download goes on. A whole sync follows, so that one says what is
+    /// wrong.
+    pub early: bool,
 }
 
 impl Job<'_> {
+    /// Say what is wrong. The whole sync says it once, not each time that a song comes in.
+    pub fn note(&self, msg: Msg) {
+        if !self.early {
+            self.state.note(msg);
+        }
+    }
+
     pub fn summary(&self, target: &str, added: usize, removed: usize, same: usize) {
+        if self.early {
+            return self.state.brought(self.rule, added, removed);
+        }
+        // What went there before, during the download, is a part of it.
+        let before = self.state.take_brought(self.rule);
+        let (added, removed) = (added + before.0, removed + before.1);
+        let same = same.saturating_sub(before.0);
         let key = Msg::new("sync.done");
         self.state.note(
             key.with("name", self.name)
@@ -76,6 +95,9 @@ impl Job<'_> {
     }
 
     pub fn note_others(&self, target: &str, plan: &Plan) {
+        if self.early {
+            return;
+        }
         for (key, count) in [
             ("sync.others", plan.others),
             ("sync.found", plan.found),
@@ -89,12 +111,18 @@ impl Job<'_> {
 
     /// The folder disappeared: do not make it again, but leave the choice to the user.
     pub fn folder_gone(&self, target: &str) {
+        if self.early {
+            return;
+        }
         let why = Msg::new("rule.folder_gone").with("folder", target);
         self.state.note(Msg::new("rule.broken").with("name", self.name));
         self.state.set_broken(self.rule.0, self.rule.1, Some(why));
     }
 
     pub fn too_little_room(&self, missing: u64) {
+        if self.early {
+            return;
+        }
         let mb = missing.div_ceil(1_000_000);
         let why = Msg::new("sync.no_room").with("name", self.name).with("mb", mb);
         self.state.set_broken(self.rule.0, self.rule.1, Some(why.clone()));
@@ -315,8 +343,7 @@ pub fn clear(
         return Some(removed);
     }
     fs::remove_file(&list).ok()?;
-    // Only goes when it is empty.
-    let _ = fs::remove_dir(&dest);
+    remove_empty(&dest);
     Some(removed)
 }
 
@@ -324,12 +351,12 @@ pub fn clear(
 pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     let target = folder.to_string_lossy();
     if job.wanted.is_empty() {
-        job.state.note(Msg::new("sync.nothing").with("name", job.name));
+        job.note(Msg::new("sync.nothing").with("name", job.name));
         return false;
     }
     let dest = volume.join(folder);
     if !is_on_disk(volume, &dest) {
-        job.state.note(Msg::new("sync.unreachable").with("name", job.name));
+        job.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
     }
     if job.filled && !dest.is_dir() {
@@ -344,7 +371,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     job.looked.set(true);
     job.note_others(&target, &plan);
     let Ok(free) = free_bytes(volume) else {
-        job.state.note(Msg::new("sync.unreachable").with("name", job.name));
+        job.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
     };
     let missing = shortage(&plan, free);
@@ -358,7 +385,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     claim(&mut ours, &plan.copy);
     // Without a list on the player OffSync would not know its own files next time.
     if fs::create_dir_all(&dest).and_then(|()| save_list(&list, &ours)).is_err() {
-        job.state.note(Msg::new("sync.unreachable").with("name", job.name));
+        job.note(Msg::new("sync.unreachable").with("name", job.name));
         return false;
     }
     if job.owner.older {
@@ -423,7 +450,7 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
     unclaim(&mut ours, &HashSet::new());
     let saved = save_list(&list, &ours).is_ok();
     job.summary(&target, added, removed, plan.same);
-    if failed > 0 {
+    if failed > 0 && !job.early {
         job.state.note(Msg::new("sync.failed").with("name", job.name).with("count", failed));
     }
     if job.running.cancelled() {
@@ -482,6 +509,7 @@ mod tests {
                 may: May { remove: certain, convert: true },
                 looked: Default::default(),
                 filled: false,
+                early: false,
             };
             mirror(&job, &self.dir.path().join("disk"), Path::new(folder))
         }

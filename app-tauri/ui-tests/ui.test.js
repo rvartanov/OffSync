@@ -98,10 +98,10 @@ function core() {
       Object.assign(m, { pick, skip: !pick });
       return null;
     },
-    eject_device: ({ stop }) => {
+    eject_device: ({ device, stop }) => {
       if (w.state.sync.running && !stop) throw 'dev.sync_busy';
       if (stop) w.state.sync = { running: false, progress: '', device: '', done: 0, of: 0 };
-      const player = w.state.paired[0];
+      const player = w.state.paired[device.startsWith('mtp:') ? 1 : 0];
       player.stand = 'ejecting';
       return new Promise((ready) => { setTimeout(() => { Object.assign(player, { connected: false, stand: 'ejected' }); ready(null); }, w.slow || 0); });
     },
@@ -726,6 +726,31 @@ test('a player can be ejected, and during a sync only after a question', async (
   const asked = await page.evaluate(() => window.calls.filter((c) => c[0] === 'eject_device').map((c) => c[1]));
   assert.deepEqual(asked, [{ device: 'mass:U-1', stop: false }, { device: 'mass:U-1', stop: false }, { device: 'mass:U-1', stop: true }]);
   assert.equal(await page.locator('#job-bar').isVisible(), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('a watch can be let go of halfway', async () => {
+  const page = await open();
+  await page.evaluate(() => {
+    window.state.sync = { running: true, progress: 'Wacht op wat er nog gedownload wordt', device: 'mtp:1', done: 3, of: 10 };
+    Object.assign(window.state.paired[1], { connected: true, stand: 'syncing' });
+  });
+  for (const place of ['#storage', '#paired']) {
+    if (place === '#paired') await go(page, 'devices');
+    const card = page.locator(place);
+    await page.evaluate(() => { window.state.sync.running = true; Object.assign(window.state.paired[1], { connected: true, stand: 'syncing' }); });
+    await card.getByText('Haast? Kies Loskoppelen').waitFor();
+    await card.getByRole('button', { name: 'Loskoppelen: Garmin Example' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Garmin Example loskoppelen?' });
+    await dialog.getByRole('button', { name: 'Stoppen en loskoppelen' }).click();
+    await card.getByText('Je kunt het horloge nu loskoppelen.').waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Loskoppelen: Garmin Example' }).count(), 0);
+  }
+  // The dialog of a player says it its own way again.
+  await page.evaluate(() => { window.state.sync.running = true; });
+  await page.locator('#paired').getByRole('button', { name: 'Uitwerpen: PLAYER' }).click();
+  await page.getByRole('dialog', { name: 'PLAYER uitwerpen?' }).getByRole('button', { name: 'Stoppen en uitwerpen' }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });

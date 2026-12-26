@@ -16,7 +16,6 @@ use offsync_core::rules::Space;
 use offsync_core::session::{parse_cookie_file, Cookie};
 use offsync_core::songs::Song;
 use offsync_core::state::{Stand, Task, View};
-use offsync_core::sync::How;
 use offsync_core::tools::bundled_version;
 use offsync_core::ytm::{library, RemotePlaylist, Web};
 use serde::Serialize;
@@ -391,7 +390,7 @@ pub fn repair_rule(app: State<Shared>, id: String, devices: Vec<String>) {
         }
         app.download(false);
         if !devices.is_empty() {
-            app.sync(How::Only(&devices));
+            app.sync_asked(Some(&devices));
         }
     });
 }
@@ -463,7 +462,7 @@ pub fn start(app: State<Shared>, task: String) {
         "download" => app.download(false),
         "sync" => {
             app.look_first();
-            app.sync(How::All);
+            app.sync_asked(None);
         }
         _ => {}
     });
@@ -493,7 +492,7 @@ pub fn stop(app: State<Shared>, task: String) {
     let tasks: &[Task] = match task.as_str() {
         "download" => &[Task::Download, Task::Podcast],
         "link" => &[Task::Link],
-        _ => &[Task::Sync],
+        _ => return app.state.stop_sync(),
     };
     tasks.iter().for_each(|task| app.state.cancel(*task));
 }
