@@ -276,6 +276,11 @@ impl Session {
         Ok(LentCookies { session: self, file, before: self.cookies(), copies: Mutex::default() })
     }
 
+    /// Nothing that holds a sign-in stays behind, and a program that still runs cannot write it.
+    pub fn remove_files(&self) {
+        let _ = fs::remove_dir_all(&self.tmp);
+    }
+
     pub fn private_file(&self, name: &str) -> io::Result<PathBuf> {
         private_dir(&self.tmp)?;
         Ok(self.tmp.join(name))

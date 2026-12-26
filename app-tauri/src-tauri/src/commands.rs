@@ -613,8 +613,9 @@ pub async fn apple_logout(handle: AppHandle, app: State<'_, Shared>) -> Result<(
     background(&app, |app| keep_apple(app, None, "apple.login_out", "login.not_out")).await
 }
 
-/// The cookies of Chrome, of every site: the caller keeps only what it needs. `None`: not read.
-fn chrome_cookies(app: &crate::App, name: &str) -> Option<Vec<Cookie>> {
+/// The cookies of Chrome, of every site: the caller keeps only what it needs. `None`: not read. The
+/// downloader wants an address to go to, and takes the cookies of that site along.
+fn chrome_cookies(app: &crate::App, name: &str, address: &str) -> Option<Vec<Cookie>> {
     let downloader = app.env.tool("yt-dlp")?;
     // The downloader writes the cookies of every site, so the file is private from the start and
     // gone as soon as it is read.
@@ -632,7 +633,7 @@ fn chrome_cookies(app: &crate::App, name: &str) -> Option<Vec<Cookie>> {
         "--playlist-items",
         "0",
         "--no-warnings",
-        "https://music.youtube.com/",
+        address,
     ];
     run(&downloader, &args, Duration::from_secs(180));
     let text = std::fs::read_to_string(&file);
@@ -643,7 +644,8 @@ fn chrome_cookies(app: &crate::App, name: &str) -> Option<Vec<Cookie>> {
 #[tauri::command]
 pub async fn import_chrome(app: State<'_, Shared>) -> Result<bool, String> {
     background(&app, |app| {
-        let cookies = chrome_cookies(app, "chrome").unwrap_or_default();
+        let cookies =
+            chrome_cookies(app, "chrome", "https://music.youtube.com/").unwrap_or_default();
         let ok = keep_sign_in(app, cookies, Msg::new("login.imported"));
         if !ok {
             app.state.note(Msg::new("login.not_imported"));
@@ -658,7 +660,9 @@ pub async fn import_chrome(app: State<'_, Shared>) -> Result<bool, String> {
 #[tauri::command]
 pub async fn import_apple_chrome(app: State<'_, Shared>) -> Result<bool, String> {
     background(&app, |app| {
-        let cookies = chrome_cookies(app, "chrome-apple").unwrap_or_default();
+        // Nobody answers at this address: nothing of Chrome leaves the computer.
+        let cookies =
+            chrome_cookies(app, "chrome-apple", "http://127.0.0.1:9/").unwrap_or_default();
         let found = offsync_core::session::apple_sign_in(&cookies);
         let ok = found.is_some();
         match found {

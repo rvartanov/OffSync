@@ -12,13 +12,14 @@ differs.
   is removed after the download, when OffSync closes, or at the next start if the app was broken off. Anyone who can use
   the user's account on the computer can use the sign-in, as with a browser. "Sign out" removes it.
 - **Sign-in at Apple Music** is optional and in the same place in the keychain. OffSync keeps one cookie of the web
-  player, `media-user-token`. It goes only to `amp-api.music.apple.com`, never to YouTube or to the downloader, and
-  the client that carries it follows no redirects. With it, OffSync reads the names and songs of your playlists and adds
+  player, `media-user-token`. It goes only to `amp-api.music.apple.com`, never to YouTube or to the downloader, except
+  that the downloader reads it from Chrome when you ask for that, and the client that carries it follows no redirects. With it, OffSync reads the names and songs of your playlists and adds
   songs to the playlist of a rule. The web player's own public key is read from its page each time and not kept.
   Signing out at one service leaves the other.
 - **Taking over from Chrome** happens only when the user asks for it. The downloader then writes the
   cookies of all sites to such a private file; OffSync keeps those of YouTube, or with the button for Apple Music only
   `media-user-token`, and removes the file.
+  For Apple Music the downloader then goes to no site at all.
 - **Signature (macOS).** Without a certificate each build is another app to macOS. `make-signing-key.sh`
   makes one that stays on this Mac, in a folder that only you can read. Who has that folder can make an app
   that macOS takes for OffSync, so do not share it or put it in a backup that others can read. The

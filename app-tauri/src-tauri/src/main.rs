@@ -693,6 +693,8 @@ fn main() {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                // Also when a sign-in is being taken over from Chrome.
+                app.session.remove_files();
             }
         });
 }
