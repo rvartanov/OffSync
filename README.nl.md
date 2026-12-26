@@ -61,6 +61,8 @@ Daarna:
 - Heeft een podcast een nieuwe aflevering, dan downloadt OffSync die en wist het daarna de oudste, op de computer en bij
   de volgende sync op de apparaten. Het wist alleen wat het er zelf heeft gezet. Komt de nieuwe niet binnen, dan blijft de oudere
   staan. Is de feed leeg of niet helemaal te lezen, dan wordt er niets gewist.
+- Bij elk aangesloten apparaat staat hoe ver het is: bezig met syncen, wachten op iets nieuws, of klaar. Staat er "Klaar", dan staat
+  alles erop en kun je het uitwerpen.
 - "Eigen naam" bij een apparaat (Apparaten) is de naam die OffSync laat zien. Op het apparaat zelf verandert er niets.
 - Geef je een regel een andere playlist of haal je er een apparaat af, dan vraagt OffSync wat er met de
   oude bestanden moet gebeuren: wissen of laten staan. Het wist alleen wat het er zelf heeft gezet.

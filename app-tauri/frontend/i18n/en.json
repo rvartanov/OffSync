@@ -404,5 +404,11 @@
   "dev.alias_how": "{kind}, calls itself {name}",
   "faq.podcast": "How do I follow a podcast?",
   "faq.podcast_a": "Under Podcasts, choose \"Add podcast\", search by name and choose how many episodes to keep. You can also paste an RSS address, for example of a podcast that you pay for. You do not have to sign in anywhere. Podcasts that are only on Spotify are not possible. You follow a podcast on YouTube as a playlist, under Playlists. Open \"Episodes\" to see what is here; Show notes opens the page of the episode.",
-  "faq.podcast_goes": "Music and podcasts go along in one sync. A player is ejected only when everything is on it. When OffSync cannot read the feed, it deletes nothing."
+  "faq.podcast_goes": "Music and podcasts go along in one sync. A player is ejected only when everything is on it. When OffSync cannot read the feed, it deletes nothing.",
+  "stand.syncing": "Syncing. Do not eject it yet.",
+  "stand.waiting": "Not ready yet: OffSync looks for something new, or is still getting it.",
+  "stand.behind": "Not up to date yet. Choose Sync now.",
+  "stand.problem": "The last sync could not do everything. See at the rules what is wrong.",
+  "stand.done": "Done. Everything is on it, you can eject the device.",
+  "stand.done_watch": "Done. Everything is on it, you can take the watch off the cable."
 }

@@ -5,7 +5,6 @@ use crate::config::{Config, Rule, Store, FEED};
 use crate::files::{extension, same_name_key, sanitize, AUDIO_EXTS};
 use crate::i18n::Msg;
 use crate::library::Index;
-use crate::proc::run;
 use crate::rip::download_part;
 use crate::state::{Running, State};
 use crate::tools::Env;
@@ -18,13 +17,19 @@ use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// A feed of thousands of episodes is some 12 MB.
 const FEED_LIMIT: u64 = 60_000_000;
 const EPISODE_LIMIT: u64 = 2_000_000_000;
+/// A feed that takes longer than this is left for the next time.
+const FEED_TIME: Duration = Duration::from_secs(120);
+/// No feed has this many levels.
+const DEEPEST: usize = 200;
 /// So often an episode is tried before OffSync says that it does not work.
 const TRIES: usize = 3;
 /// A server that cannot say whether its feed changed is asked for it less often.
@@ -78,7 +83,12 @@ pub struct Seen {
 /// Gets things from the internet; a test answers with made-up data.
 pub trait Fetch: Sync {
     /// A text, or nothing when it is the same as what was `seen`.
-    fn text(&self, url: &str, seen: &Seen) -> Result<Option<(String, Seen)>, Msg>;
+    fn text(
+        &self,
+        url: &str,
+        seen: &Seen,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<(String, Seen)>, Msg>;
     /// Save an episode. The error is for the log, so without the address: that can hold a key.
     fn save(&self, url: &str, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), String>;
 }
@@ -97,7 +107,13 @@ fn client() -> reqwest::Result<reqwest::blocking::Client> {
 }
 
 impl Fetch for Web {
-    fn text(&self, url: &str, seen: &Seen) -> Result<Option<(String, Seen)>, Msg> {
+    fn text(
+        &self,
+        url: &str,
+        seen: &Seen,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<(String, Seen)>, Msg> {
+        let begin = Instant::now();
         let offline = |_| Msg::new("podcast.offline");
         let mut ask = client().map_err(offline)?.get(url);
         if let Some(etag) = &seen.etag {
@@ -106,7 +122,7 @@ impl Fetch for Web {
         if let Some(modified) = &seen.modified {
             ask = ask.header("If-Modified-Since", modified);
         }
-        let answer = ask.send().map_err(offline)?;
+        let mut answer = ask.send().map_err(offline)?;
         if answer.status().as_u16() == 304 {
             return Ok(None);
         }
@@ -117,10 +133,20 @@ impl Fetch for Web {
         let header = |name| Some(answer.headers().get(name)?.to_str().ok()?.to_string());
         let seen = Seen { etag: header("etag"), modified: header("last-modified") };
         let mut bytes = vec![];
-        let read = answer.take(FEED_LIMIT + 1).read_to_end(&mut bytes);
-        read.map_err(|_| Msg::new("podcast.offline"))?;
-        if bytes.len() as u64 > FEED_LIMIT {
-            return Err(Msg::new("podcast.no_feed"));
+        let mut some = vec![0; 64 * 1024];
+        loop {
+            // A server that sends a little at a time does not hold up the rest.
+            if stop() || begin.elapsed() > FEED_TIME {
+                return Err(Msg::new("podcast.offline"));
+            }
+            let n = answer.read(&mut some).map_err(|_| Msg::new("podcast.offline"))?;
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&some[..n]);
+            if bytes.len() as u64 > FEED_LIMIT {
+                return Err(Msg::new("podcast.no_feed"));
+            }
         }
         // What is not UTF-8 is nearly always Latin-1, of which each byte is one character.
         let text = String::from_utf8(bytes)
@@ -199,6 +225,72 @@ fn kind(mime: &str, url: &str) -> Option<&'static str> {
     AUDIO_EXTS.into_iter().find(|e| *e == end).or(mime.starts_with("audio/").then_some("mp3"))
 }
 
+/// When an episode came out, in seconds and as a day. Feeds write this in many ways, such as
+/// `Mon, 7 Jan 2030 9:00:00 +0100` or `2030-01-07T09:00:00Z`.
+fn moment(text: &str) -> Option<(i64, String)> {
+    if let Ok(at) = text.parse::<jiff::Timestamp>() {
+        return Some((at.as_second(), text.get(..10)?.to_string()));
+    }
+    const MONTHS: [&str; 12] =
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let (mut day, mut month, mut year) = (None, None, None);
+    let (mut time, mut east) = ((0, 0, 0), 0);
+    for word in text.split([' ', ',']).filter(|w| !w.is_empty()) {
+        let lower = word.to_lowercase();
+        let digits = word.bytes().all(|b| b.is_ascii_digit());
+        if digits && word.len() == 4 {
+            year = word.parse().ok();
+        } else if digits && word.len() <= 2 && day.is_none() {
+            day = word.parse().ok();
+        } else if let (true, Ok(date)) = (day.is_none(), word.parse::<jiff::civil::Date>()) {
+            (year, month, day) = (Some(date.year()), Some(date.month()), Some(date.day()));
+        } else if let Some(sign) = word
+            .strip_prefix('+')
+            .map(|w| (w, 1))
+            .or_else(|| word.strip_prefix('-').map(|w| (w, -1)))
+        {
+            let zone: String = sign.0.chars().filter(char::is_ascii_digit).collect();
+            let zone: i64 = zone.parse().unwrap_or(0);
+            east = sign.1 * (zone / 100 * 3600 + zone % 100 * 60);
+        } else if word.contains(':') {
+            let part = |n: usize| word.split(':').nth(n).and_then(|p| p.parse::<i64>().ok());
+            time = (part(0)?, part(1)?, part(2).unwrap_or(0));
+        } else if let Some(n) = MONTHS.iter().position(|m| lower.starts_with(m)) {
+            month = i8::try_from(n + 1).ok();
+        } else {
+            let hours = match &lower[..] {
+                "edt" => -4,
+                "est" | "cdt" => -5,
+                "cst" | "mdt" => -6,
+                "mst" | "pdt" => -7,
+                "pst" => -8,
+                _ => continue,
+            };
+            east = hours * 3600;
+        }
+    }
+    let date = jiff::civil::Date::new(year?, month?, day?).ok()?;
+    let midnight = date.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second();
+    Some((midnight + time.0 * 3600 + time.1 * 60 + time.2 - east, date.to_string()))
+}
+
+/// Some feeds begin with the oldest one. An episode without a readable day stays with the one
+/// that is beside it.
+fn newest_first(episodes: &mut [(Option<i64>, Episode)]) {
+    let days: Vec<i64> = episodes.iter().filter_map(|e| e.0).collect();
+    let up = days.windows(2).filter(|d| d[0] < d[1]).count();
+    let down = days.windows(2).filter(|d| d[0] > d[1]).count();
+    if up > down {
+        episodes.reverse();
+    }
+    let mut last = episodes.iter().find_map(|e| e.0);
+    for episode in episodes.iter_mut() {
+        last = episode.0.or(last);
+        episode.0 = last;
+    }
+    episodes.sort_by_key(|e| std::cmp::Reverse(e.0));
+}
+
 /// The episodes of a feed. `None` when it is no feed, or only a part of one.
 pub fn read(text: &str) -> Option<Feed> {
     #[derive(Default)]
@@ -207,7 +299,7 @@ pub fn read(text: &str) -> Option<Feed> {
         title: String,
         day: String,
         page: String,
-        file: Option<(String, String)>,
+        file: Option<(String, &'static str)>,
     }
     let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}').trim_start());
     // Many feeds are not quite as XML has to be.
@@ -234,13 +326,24 @@ pub fn read(text: &str) -> Option<Feed> {
                 if let (Some(item), "enclosure") = (&mut item, &name[..]) {
                     let get = |name: &str| {
                         let found = e.html_attributes().flatten().find(|a| a.key.as_ref() == name);
-                        let value = found?.normalized_value(XmlVersion::Implicit1_0).ok()?;
-                        Some(value.trim().to_string())
+                        let found = found?;
+                        // An address with a bare `&` is not as XML has to be, and still clear.
+                        let value = found.normalized_value(XmlVersion::Implicit1_0);
+                        let value = value.map(|v| v.to_string());
+                        let raw = || found.value.replace("&amp;", "&").replace("&#38;", "&");
+                        Some(value.unwrap_or_else(|_| raw()).trim().to_string())
                     };
-                    let file = get("url").map(|url| (url, get("type").unwrap_or_default()));
+                    // The first one with sound: a picture can come before it.
+                    let file = get("url").and_then(|u| address(&u)).and_then(|url| {
+                        let kind = kind(&get("type").unwrap_or_default(), &url)?;
+                        Some((url, kind))
+                    });
                     item.file = item.file.take().or(file);
                 }
                 if matches!(event, Event::Start(_)) {
+                    if at.len() >= DEEPEST {
+                        return None;
+                    }
                     at.push(name);
                 }
             }
@@ -271,24 +374,15 @@ pub fn read(text: &str) -> Option<Feed> {
                     ("rss" | "rdf:RDF", _, _) => complete = true,
                     ("item", _, _) => {
                         let Some(item) = item.take() else { continue };
-                        let Some((url, mime)) = item.file else { continue };
-                        let Some((url, kind)) =
-                            address(&url).and_then(|u| Some((u.clone(), kind(&mime, &u)?)))
-                        else {
-                            continue;
-                        };
+                        let Some((url, kind)) = item.file else { continue };
                         let id = mark(if item.guid.is_empty() { &url } else { &item.guid });
                         if !ids.insert(id.clone()) {
                             continue;
                         }
-                        let date = jiff::fmt::rfc2822::DateTimeParser::new()
-                            .relaxed_weekday(true)
-                            .parse_zoned(&item.day)
-                            .ok();
-                        let day = date.as_ref().map(|d| d.date().to_string()).unwrap_or_default();
+                        let (since, day) = moment(&item.day).unzip();
+                        let day = day.unwrap_or_default();
                         let title = Some(item.title).filter(|t| !t.is_empty());
                         let title = title.unwrap_or_else(|| feed.title.clone());
-                        let since = date.map(|d| d.timestamp().as_second());
                         episodes
                             .push((since, Episode { id, title, day, page: item.page, url, kind }));
                     }
@@ -298,10 +392,7 @@ pub fn read(text: &str) -> Option<Feed> {
             _ => {}
         }
     }
-    // Without a day somewhere the order of the feed is the best there is.
-    if episodes.iter().all(|e| e.0.is_some()) {
-        episodes.sort_by_key(|e| std::cmp::Reverse(e.0));
-    }
+    newest_first(&mut episodes);
     feed.episodes = episodes.into_iter().map(|e| e.1).collect();
     complete.then_some(feed)
 }
@@ -332,13 +423,25 @@ fn number_at_apple(url: &str) -> Option<String> {
     (of_apple && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
 }
 
+/// An address that was typed without `https`, or as another app writes it. It can hold a key, so
+/// it may never go out as words to search for.
+fn typed(text: &str) -> Option<String> {
+    let text = text.trim();
+    let rest = match text.split_once("://") {
+        Some((_, rest)) => rest,
+        None if text.contains('.') && text.contains('/') && !text.contains(' ') => text,
+        None => return None,
+    };
+    address(&format!("https://{rest}"))
+}
+
 /// Podcasts by name, or the one at an address: of its feed or of its page at Apple.
 pub fn search(web: &dyn Fetch, text: &str, lang: &str) -> Result<Vec<Found>, Msg> {
     let ask = |url: &str| {
-        let answer = web.text(url, &Seen::default())?;
+        let answer = web.text(url, &Seen::default(), &|| false)?;
         answer.map(|a| a.0).ok_or_else(|| Msg::new("podcast.offline"))
     };
-    let Some(url) = address(text) else {
+    let Some(url) = address(text).or_else(|| typed(text)) else {
         let country = if lang == "en" { "US" } else { "NL" };
         let about = [("media", "podcast"), ("limit", "25"), ("country", country), ("term", text)];
         let url = reqwest::Url::parse_with_params(&format!("{DIRECTORY}/search"), about);
@@ -355,28 +458,42 @@ pub fn search(web: &dyn Fetch, text: &str, lang: &str) -> Result<Vec<Found>, Msg
     Ok(vec![Found { id: format!("{FEED}{}", mark(&url)), title, author: feed.author, feed: url }])
 }
 
+/// A feed, and when its server was last asked.
+type Known = (Seen, Feed, Option<Instant>);
+
 /// The feeds as last read, for as long as OffSync is open.
 #[derive(Default)]
-pub struct Feeds(Mutex<HashMap<String, (Seen, Feed, Instant)>>);
+pub struct Feeds(Mutex<HashMap<String, Known>>);
 
 impl Feeds {
-    fn all(&self) -> MutexGuard<'_, HashMap<String, (Seen, Feed, Instant)>> {
+    fn all(&self) -> MutexGuard<'_, HashMap<String, Known>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The next look asks every server, also those that are asked less often.
+    pub fn ask_all(&self) {
+        self.all().values_mut().for_each(|f| f.2 = None);
     }
 
     /// The page about an episode, by the name that OffSync shows. Without one, that of the podcast.
     pub fn page(&self, web: &dyn Fetch, url: &str, name: &str) -> Result<String, Msg> {
         let known = self.all().get(url).map(|f| f.1.clone());
-        let feed = known.map_or_else(|| self.get(web, url, false), Ok)?;
+        let feed = known.map_or_else(|| self.get(web, url, false, &|| false), Ok)?;
         let own = feed.episodes.iter().find(|e| e.name() == name).map(|e| e.page.clone());
         let page = own.filter(|p| !p.is_empty()).unwrap_or(feed.page);
         (!page.is_empty()).then_some(page).ok_or_else(|| Msg::new("podcast.no_page"))
     }
 
-    fn get(&self, web: &dyn Fetch, url: &str, quiet: bool) -> Result<Feed, Msg> {
+    fn get(
+        &self,
+        web: &dyn Fetch,
+        url: &str,
+        quiet: bool,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Feed, Msg> {
         let before = self.all().get(url).cloned();
         let (seen, feed, at) = match before {
-            Some((seen, feed, at)) => (seen, Some(feed), Some(at)),
+            Some((seen, feed, at)) => (seen, Some(feed), at),
             None => (Seen::default(), None, None),
         };
         let can_ask = seen != Seen::default();
@@ -385,7 +502,7 @@ impl Feeds {
                 return Ok(feed.clone());
             }
         }
-        let answer = web.text(url, &seen)?;
+        let answer = web.text(url, &seen, stop)?;
         let (seen, feed) = match (answer, feed) {
             (None, Some(feed)) => (seen, feed),
             (None, None) => return Err(Msg::new("podcast.offline")),
@@ -397,7 +514,7 @@ impl Feeds {
                 (seen, feed)
             }
         };
-        self.all().insert(url.into(), (seen, feed.clone(), Instant::now()));
+        self.all().insert(url.into(), (seen, feed.clone(), Some(Instant::now())));
         Ok(feed)
     }
 }
@@ -407,8 +524,13 @@ pub fn open(page: &str) -> Result<(), Msg> {
     let page = address(page).and_then(|p| reqwest::Url::parse(&p).ok());
     let page = page.ok_or_else(|| Msg::new("podcast.no_page"))?;
     let exe = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "/usr/bin/xdg-open" };
-    let r = run(Path::new(exe), &[page.as_str()], Duration::from_secs(20));
-    r.ok.then_some(()).ok_or_else(|| Msg::new("error.generic"))
+    let mut command = Command::new(exe);
+    command.arg(page.as_str()).process_group(0);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // It can become the browser itself, so it is not waited for.
+    let mut child = command.spawn().map_err(|_| Msg::new("error.generic"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 pub struct Podcasts<'a> {
@@ -482,11 +604,14 @@ impl Podcasts<'_> {
     /// Returns true when there are other episodes than before.
     fn one(&self, cfg: &Config, rule: &Rule, running: &Running) -> bool {
         let name = &rule.name;
-        let feed = match self.feeds.get(self.web, &rule.feed, self.quiet) {
+        let stop = || running.cancelled();
+        let feed = match self.feeds.get(self.web, &rule.feed, self.quiet, &stop) {
             Ok(feed) => {
                 self.state.set_broken(&rule.id, "", None);
                 feed
             }
+            // Stopped by the user: that says nothing about the podcast.
+            Err(_) if running.cancelled() => return false,
             Err(why) => {
                 let said = why.text(&cfg.language);
                 let news = self.state.set_broken(&rule.id, "", Some(why));
@@ -627,7 +752,12 @@ mod tests {
         }
     }
     impl Fetch for Made {
-        fn text(&self, url: &str, _: &Seen) -> Result<Option<(String, Seen)>, Msg> {
+        fn text(
+            &self,
+            url: &str,
+            _: &Seen,
+            _: &dyn Fn() -> bool,
+        ) -> Result<Option<(String, Seen)>, Msg> {
             self.asked.lock().unwrap().push(url.into());
             let text = self.feed.lock().unwrap().clone();
             text.map(|t| Some((t, Seen { etag: Some("x".into()), modified: None })))
@@ -717,6 +847,75 @@ mod tests {
         assert_eq!(read(&text[..text.len() - 20]), None);
         assert_eq!(read("<html><body>Hello</body></html>"), None);
         assert_eq!(read("hello"), None);
+    }
+
+    #[test]
+    fn a_feed_that_is_not_quite_right_loses_no_episode() {
+        // An address with a bare `&`, and a picture before the sound.
+        let bare = feed(&[3, 2]).replace("&amp;", "&");
+        let bare = bare.replace(
+            "<enclosure",
+            "<enclosure url='https://example.test/p.jpg' type='image/jpeg'/><enclosure",
+        );
+        let urls: Vec<String> = read(&bare).unwrap().episodes.into_iter().map(|e| e.url).collect();
+        assert_eq!(urls, ["https://example.test/3?a=1&b=2", "https://example.test/2?a=1&b=2"]);
+        // The oldest first, with a day that says nothing.
+        let days = |text: &str| -> Vec<String> {
+            read(text).unwrap().episodes.into_iter().map(|e| e.title).collect()
+        };
+        let odd = feed(&[1, 2, 3, 4]).replace("Tue, 02 Jan 2030 10:00:00 GMT", "soon");
+        assert_eq!(days(&odd), ["Part 4", "Part 3", "Part 2", "Part 1"]);
+        let odd = feed(&[4, 3, 2, 1]).replace("Tue, 04 Jan 2030 10:00:00 GMT", "");
+        assert_eq!(days(&odd), ["Part 4", "Part 3", "Part 2", "Part 1"]);
+        // So deep is nothing that is a feed, and it takes no time to say so.
+        let deep = format!("<rss>{}{}</rss>", "<a>".repeat(80_000), "</b>".repeat(80_000));
+        assert_eq!(read(&deep), None);
+    }
+
+    #[test]
+    fn a_day_is_read_however_it_is_written() {
+        let nine = moment("Mon, 07 Jan 2030 09:00:00 GMT").unwrap();
+        assert_eq!(nine, (1893834000 + 172800, "2030-01-07".into()));
+        for same in [
+            "Monday, 7 January 2030 9:00:00 +0000",
+            "7 Jan 2030 10:00:00 +01:00",
+            "Mon, 07 Jan 2030 04:00 EST",
+            "2030-01-07T09:00:00Z",
+            "2030-01-07 09:00:00",
+        ] {
+            assert_eq!(moment(same).map(|m| m.0), Some(nine.0), "{same}");
+        }
+        assert_eq!(moment("Sat, 7 Sept 2030 24:00:00 +0200").unwrap().1, "2030-09-07");
+        for no in ["", "soon", "31 Feb 2030", "2030", "7 Jan 2030 x:y"] {
+            assert_eq!(moment(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_cannot_say_what_changed_is_asked_when_a_device_waits() {
+        struct Plain(Mutex<usize>);
+        impl Fetch for Plain {
+            fn text(
+                &self,
+                _: &str,
+                _: &Seen,
+                _: &dyn Fn() -> bool,
+            ) -> Result<Option<(String, Seen)>, Msg> {
+                *self.0.lock().unwrap() += 1;
+                Ok(Some((feed(&[1]), Seen::default())))
+            }
+            fn save(&self, _: &str, _: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
+                Err("not used".into())
+            }
+        }
+        let (web, feeds) = (Plain(Mutex::new(0)), Feeds::default());
+        let look = || {
+            feeds.get(&web, "https://example.test/f", true, &|| false).unwrap();
+            *web.0.lock().unwrap()
+        };
+        assert_eq!((look(), look()), (1, 1));
+        feeds.ask_all();
+        assert_eq!((look(), look()), (2, 2));
     }
 
     #[test]
@@ -817,6 +1016,12 @@ mod tests {
         web.say(Some(feed(&[1])));
         let one = search(&web, " feed://example.test/feed ", "nl").unwrap();
         assert_eq!((&one[0].id, &one[0].title), (&found[0].id, &found[0].title));
+        // An address can hold a key: it never goes out as words to search for.
+        for typed in ["example.test/feed?key=k", "itpc://example.test/feed?key=k"] {
+            search(&web, typed, "nl").unwrap();
+            let last = web.asked.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(last, "https://example.test/feed?key=k");
+        }
         web.say(Some("<html></html>".into()));
         assert_eq!(
             search(&web, page.replace("apple", "x").as_str(), "nl").unwrap_err().key,

@@ -404,5 +404,11 @@
   "dev.alias_how": "{kind}, heet zelf {name}",
   "faq.podcast": "Hoe volg ik een podcast?",
   "faq.podcast_a": "Kies bij Podcasts \"Podcast toevoegen\", zoek op naam en kies hoeveel afleveringen je wilt bewaren. Je kunt ook een RSS-adres plakken, bijvoorbeeld van een podcast waar je voor betaalt. Je hoeft nergens in te loggen. Podcasts die alleen bij Spotify te horen zijn, kunnen niet. Een podcast op YouTube volg je als playlist, bij Playlists. Klap \"Afleveringen\" open om te zien wat er binnen is; Shownotes opent de pagina van de aflevering.",
-  "faq.podcast_goes": "Muziek en podcasts gaan in één sync mee. Een speler wordt pas uitgeworpen als alles erop staat. Kan OffSync de feed niet lezen, dan wist het niets."
+  "faq.podcast_goes": "Muziek en podcasts gaan in één sync mee. Een speler wordt pas uitgeworpen als alles erop staat. Kan OffSync de feed niet lezen, dan wist het niets.",
+  "stand.syncing": "Bezig met syncen. Nog niet uitwerpen.",
+  "stand.waiting": "Nog niet klaar: OffSync kijkt of er iets nieuws is, of haalt nog iets op.",
+  "stand.behind": "Nog niet bijgewerkt. Kies Nu syncen.",
+  "stand.problem": "De laatste sync kon niet alles doen. Kijk bij de regels wat er is.",
+  "stand.done": "Klaar. Alles staat erop, je kunt het apparaat uitwerpen.",
+  "stand.done_watch": "Klaar. Alles staat erop, het horloge mag van de kabel."
 }

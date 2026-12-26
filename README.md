@@ -60,6 +60,8 @@ After that:
 - When a podcast has a new episode, OffSync downloads it and then deletes the oldest one, on the computer and with the
   next sync on the devices. It deletes only what it put there. When the new episode does not come in, the older one stays. When the
   feed cannot be read completely or is empty, nothing is deleted.
+- Every connected device says how far it is: still syncing, waiting for something new, or done. When it says "Done", everything is on
+  it and you can eject it.
 - "Your own name" at a device (Devices) is the name that OffSync shows. The device itself does not change.
 - When you give a rule another playlist or take a device off it, OffSync asks what to do with the old
   files: delete them or leave them. It deletes only what it put there itself.

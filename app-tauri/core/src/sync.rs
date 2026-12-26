@@ -152,9 +152,12 @@ impl Sync<'_> {
             self.state.note(Msg::new("sync.not_yet").with("name", &rule.name));
         }
         // What the user took away on this computer stays on the device.
-        let ids = index.playlists.get(&rule.id).into_iter().flatten();
-        let names = ids.filter_map(|id| index.files.get(id));
-        let keep = names.filter_map(|n| Some(n.rsplit_once('.')?.0.to_string())).collect();
+        let ids = || index.playlists.get(&rule.id).into_iter().flatten();
+        let names = ids().filter_map(|id| index.files.get(id));
+        let mut keep: Vec<String> =
+            names.filter_map(|n| Some(n.rsplit_once('.')?.0.to_string())).collect();
+        // And so does one that did not come in here, as with another download folder.
+        keep.extend(ids().filter_map(|id| index.names.get(id)).map(|n| sanitize(n)));
         Music { certain: files.is_some(), files: files.unwrap_or_default(), keep }
     }
 
@@ -217,6 +220,7 @@ impl Sync<'_> {
     }
 
     fn to(&self, cfg: &Config, targets: &[Target], web: &mut dyn Browse, running: &Running) {
+        self.state.sync_begins(targets.iter().map(|t| t.device.key()).collect());
         for (at, target) in targets.iter().enumerate() {
             let device = &target.device;
             let key = device.key();
@@ -252,6 +256,9 @@ impl Sync<'_> {
             let now = self.store.load().playlists;
             let new = |r: &Rule| r.enabled && r.device == key && !cfg.playlists.contains(r);
             later |= more || now.iter().any(new);
+            // Stopped halfway: then it is not known what is missing.
+            let ended = (!later && !running.cancelled()).then_some(all_ok);
+            self.state.sync_ends(cfg, device, ended);
             if later {
                 if !running.cancelled() && self.state.sync_again(&key) && more {
                     self.state.note(Msg::new("sync.more").with("name", device.shown()));
@@ -555,10 +562,69 @@ mod tests {
         drop(download);
         w.to(&cfg, vec![songs(&["One"])]);
         assert_eq!((w.on_disk("Show"), ejected(&w)), (vec!["New.mp3".to_string()], 2));
+        // One that is wanted and not here stays: another folder, in which only one came in.
+        let mut index = Index::load(&folder);
+        index.files.remove("New");
+        index.names.insert("New".into(), "New".into());
+        index.files.insert("More".into(), "More.mp3".into());
+        index.playlists.insert("feed:1".into(), vec!["More".into(), "New".into()]);
+        index.save(&folder).unwrap();
+        fs::remove_file(folder.join("New.mp3")).unwrap();
+        fs::write(folder.join("More.mp3"), "More").unwrap();
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Show"), ["More.mp3", "New.mp3"]);
         // Without the list of what was chosen nothing goes.
         fs::remove_file(folder.join(".shokz-sync-index.json")).unwrap();
         w.to(&cfg, vec![songs(&["One"])]);
-        assert_eq!(w.on_disk("Show"), ["New.mp3"]);
+        assert_eq!(w.on_disk("Show"), ["More.mp3", "New.mp3"]);
+    }
+
+    #[test]
+    fn a_device_says_whether_it_can_go() {
+        use crate::state::Stand;
+        let w = World::new();
+        w.sign_in();
+        let music = w.downloads("Calm", &["One"]);
+        let mut cfg = config(vec![rule("Calm", "Calm")]);
+        let stand = |cfg: &Config| w.state.stand(cfg, &cfg.devices[0], false);
+        assert_eq!(stand(&cfg), Stand::Behind);
+        assert_eq!(stand(&config(vec![])), Stand::Idle);
+        {
+            // Which devices it does is not known at once; then only those that are not done yet.
+            let _sync = w.state.start(Task::Sync).unwrap();
+            assert_eq!(stand(&cfg), Stand::Syncing);
+            w.state.sync_begins(vec!["other".into()]);
+            assert_eq!(stand(&cfg), Stand::Behind);
+        }
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(stand(&cfg), Stand::Done);
+        assert_eq!(w.state.stand(&cfg, &cfg.devices[0], true), Stand::Waiting);
+        {
+            let _download = w.state.start(Task::Download).unwrap();
+            assert_eq!(stand(&cfg), Stand::Waiting);
+            // Not done when it ends before the download does.
+            w.to(&cfg, vec![songs(&["One"])]);
+        }
+        assert_eq!(stand(&cfg), Stand::Waiting);
+        w.state.take_unfinished(false);
+        assert_eq!(stand(&cfg), Stand::Behind);
+        w.to(&cfg, vec![songs(&["One"])]);
+        w.state.something_new();
+        assert_eq!(stand(&cfg), Stand::Behind);
+        w.to(&cfg, vec![songs(&["One"])]);
+        // Another bitrate, another rule, a problem, or taken off the computer in between.
+        cfg.devices[0].bitrate += 64;
+        assert_eq!(stand(&cfg), Stand::Behind);
+        cfg.devices[0].bitrate -= 64;
+        assert_eq!(stand(&cfg), Stand::Done);
+        w.state.set_broken("PL-Calm", "", Some(Msg::new("yt.offline")));
+        assert_eq!(stand(&cfg), Stand::Problem);
+        w.state.set_broken("PL-Calm", "", None);
+        w.state.connected(&Default::default());
+        assert_eq!(stand(&cfg), Stand::Behind);
+        cfg.playlists.push(rule("New", "New"));
+        assert_eq!(stand(&cfg), Stand::Behind);
+        assert!(music.is_dir());
     }
 
     #[test]

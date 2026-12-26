@@ -37,6 +37,11 @@ details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 /* What did not work: a small symbol with a colour, and further as quiet as the lines beside it. */
 .why { color: var(--muted); }
 .mark { display: inline-flex; vertical-align: middle; gap: var(--space-1); align-items: center; font-size: var(--type-small); color: var(--muted); }
+.stand { display: flex; gap: var(--space-2); align-items: center; font-weight: 600; }
+.stand .ds-i { flex: none; }
+.stand--info .ds-i { color: var(--msg-info); }
+.stand--success .ds-i { color: var(--msg-success); }
+.stand--warning .ds-i { color: var(--msg-warning); }
 .mark--warning .ds-i { color: var(--msg-warning); }
 .mark--info .ds-i { color: var(--msg-info); }
 .failed .ds-i { width: 16px; height: 16px; }

@@ -69,9 +69,20 @@ impl Rules<'_> {
         let all = all.unwrap_or(if rule.is_podcast() { rule.keep as usize } else { 0 });
         let mut files =
             dir.as_deref().and_then(|d| index.last_seen(&rule.id, d)).unwrap_or_default();
+        // Fewer than before was chosen in the dialog.
+        let all = if rule.is_podcast() { all.min(rule.keep as usize) } else { all };
         files.truncate(all);
         let missing = (all - files.len()) as u64;
         (files, missing)
+    }
+
+    /// Room for episodes that are not in the list yet, because more are kept from now on.
+    fn more(rule: &Rule, all: usize) -> u64 {
+        if rule.is_podcast() {
+            (rule.keep as usize).saturating_sub(all) as u64
+        } else {
+            0
+        }
     }
 
     /// How many downloads are there, and how many songs there are in all.
@@ -92,6 +103,7 @@ impl Rules<'_> {
         if rule.is_folder() {
             return local::estimate(&files, device.bitrate, plays);
         }
+        let missing = missing + Self::more(rule, files.len() + missing as usize);
         let ready = prepare(self.env, self.rates, &files, device.bitrate, plays);
         ready.iter().map(|w| w.estimate).sum::<u64>() + missing * guess(rule, device.bitrate)
     }
@@ -103,8 +115,8 @@ impl Rules<'_> {
         for rule in cfg.playlists.iter().filter(|r| r.enabled && !r.is_folder()) {
             let (files, missing) = self.songs(cfg, rule, counts);
             let there: u64 = files.iter().filter_map(|f| Some(fs::metadata(f).ok()?.len())).sum();
-            let size = there + missing * guess(rule, ORIGINAL);
             let all = files.len() + missing as usize;
+            let size = there + (missing + Self::more(rule, all)) * guess(rule, ORIGINAL);
             if all > 0 && songs.iter().all(|s| s.0 != rule.id) {
                 songs.push((rule.id.clone(), files.len(), all));
             }

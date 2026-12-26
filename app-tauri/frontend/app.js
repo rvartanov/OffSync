@@ -230,6 +230,11 @@ function roomBar(dev, on) {
 }
 /** In its place, so that a change of the room leaves the rest of the card alone. */
 function renderRooms() {
+  document.querySelectorAll('#paired .stands').forEach((node) => {
+    const dev = deviceOf(node.dataset.device);
+    const now = dev ? standOf(dev) : [];
+    if (node.innerHTML !== now.map((n) => n.outerHTML).join('')) node.replaceChildren(...now);
+  });
   document.querySelectorAll('#paired .room').forEach((node) => {
     const dev = deviceOf(node.dataset.device);
     const now = dev ? roomBar(dev, isOn(dev)) : [];
@@ -245,10 +250,19 @@ function renderStorage() {
   const here = cfg.devices.filter(isOn);
   $('storage').hidden = here.length === 0 || view() === 'devices';
   const cards = here.map((dev) => el('div', { className: 'ds-card' },
-    el('div', { className: 'name', textContent: nameOf(dev) }), connectedMark(true), ...roomBar(dev, true),
+    el('div', { className: 'name', textContent: nameOf(dev) }), connectedMark(true), ...standOf(dev), ...roomBar(dev, true),
     ...(dev.kind === 'mtp' ? [] : [ejectLine(dev)])));
   // Only after a change, so that the button keeps the focus.
   if ($('storage-list').innerHTML !== cards.map((c) => c.outerHTML).join('')) $('storage-list').replaceChildren(...cards);
+}
+/** Still busy, or done and free to go? */
+const STANDS = { syncing: ['repeat', 'info'], waiting: ['clock', 'info'], behind: ['clock', 'info'], problem: ['triangle-alert', 'warning'], done: ['circle-check', 'success'] };
+function standOf(dev) {
+  const now = status.paired[cfg.devices.indexOf(dev)];
+  if (!now || !now.connected || !STANDS[now.stand]) return [];
+  const [sign, type] = STANDS[now.stand];
+  const text = now.stand === 'done' && dev.kind === 'mtp' ? 'stand.done_watch' : `stand.${now.stand}`;
+  return [el('p', { className: `stand stand--${type}` }, icon(sign), el('span', { textContent: t(text) }))];
 }
 const connectedMark = (on) => el('span', {},
   el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
@@ -701,10 +715,15 @@ function deviceCard(dev, on) {
   bar.dataset.device = key;
   const doing = el('p', { className: 'doing', hidden: true });
   doing.dataset.device = key;
+  const stands = el('div', { className: 'stands', role: 'status' });
+  stands.dataset.device = key;
   const roomHere = el('div', { className: 'room' });
   roomHere.dataset.device = key;
-  const alias = el('input', { className: 'ds-input', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 60, value: dev.alias || '', placeholder: dev.name });
+  const alias = el('input', { className: 'ds-input', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 60, value: dev.alias || '', placeholder: dev.name, 'aria-label': `${t('dev.alias')}: ${dev.name}` });
+  alias.oninput = () => { naming = true; };
+  alias.onblur = () => { naming = false; };
   alias.onchange = async () => {
+    naming = false;
     const now = alias.value.trim();
     if (!await changeDevice(key, (d) => { d.alias = now; })) alias.value = dev.alias || '';
     else { renderRules(); await refresh(); }
@@ -719,6 +738,7 @@ function deviceCard(dev, on) {
         await refresh();
         $('find').focus();
       }, { 'aria-label': `${t('dev.unpair')}: ${nameOf(dev)}` })),
+    stands,
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('dev.alias') }), alias),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
     ...switches, roomHere, doing, bar, ...end);
@@ -752,11 +772,12 @@ function renderBars() {
   }
 }
 let drawn = '';
+let naming = false; // the user types a name for a device
 function renderDevices() {
   // Drawn again only after a change, so that a button keeps the focus.
   const now = JSON.stringify([cfg.devices, cfg.language, status.volumes.map((v) => [v.name, v.uuid]),
     status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
-  if (now === drawn) { renderRooms(); renderBars(); return; }
+  if (now === drawn || naming) { renderRooms(); renderBars(); return; }
   drawn = now;
   const focus = $('paired').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
   const hint = (key) => el('p', { className: 'ds-hint', textContent: t(key) });

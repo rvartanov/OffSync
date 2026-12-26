@@ -242,16 +242,23 @@ impl App {
         rip.run_after(first, &mut Web::new(&self.session, &self.lang()))
     }
 
+    /// Music came in or left: the devices do not have everything any more.
+    fn something_new(&self) {
+        self.news.store(true, Ordering::Relaxed);
+        self.state.something_new();
+    }
+
     /// Before a device is filled: begin to look for what is new. The sync sees that this runs, so a
     /// player is ejected only when that is on it too.
     pub fn look_first(self: &Shared) {
         if !self.store.load().live || self.state.running(Task::Download) {
             return;
         }
+        self.feeds.ask_all();
         let app = self.clone();
         let look = std::thread::spawn(move || {
             if app.download(true) {
-                app.news.store(true, Ordering::Relaxed);
+                app.something_new();
             }
         });
         for _ in 0..40 {
@@ -408,7 +415,7 @@ impl App {
                 self.follow_links(&cfg);
                 let changed = self.folders_changed(&cfg, &mut folders);
                 if (!cfg.playlists.is_empty() && self.download(true)) || changed {
-                    self.news.store(true, Ordering::Relaxed);
+                    self.something_new();
                 }
             }
             std::thread::sleep(Duration::from_secs(10));
@@ -456,6 +463,7 @@ impl App {
                 self.look_for_watch();
             }
             let ready = self.ready(&cfg, often && on_usb);
+            self.state.connected(&self.there(&cfg, on_usb));
             let fresh: Vec<String> = ready.difference(&before).cloned().collect();
             if !fresh.is_empty() && cfg.paused {
                 self.state.note(Msg::new("sync.paused"));

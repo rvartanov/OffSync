@@ -53,7 +53,7 @@ function core() {
     signed_in: true, apple: true, link: { running: false, progress: '' }, links: { l1: { found: 1, other: 0, open: 1, missing: 1, skipped: 0 } },
     download: { running: false, progress: '' }, sync: { running: false, progress: '', device: '', done: 0, of: 0 },
     log: ['01-01-2030 10:00  <i>made up</i>'], latest: '01-01-2030 10:00  <i>made up</i>', watch_error: null, broken: [], missed: [], fresh: { offsync: null, downloader: null, known: false },
-    paired: [{ connected: true, room: { free: 1e9, total: 4e9 } }, { connected: false, room: { free: 2e9, total: 8e9 } }],
+    paired: [{ connected: true, stand: 'behind', room: { free: 1e9, total: 4e9 } }, { connected: false, stand: 'done', room: { free: 2e9, total: 8e9 } }],
     volumes: [{ name: 'PLAYER', uuid: 'U-1', path: '/x', free: 1e9, total: 4e9 }, { name: 'OTHER', uuid: 'U-2', path: '/y', free: 1e9, total: 2e9 }],
     watch: { label: 'Garmin Example', serial: '1', free: null, total: null },
   };
@@ -250,10 +250,36 @@ test('the foot of the page leads to the maker and to the source', async () => {
   await page.close();
 });
 
+test('a device says whether it is busy or can go', async () => {
+  const page = await open();
+  const now = (stand) => page.evaluate((s) => { window.state.paired[0].stand = s; }, stand);
+  for (const [stand, text] of [['syncing', 'Bezig met syncen.'], ['waiting', 'Nog niet klaar'], ['problem', 'kon niet alles doen'], ['done', 'Klaar. Alles staat erop, je kunt het apparaat uitwerpen.']]) {
+    await now(stand);
+    await page.locator('#storage .stand').getByText(text).waitFor();
+    assert.equal(await page.locator('#storage .stand svg').count(), 1);
+  }
+  if (process.env.SHOT_POD) await page.locator('#storage').screenshot({ path: `${process.env.SHOT_POD}-stand.png` });
+  await go(page, 'devices');
+  await page.locator('#paired .stand').getByText('Klaar.').waitFor();
+  // What is not connected says nothing.
+  assert.equal(await page.locator('#paired .stand').count(), 1);
+  await now('idle');
+  await page.waitForFunction(() => !document.querySelector('#paired .stand'));
+  await page.evaluate(() => { window.state.paired[1] = { connected: true, stand: 'done', room: null }; });
+  await page.locator('#paired .stand').getByText('het horloge mag van de kabel').waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('a device gets a name of the user, everywhere', async () => {
   const page = await open();
   await go(page, 'devices');
   const name = page.locator('#paired .ds-card').first().getByLabel('Eigen naam');
+  await name.fill('Zwem');
+  // Another disk comes while the user types: the name stays.
+  await page.evaluate(() => { window.state.volumes = window.state.volumes.slice(0, 1); });
+  await page.waitForTimeout(2500);
+  assert.equal(await name.inputValue(), 'Zwem');
   await name.fill('Zwemmen');
   await name.press('Tab');
   await page.locator('#paired h3').getByText('Zwemmen').waitFor();
