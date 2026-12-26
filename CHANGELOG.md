@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.1.0-beta.9 (26-12-2026)
+
+- Podcasts have their own queue of downloads, beside the one for music, with several episodes at the same time. To a device
+  there is a queue for podcasts and one for music; they are written in turns, never two at once.
+- A new page "Queue" shows for each of them what OffSync is busy with and what still waits.
+- You choose how often OffSync looks for something new and syncs. It was every 15 minutes, now it is every 5 unless you choose otherwise.
+- After "Eject" the device says that it is busy and that the cable has to stay, and then that you can unplug it safely. The same when
+  OffSync ejects by itself after a sync.
+- When an episode is in the feed but its file is missing on the server of the podcast, OffSync says so and does not try it again
+  and again.
+
 ## 0.1.0-beta.8 (26-12-2026)
 
 - Signing in at Apple Music works: a protection of OffSync's own window was also on in the window of Apple, so that its page

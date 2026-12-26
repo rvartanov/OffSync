@@ -54,3 +54,5 @@ details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .ds-destinations a { grid-auto-flow: column; }
 .ds-destinations a .ds-i { width: 16px; height: 16px; margin-inline-start: var(--space-1); color: var(--msg-danger); }
 .songs .ds-i { width: 16px; height: 16px; margin-top: 1px; }
+.queue { max-height: 40vh; overflow: auto; font-size: var(--type-small); }
+.queue li { padding-block: var(--space-1); }

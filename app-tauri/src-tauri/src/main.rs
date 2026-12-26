@@ -24,7 +24,7 @@ use offsync_core::rules::Rules;
 use offsync_core::session::Session;
 use offsync_core::shop::Shop;
 use offsync_core::startup::{Startup, BACKGROUND};
-use offsync_core::state::{Running, State, Task};
+use offsync_core::state::{State, Task};
 use offsync_core::sync::{How, Sync};
 use offsync_core::tools::Env;
 use offsync_core::transcode::Rates;
@@ -121,7 +121,13 @@ impl App {
     }
 
     pub fn look_for_volumes(&self) {
+        let begin = Instant::now();
         let found = volumes();
+        for d in &self.store.load().devices {
+            if find_volume(d, &found).is_some() {
+                self.state.is_back(&d.key(), begin);
+            }
+        }
         self.saw(&found);
         self.devices().volumes = found;
     }
@@ -210,13 +216,16 @@ impl App {
         self.store.load().language
     }
 
-    /// `quiet`: OffSync started this itself. Returns true when there is something new for the devices.
-    pub fn download(&self, quiet: bool) -> bool {
-        self.download_only(quiet, None).unwrap_or(false)
+    /// Songs and episodes, beside each other. `quiet`: OffSync started this itself.
+    pub fn download(&self, quiet: bool) {
+        std::thread::scope(|both| {
+            both.spawn(|| self.download_podcasts(quiet, None));
+            self.download_songs(quiet, None);
+        });
     }
 
-    /// The same for one playlist. `None` when it could not begin.
-    pub fn download_only(&self, quiet: bool, only: Option<&str>) -> Option<bool> {
+    /// The devices hear of it when something new came in.
+    pub fn download_songs(&self, quiet: bool, only: Option<&str>) {
         let rip = Rip {
             env: &self.env,
             state: &self.state,
@@ -226,6 +235,12 @@ impl App {
             quiet,
             only,
         };
+        if rip.run(&mut Web::new(&self.session, &self.lang())) == Some(true) {
+            self.something_new();
+        }
+    }
+
+    pub fn download_podcasts(&self, quiet: bool, only: Option<&str>) {
         let podcasts = Podcasts {
             env: &self.env,
             state: &self.state,
@@ -236,10 +251,9 @@ impl App {
             quiet,
             only,
         };
-        // Podcasts first: a few episodes do not have to wait for a playlist of a thousand songs.
-        let first = |running: &Running| podcasts.run(running);
-        let first: Option<&dyn Fn(&Running) -> bool> = podcasts.any().then_some(&first);
-        rip.run_after(first, &mut Web::new(&self.session, &self.lang()))
+        if podcasts.start() == Some(true) {
+            self.something_new();
+        }
     }
 
     /// Music came in or left: the devices do not have everything any more.
@@ -251,18 +265,17 @@ impl App {
     /// Before a device is filled: begin to look for what is new. The sync sees that this runs, so a
     /// player is ejected only when that is on it too.
     pub fn look_first(self: &Shared) {
-        if !self.store.load().live || self.state.running(Task::Download) {
+        if !self.store.load().live {
             return;
         }
         self.feeds.ask_all();
-        let app = self.clone();
-        let look = std::thread::spawn(move || {
-            if app.download(true) {
-                app.something_new();
-            }
-        });
+        let (songs, podcasts) = (self.clone(), self.clone());
+        let looks = [
+            (Task::Download, std::thread::spawn(move || songs.download_songs(true, None))),
+            (Task::Podcast, std::thread::spawn(move || podcasts.download_podcasts(true, None))),
+        ];
         for _ in 0..40 {
-            if look.is_finished() || self.state.running(Task::Download) {
+            if looks.iter().all(|(task, look)| look.is_finished() || self.state.running(*task)) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -401,25 +414,39 @@ impl App {
         self.fresh.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Follow the playlists and download what is new, unless automatic sync is paused.
-    fn follow_playlists(&self) {
-        const EVERY: Duration = Duration::from_secs(15 * 60);
+    /// Do this again and again, as often as the user chose, unless automatic sync is paused.
+    fn follow(&self, any: fn(&Config) -> bool, mut look: impl FnMut(&Config)) {
         let mut looked: Option<Instant> = None;
-        let mut folders = HashMap::new();
         loop {
             let cfg = self.store.load();
-            let due = looked.is_none_or(|at| at.elapsed() >= EVERY);
-            let any = !cfg.playlists.is_empty() || !cfg.links.is_empty();
-            if due && cfg.live && !cfg.paused && any {
+            let due = looked.is_none_or(|at| at.elapsed() >= cfg.every());
+            if due && cfg.live && !cfg.paused && any(&cfg) {
                 looked = Some(Instant::now());
-                self.follow_links(&cfg);
-                let changed = self.folders_changed(&cfg, &mut folders);
-                if (!cfg.playlists.is_empty() && self.download(true)) || changed {
-                    self.something_new();
-                }
+                look(&cfg);
             }
             std::thread::sleep(Duration::from_secs(10));
         }
+    }
+
+    /// Playlists and folders of the user, and the rules between music services.
+    fn follow_playlists(&self) {
+        let mut folders = HashMap::new();
+        let any =
+            |cfg: &Config| !cfg.links.is_empty() || cfg.playlists.iter().any(|r| !r.is_podcast());
+        self.follow(any, |cfg| {
+            self.follow_links(cfg);
+            if self.folders_changed(cfg, &mut folders) {
+                self.something_new();
+            }
+            if cfg.playlists.iter().any(|r| !r.is_podcast()) {
+                self.download_songs(true, None);
+            }
+        });
+    }
+
+    fn follow_podcasts(&self) {
+        let any = |cfg: &Config| cfg.playlists.iter().any(|r| r.is_podcast());
+        self.follow(any, |_| self.download_podcasts(true, None));
     }
 
     /// Sync a paired device when it is connected, and again when its playlists changed, unless
@@ -570,6 +597,8 @@ fn main() {
             tray::follow(handle.clone(), app.clone());
             let devices = app.clone();
             std::thread::spawn(move || devices.follow_devices());
+            let podcasts = app.clone();
+            std::thread::spawn(move || podcasts.follow_podcasts());
             let versions = app.clone();
             std::thread::spawn(move || versions.follow_versions());
             std::thread::spawn(move || {
@@ -633,7 +662,7 @@ fn main() {
             }
             // Stop what runs, so that no program goes on and no cookie file is left.
             if let (tauri::RunEvent::Exit, Some(app)) = (event, handle.try_state::<Shared>()) {
-                let tasks = [Task::Download, Task::Sync];
+                let tasks = [Task::Download, Task::Podcast, Task::Sync];
                 tasks.iter().for_each(|t| app.state.cancel(*t));
                 for _ in 0..50 {
                     if !tasks.iter().any(|t| app.state.running(*t)) {

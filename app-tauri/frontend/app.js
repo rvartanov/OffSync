@@ -1,7 +1,7 @@
 'use strict';
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['playlists', 'podcasts', 'devices', 'services', 'settings', 'log'];
+const VIEWS = ['playlists', 'podcasts', 'devices', 'queue', 'services', 'settings', 'log'];
 const RATES = [128, 192, 256, 320]; // 320 is the download as it is
 
 const texts = {};
@@ -132,6 +132,7 @@ function showView() {
   });
   $('title').textContent = t(`nav.${now}`);
   if (now === 'settings') renderStartup();
+  if (now === 'queue' && status) renderQueue();
   if (now === 'devices' && !looked) { looked = true; findDevices(); }
   renderStorage();
 }
@@ -197,7 +198,7 @@ async function showRoom(node, next, keys, playlist) {
 
 let measured = '';
 async function measureAll() {
-  const now = JSON.stringify([cfg, counts(), status && [status.paired, status.sync.running, status.download.running]]);
+  const now = JSON.stringify([cfg, counts(), status && [status.paired, status.sync.running, status.download.running, status.podcast.running]]);
   if (now === measured) return;
   measured = now;
   try { space = await measure(cfg); } catch { return; }
@@ -247,26 +248,82 @@ function renderRooms() {
 }
 /** At the bottom of the other tabs: only what is connected. */
 function renderStorage() {
-  const here = cfg.devices.filter(isOn);
+  const here = cfg.devices.filter((dev) => isOn(dev) || leaving(dev));
   $('storage').hidden = here.length === 0 || view() === 'devices';
   const cards = here.map((dev) => el('div', { className: 'ds-card' },
-    el('div', { className: 'name', textContent: nameOf(dev) }), connectedMark(true), ...standOf(dev), ...roomBar(dev, true),
-    ...(dev.kind === 'mtp' ? [] : [ejectLine(dev)])));
+    el('div', { className: 'name', textContent: nameOf(dev) }), ...(isOn(dev) ? [connectedMark(true)] : []), ...standOf(dev), ...(leaving(dev) ? [] : roomBar(dev, true)),
+    ...(dev.kind === 'mtp' || leaving(dev) ? [] : [ejectLine(dev)])));
   // Only after a change, so that the button keeps the focus.
   if ($('storage-list').innerHTML !== cards.map((c) => c.outerHTML).join('')) $('storage-list').replaceChildren(...cards);
 }
 /** Still busy, or done and free to go? */
-const STANDS = { syncing: ['repeat', 'info'], waiting: ['clock', 'info'], behind: ['clock', 'info'], problem: ['triangle-alert', 'warning'], done: ['circle-check', 'success'] };
+const STANDS = { syncing: ['repeat', 'info'], waiting: ['clock', 'info'], behind: ['clock', 'info'], problem: ['triangle-alert', 'warning'], done: ['circle-check', 'success'],
+  ejecting: ['clock', 'warning'], ejected: ['circle-check', 'success'], stuck: ['triangle-alert', 'warning'] };
+/** Being ejected, or free to be unplugged. */
+const leaving = (dev) => {
+  const now = status && status.paired[cfg.devices.indexOf(dev)];
+  return now && ['ejecting', 'ejected'].includes(now.stand) ? now.stand : '';
+};
 function standOf(dev) {
   const now = status.paired[cfg.devices.indexOf(dev)];
-  if (!now || !now.connected || !STANDS[now.stand]) return [];
+  if (!now || !STANDS[now.stand] || !now.connected && now.stand !== 'ejected') return [];
   const [sign, type] = STANDS[now.stand];
   const text = now.stand === 'done' && dev.kind === 'mtp' ? 'stand.done_watch' : `stand.${now.stand}`;
-  return [el('p', { className: `stand stand--${type}` }, icon(sign), el('span', { textContent: t(text) }))];
+  return [el('p', { className: `stand stand--${type}` }, icon(sign), el('span', { textContent: t(text) })),
+    ...(now.stand === 'ejecting' ? [el('progress', { 'aria-label': `${t('eject.busy')} ${nameOf(dev)}` })] : [])];
 }
 const connectedMark = (on) => el('span', {},
   el('span', { className: `ds-light ds-light--${on ? 'ok' : 'neutral'}`, 'aria-hidden': 'true' }),
   t(on ? 'dev.connected' : 'dev.absent'));
+
+// ---------- Queue ----------
+
+/** The four rows: songs and episodes, coming in and going to a device. */
+const ROWS = [['download', false], ['podcast', true], ['sync', false], ['sync', true]];
+let queued = '';
+function renderQueue() {
+  if ($('queue').hidden) return;
+  // Drawn again only after a change, so that a list keeps its place.
+  const now = JSON.stringify([ROWS.map(([task]) => status[task]), cfg.playlists, cfg.devices, cfg.language]);
+  if (now === queued) return;
+  queued = now;
+  const nodes = ROWS.map(([task, podcast]) => {
+    const job = status[task];
+    const rule = (turn) => {
+      const found = cfg.playlists.find((r) => r.id === turn.id);
+      const name = found ? found.name : '';
+      return turn.device ? `${name} → ${placeName(turn.device)}` : name;
+    };
+    // One hand writes to a device, so of its two rows only one is busy.
+    const mine = job.running && job.rule && isPodcast(job.rule) === podcast;
+    const after = job.running ? job.after.filter((turn) => isPodcast(turn) === podcast) : [];
+    const songs = mine ? job.next : [];
+    const more = mine ? job.waiting - songs.length : 0;
+    const title = t(podcast ? 'queue.podcasts' : 'queue.music');
+    const list = (label, rows) => el('ul', { className: 'plain queue', tabIndex: 0, 'aria-label': `${title}: ${label}` }, ...rows.map((text) => el('li', { textContent: text })));
+    const parts = [];
+    if (mine) {
+      parts.push(el('p', { className: 'stand stand--info' }, icon('repeat'), el('span', { textContent: rule(job.rule) })));
+      parts.push(job.now.length ? list(t('queue.now'), job.now) : el('p', { className: 'ds-hint', textContent: job.progress || t('health.reading') }));
+    }
+    if (songs.length || after.length) {
+      const count = (mine ? job.waiting : 0);
+      parts.push(el('h4', { textContent: count ? t(podcast ? 'queue.wait_episodes' : 'queue.wait_songs', { count }) : t('queue.wait') }));
+      parts.push(list(t('queue.wait'), [...songs, ...(more > 0 ? [t('queue.more', { count: more })] : []), ...after.map((turn) => t('queue.then', { name: rule(turn) }))]));
+    }
+    if (!parts.length) parts.push(el('p', { className: 'ds-hint', textContent: t('queue.empty') }));
+    return el('div', { className: 'ds-card' }, el('h3', { textContent: title }), ...parts);
+  });
+  for (const [id, cards] of [['queue-download', nodes.slice(0, 2)], ['queue-sync', nodes.slice(2)]]) {
+    const tops = new Map([...$(id).querySelectorAll('ul')].map((ul) => [ul.getAttribute('aria-label'), [ul.scrollTop, ul === document.activeElement]]));
+    $(id).replaceChildren(...cards);
+    for (const ul of $(id).querySelectorAll('ul')) {
+      const [top, focus] = tops.get(ul.getAttribute('aria-label')) || [0, false];
+      if (focus) ul.focus({ preventScroll: true });
+      ul.scrollTop = top;
+    }
+  }
+}
 
 // ---------- Rules ----------
 
@@ -393,7 +450,7 @@ function renderRules() {
 function renderHealth() {
   for (const node of document.querySelectorAll('#rules .health, #podcast-rules .health')) {
     const { id, device } = node.dataset;
-    const job = status && (device ? status.sync : status.download);
+    const job = status && (device ? status.sync : isPodcast({ id }) ? status.podcast : status.download);
     const busy = Boolean(job && job.running && job.id === id && job.device === device);
     const [, have, all] = songsOf(device, id) || [];
     const place = device ? placeName(device) : t('health.downloads');
@@ -708,7 +765,7 @@ function deviceCard(dev, on) {
   if (dev.kind !== 'mtp') switches.push(check('auto_eject', 'dev.auto_eject'));
   const end = [];
   if (on && dev.kind === 'mtp') end.push(el('p', { className: 'ds-hint', textContent: t('eject.watch') }));
-  if (on && dev.kind !== 'mtp') {
+  if (on && dev.kind !== 'mtp' && !leaving(dev)) {
     end.push(ejectLine(dev));
   }
   const bar = el('progress', { hidden: true, 'aria-label': `${t('dev.copying')}: ${nameOf(dev)}` });
@@ -717,6 +774,8 @@ function deviceCard(dev, on) {
   doing.dataset.device = key;
   const stands = el('div', { className: 'stands', role: 'status' });
   stands.dataset.device = key;
+  // After "Eject" where the button was, so in sight.
+  if (leaving(dev)) end.push(stands);
   const roomHere = el('div', { className: 'room' });
   roomHere.dataset.device = key;
   const alias = el('input', { className: 'ds-input', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 60, value: dev.alias || '', placeholder: dev.name, 'aria-label': `${t('dev.alias')}: ${dev.name}` });
@@ -738,7 +797,7 @@ function deviceCard(dev, on) {
         await refresh();
         $('find').focus();
       }, { 'aria-label': `${t('dev.unpair')}: ${nameOf(dev)}` })),
-    stands,
+    ...(leaving(dev) ? [] : [stands]),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('dev.alias') }), alias),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
     ...switches, roomHere, doing, bar, ...end);
@@ -748,7 +807,10 @@ const ejectLine = (dev) => el('div', { className: 'line gap' }, button(t('eject.
 let ejecting = null;
 async function eject(key, stop) {
   try {
-    await invoke('eject_device', { device: key, stop });
+    // Meanwhile the device itself says that the cable has to stay.
+    const done = invoke('eject_device', { device: key, stop });
+    setTimeout(refresh, 200);
+    await done;
     problem('');
   } catch (e) {
     if (String(e) !== 'dev.sync_busy') { problem(t(String(e))); } else {
@@ -766,7 +828,7 @@ function renderBars() {
     text.hidden = !(running && text.dataset.device === device);
     if (!text.hidden) setText(text, t('job.sync', { text: progress }));
   }
-  for (const bar of [$('job-bar'), ...document.querySelectorAll('#paired progress')]) {
+  for (const bar of [$('job-bar'), ...document.querySelectorAll('#paired progress[data-device]')]) {
     bar.hidden = !(running && of > 0 && (bar.id === 'job-bar' || bar.dataset.device === device));
     if (!bar.hidden) { bar.max = of; bar.value = done; }
   }
@@ -776,7 +838,7 @@ let naming = false; // the user types a name for a device
 function renderDevices() {
   // Drawn again only after a change, so that a button keeps the focus.
   const now = JSON.stringify([cfg.devices, cfg.language, status.volumes.map((v) => [v.name, v.uuid]),
-    status.watch, status.watch_error, status.paired.map((p) => p.connected)]);
+    status.watch, status.watch_error, status.paired.map((p) => p.connected), cfg.devices.map(leaving)]);
   if (now === drawn || naming) { renderRooms(); renderBars(); return; }
   drawn = now;
   const focus = $('paired').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
@@ -830,6 +892,10 @@ function renderSettings() {
   $('language').value = cfg.language;
   SWITCHES.forEach((name) => { $(name).checked = cfg[name]; });
   $('downloads').value = Math.min(10, Math.max(1, cfg.downloads));
+  const every = Math.max(5, cfg.look_every);
+  const choices = [...new Set([5, 10, 15, 30, 60, 180, every])].sort((a, b) => a - b);
+  $('look_every').replaceChildren(...choices.map((m) => el('option', { value: m, selected: m === every,
+    textContent: m === 60 ? t('set.every_hour') : m % 60 ? t('set.every_minutes', { count: m }) : t('set.every_hours', { count: m / 60 }) })));
 }
 /** What the system has, which the user can also change outside OffSync. */
 async function renderStartup() {
@@ -860,6 +926,8 @@ function renderFresh() {
   if (text) $('fresh').lastChild.append(button(t('set.update'), runUpdate));
 }
 
+/** Songs and episodes come in beside each other, with one button. */
+const downloading = () => status.download.running || status.podcast.running;
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 let wasSignedIn = false;
 let refreshing = false;
@@ -875,14 +943,16 @@ async function refresh() {
     const now = await ask('get_config');
     if (now && now.revision !== cfg.revision) { cfg = now; renderSettings(); }
   }
-  const { download, sync, link } = status;
+  const { sync, link } = status;
   $('job-link').hidden = !link.running;
   setText($('job-link'), t('job.link', { text: link.progress }));
-  for (const [name, job] of [['download', download], ['sync', sync]]) {
-    $(`job-${name}`).hidden = !job.running;
-    setText($(`job-${name}`), t(`job.${name}`, { text: job.progress }));
-    setText($(name), t(job.running ? `act.stop_${name}` : `act.${name}`));
+  for (const name of ['download', 'podcast', 'sync']) {
+    $(`job-${name}`).hidden = !status[name].running;
+    setText($(`job-${name}`), t(`job.${name}`, { text: status[name].progress }));
   }
+  setText($('download'), t(downloading() ? 'act.stop_download' : 'act.download'));
+  setText($('sync'), t(sync.running ? 'act.stop_sync' : 'act.sync'));
+  renderQueue();
   setText($('latest'), status.latest || t('app.ready'));
   markViews();
   renderFresh();
@@ -918,7 +988,7 @@ function renderAll() {
 }
 
 const toggle = (name) => async () => {
-  if (status && status[name].running) await ask('stop', { task: name });
+  if (status && (name === 'download' ? downloading() : status[name].running)) await ask('stop', { task: name });
   else await ask('start', { task: name });
   await refresh();
 };
@@ -961,15 +1031,8 @@ $('remove-form').onsubmit = removeRule;
 $('remove-cancel').onclick = () => $('remove').close();
 $('remove-keep').onclick = keepFiles;
 $('eject-cancel').onclick = () => $('eject').close();
-$('eject-stop').onclick = () => busy($('eject-stop'), 'eject.stopping', async () => {
-  $('eject-cancel').disabled = true;
-  try { await eject(ejecting, true); } finally {
-    $('eject-cancel').disabled = false;
-    $('eject').close();
-  }
-});
-// Once it is stopping there is no way back.
-$('eject').oncancel = (e) => { if ($('eject-cancel').disabled) e.preventDefault(); };
+// The device itself says how it goes on.
+$('eject-stop').onclick = () => { $('eject').close(); eject(ejecting, true); };
 $('rate-all').onclick = () => setRate(false);
 $('rate-new').onclick = () => setRate(true);
 $('rate-cancel').onclick = () => $('rate').close();
@@ -1017,6 +1080,9 @@ SWITCHES.forEach((name) => {
 $('downloads').append(...Array.from({ length: 10 }, (_, i) => el('option', { value: i + 1, textContent: i + 1 })));
 $('downloads').onchange = async () => {
   if (!await save((c) => { c.downloads = Number($('downloads').value); })) renderSettings();
+};
+$('look_every').onchange = async () => {
+  if (!await save((c) => { c.look_every = Number($('look_every').value); })) renderSettings();
 };
 $('language').onchange = async () => {
   if (await save((c) => { c.language = $('language').value; })) { renderAll(); await refresh(); }

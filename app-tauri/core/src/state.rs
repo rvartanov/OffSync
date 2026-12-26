@@ -1,18 +1,21 @@
 //! What is going on now. Messages keep their key, so the window can show them in its language.
 
-use crate::config::{Config, Device, Rule};
+use crate::config::{Config, Device, Rule, FEED};
 use crate::i18n::Msg;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Task {
+    /// Songs of playlists.
     Download,
+    /// Episodes of podcasts, beside the songs.
+    Podcast,
     Sync,
     /// Between music services.
     Link,
@@ -32,7 +35,30 @@ struct Job {
     progress: Option<Msg>,
     /// The devices that a sync still has to do. `None` while it looks which ones are there.
     devices: Option<Vec<String>>,
+    row: Row,
 }
+
+/// What a job is busy with, and what waits.
+#[derive(Default)]
+struct Row {
+    /// The rule it works on, and the ones after that.
+    rule: Option<Turn>,
+    after: Vec<Turn>,
+    /// Songs of this rule: the ones it is busy with, the first ones that wait, and how many wait.
+    now: Vec<String>,
+    next: Vec<String>,
+    waiting: usize,
+}
+
+/// A rule in a row.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub id: String,
+    pub device: String,
+}
+
+/// The page does not get more names of a row than this.
+pub const SHOWN: usize = 100;
 
 /// How the last sync of a device ended, and what it was about.
 struct Synced {
@@ -56,22 +82,38 @@ pub enum Stand {
     Problem,
     /// Everything is on it, so it can go.
     Done,
+    /// The system still writes to it: the cable has to stay.
+    Ejecting,
+    /// It can be unplugged now.
+    Ejected,
+    /// Ejecting did not work, so the cable has to stay.
+    Stuck,
 }
+
+/// So long the page says how the ejecting went. OffSync cannot see that the cable is out.
+const EJECTED: Duration = Duration::from_secs(600);
+/// Shorter: the device is still there, and can sync again.
+const STUCK: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct Shared {
     /// Parts of a job that have to wait, for example because their rule is being removed.
     held: Vec<(Task, String)>,
     download: Job,
+    podcast: Job,
     sync: Job,
     link: Job,
+    /// Per device how its ejecting goes, and since when.
+    leaving: BTreeMap<String, (Stand, Instant)>,
+    /// Folders that a download works in; their list of songs is for one at a time.
+    folders: HashSet<PathBuf>,
     log: Vec<(String, Msg)>,
     /// Why a rule does not work now, by playlist and device. The device is empty when the reason is
     /// the playlist itself.
     broken: BTreeMap<(String, String), Msg>,
     synced: BTreeMap<String, Synced>,
-    /// Since the last sync began: a download ended, and there is something new.
-    looked: bool,
+    /// Since the last sync began: which downloads ended, and whether there is something new.
+    looked: Vec<Task>,
     new: bool,
     /// Songs that could not be downloaded, by playlist and song.
     missed: BTreeMap<(String, String), Missed>,
@@ -91,6 +133,7 @@ impl Shared {
     fn job(&mut self, task: Task) -> &mut Job {
         match task {
             Task::Download => &mut self.download,
+            Task::Podcast => &mut self.podcast,
             Task::Sync => &mut self.sync,
             Task::Link => &mut self.link,
         }
@@ -114,6 +157,12 @@ pub struct JobView {
     pub device: String,
     pub done: usize,
     pub of: usize,
+    /// The row: the rule of this moment with its songs, and the rules after that.
+    pub rule: Option<Turn>,
+    pub now: Vec<String>,
+    pub next: Vec<String>,
+    pub waiting: usize,
+    pub after: Vec<Turn>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +192,7 @@ pub struct View {
     pub broken: Vec<Broken>,
     pub missed: Vec<MissedSongs>,
     pub download: JobView,
+    pub podcast: JobView,
     pub sync: JobView,
     pub link: JobView,
     pub log: Vec<String>,
@@ -209,7 +259,7 @@ impl State {
     /// Stop what OffSync started itself. What the user started goes on.
     pub fn pause(&self) {
         let mut s = self.lock();
-        for task in [Task::Download, Task::Sync, Task::Link] {
+        for task in [Task::Download, Task::Podcast, Task::Sync, Task::Link] {
             let job = s.job(task);
             job.cancel |= job.automatic;
         }
@@ -255,12 +305,30 @@ impl State {
     /// Nothing runs, and no rule is being removed.
     pub fn idle(&self) -> bool {
         let mut s = self.lock();
-        let tasks = [Task::Download, Task::Sync, Task::Link];
+        let tasks = [Task::Download, Task::Podcast, Task::Sync, Task::Link];
         s.held.is_empty() && !tasks.into_iter().any(|t| s.job(t).running)
     }
 
     pub fn running(&self, task: Task) -> bool {
         self.lock().job(task).running
+    }
+
+    /// Songs or episodes are being downloaded.
+    pub fn downloading(&self) -> bool {
+        let s = self.lock();
+        s.download.running || s.podcast.running
+    }
+
+    /// Work in a folder of downloads without another download there. `None` when it has to `stop`.
+    pub fn alone(&self, dir: &Path, stop: &dyn Fn() -> bool) -> Option<Alone<'_>> {
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        while !self.lock().folders.insert(dir.clone()) {
+            if stop() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Some(Alone { state: self, dir })
     }
 
     /// This device needs another sync once the download is done. False when that was known already.
@@ -280,7 +348,7 @@ impl State {
     /// The devices to sync again now. None as long as a download is busy. While automatic sync is
     /// paused only what the user asked for.
     pub fn take_unfinished(&self, paused: bool) -> BTreeMap<String, bool> {
-        if self.running(Task::Download) {
+        if self.downloading() {
             return BTreeMap::new();
         }
         let all = std::mem::take(&mut *self.unfinished.lock().unwrap_or_else(|e| e.into_inner()));
@@ -309,6 +377,11 @@ impl State {
                 done,
                 of: of.unwrap_or(0),
                 device,
+                rule: j.row.rule.clone(),
+                now: j.row.now.clone(),
+                next: j.row.next.clone(),
+                waiting: j.row.waiting,
+                after: j.row.after.clone(),
             }
         };
         let mut missed: Vec<MissedSongs> = vec![];
@@ -317,7 +390,11 @@ impl State {
                 missed.push(MissedSongs { id: id.clone(), asked: false, songs: vec![] });
             }
             if let Some(list) = missed.last_mut() {
-                let why = Msg::new(if song.gone { "missed.gone" } else { "missed.failed" });
+                let why = Msg::new(match song.gone {
+                    true if id.starts_with(FEED) => "missed.no_file",
+                    true => "missed.gone",
+                    false => "missed.failed",
+                });
                 list.asked |= song.asked;
                 list.songs.push(MissedSong { name: song.name.clone(), why: why.text(lang) });
             }
@@ -335,6 +412,7 @@ impl State {
                 })
                 .collect(),
             download: job(&s.download),
+            podcast: job(&s.podcast),
             sync: job(&s.sync),
             link: job(&s.link),
             log: s.log.iter().map(|(t, m)| format!("{t}  {}", m.text(lang))).collect(),
@@ -363,15 +441,23 @@ impl State {
     pub fn sync_begins(&self, devices: Vec<String>) {
         let mut s = self.lock();
         s.synced.retain(|key, _| !devices.contains(key));
-        (s.looked, s.new) = (false, false);
+        s.looked.clear();
+        s.new = false;
         s.sync.devices = Some(devices);
     }
 
-    /// Can something have come in that this sync did not see? `folders`: the device gets only
-    /// folders of the user, for which a download changes nothing.
-    pub fn more_came(&self, folders: bool) -> bool {
-        let s = self.lock();
-        s.new || !folders && (s.looked || s.download.running)
+    /// Can something have come in for these rules that this sync did not see?
+    pub fn more_came<'a>(&self, rules: impl Iterator<Item = &'a Rule>) -> bool {
+        let mut s = self.lock();
+        s.new
+            || rules
+                .filter_map(filled_by)
+                .any(|task| s.looked.contains(&task) || s.job(task).running)
+    }
+
+    /// Is a download busy that can bring something for this rule?
+    pub fn comes(&self, rule: &Rule) -> bool {
+        filled_by(rule).is_some_and(|task| self.running(task))
     }
 
     /// A sync is done with this device. `ok`: whether everything went well; `None` when more follows.
@@ -399,20 +485,55 @@ impl State {
         self.lock().synced.retain(|key, _| devices.contains(key));
     }
 
+    /// Eject this device with `work`, and let the page say how that goes.
+    pub fn ejecting<T, E>(
+        &self,
+        device: &str,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mark = |stand| self.lock().leaving.insert(device.into(), (stand, Instant::now()));
+        mark(Stand::Ejecting);
+        let done = work();
+        mark(if done.is_ok() { Stand::Ejected } else { Stand::Stuck });
+        done
+    }
+
+    /// This device was found by a look that began `then`: when it was ejected before, it is back.
+    pub fn is_back(&self, device: &str, then: Instant) {
+        self.lock()
+            .leaving
+            .retain(|key, (stand, at)| key != device || *stand != Stand::Ejected || *at > then);
+    }
+
+    /// Being ejected, or that just ended.
+    pub fn leaving(&self, device: &str) -> Option<Stand> {
+        let s = self.lock();
+        let (stand, at) = s.leaving.get(device)?;
+        let holds = match stand {
+            Stand::Ejecting => true,
+            Stand::Ejected => at.elapsed() < EJECTED,
+            _ => at.elapsed() < STUCK,
+        };
+        holds.then_some(*stand)
+    }
+
     /// How far this connected device is. `soon`: a sync is about to begin.
     pub fn stand(&self, cfg: &Config, device: &Device, soon: bool) -> Stand {
         let key = device.key();
+        if let Some(stand) = self.leaving(&key) {
+            return stand;
+        }
         let mut rules = rules_of(cfg, &key).peekable();
         if !device.enabled || rules.peek().is_none() {
             return Stand::Idle;
         }
         let rules: Vec<&Rule> = rules.collect();
         let later = self.unfinished.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key);
-        let s = self.lock();
+        let mut s = self.lock();
         if s.sync.running && s.sync.devices.as_ref().is_none_or(|d| d.contains(&key)) {
             return Stand::Syncing;
         }
-        let comes = s.download.running && rules.iter().any(|r| !r.is_folder());
+        let comes = rules.iter().filter_map(|r| filled_by(r)).any(|task| s.job(task).running);
         if later || soon || comes {
             return Stand::Waiting;
         }
@@ -464,7 +585,7 @@ impl State {
         match broken.count() + links.count() {
             0 if cfg.paused => (Msg::new("sync.paused"), false),
             0 if s.sync.running => (Msg::new("tray.syncing"), false),
-            0 if s.download.running => (Msg::new("tray.downloading"), false),
+            0 if s.download.running || s.podcast.running => (Msg::new("tray.downloading"), false),
             0 if s.link.running => (Msg::new("tray.linking"), false),
             0 => (Msg::new("app.ready"), false),
             count => (Msg::new("tray.broken").with("count", count), true),
@@ -482,7 +603,7 @@ impl State {
         self.lock().missed.retain(|(id, song), _| id != playlist || still(song));
     }
 
-    /// OffSync leaves such a song alone for a while: longer when YouTube does not have it.
+    /// OffSync leaves such a song alone for a while: longer when the other side does not have it.
     pub fn missed_lately(&self, playlist: &str, song: &str) -> bool {
         const HOUR: Duration = Duration::from_secs(3600);
         let key = (playlist.to_string(), song.to_string());
@@ -516,6 +637,23 @@ impl State {
     /// The keys of the messages so far, for tests.
     pub fn keys(&self) -> Vec<&'static str> {
         self.lock().log.iter().map(|(_, m)| m.key).collect()
+    }
+}
+
+/// The download that brings the music of a rule; none for a folder of the user.
+fn filled_by(rule: &Rule) -> Option<Task> {
+    (!rule.is_folder()).then_some(if rule.is_podcast() { Task::Podcast } else { Task::Download })
+}
+
+/// Lets go of the folder when it goes away.
+pub struct Alone<'a> {
+    state: &'a State,
+    dir: PathBuf,
+}
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        self.state.lock().folders.remove(&self.dir);
     }
 }
 
@@ -557,12 +695,27 @@ impl Running<'_> {
     pub fn progress(&self, msg: Msg) {
         self.state.progress(self.task, msg);
     }
+    /// It is the turn of this rule, and these come after it.
+    pub fn turn<'r>(&self, rule: &Rule, after: impl Iterator<Item = &'r Rule>) {
+        let turn = |r: &Rule| Turn { id: r.id.clone(), device: r.device.clone() };
+        let after = after.map(turn).collect();
+        let row = Row { rule: Some(turn(rule)), after, ..Row::default() };
+        self.state.lock().job(self.task).row = row;
+    }
+    /// The songs of this rule that it is busy with, and the ones that wait.
+    pub fn songs(&self, now: Vec<String>, waiting: impl ExactSizeIterator<Item = String>) {
+        let count = waiting.len();
+        let next = waiting.take(SHOWN).collect();
+        let mut s = self.state.lock();
+        let row = &mut s.job(self.task).row;
+        (row.now, row.next, row.waiting) = (now, next, count);
+    }
 }
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         let mut s = self.state.lock();
-        s.looked |= self.task == Task::Download;
+        s.looked.push(self.task);
         *s.job(self.task) = Job::default();
     }
 }
@@ -728,5 +881,55 @@ mod tests {
         load.progress(msg.with("have", 8).with("all", 10));
         let load = s.view("en").download;
         assert_eq!((load.id.as_str(), load.done, load.of), ("PL-a", 8, 10));
+    }
+
+    #[test]
+    fn a_row_says_what_is_busy_and_what_waits() {
+        let s = State::new(PathBuf::from("/none/x.log"));
+        let rule = |id: &str| Rule { id: id.into(), ..Rule::default() };
+        let songs = s.start(Task::Download).unwrap();
+        let podcasts = s.start(Task::Podcast).unwrap();
+        songs.turn(&rule("PL-a"), [&rule("PL-b")].into_iter());
+        songs.songs(vec!["One".into()], (0..SHOWN + 5).map(|n| n.to_string()));
+        podcasts.turn(&rule("feed:1"), std::iter::empty());
+        let view = s.view("en");
+        let row = &view.download;
+        assert_eq!(row.rule.as_ref().unwrap().id, "PL-a");
+        assert_eq!((row.now.len(), row.next.len(), row.waiting), (1, SHOWN, SHOWN + 5));
+        assert_eq!(row.after[0].id, "PL-b");
+        assert_eq!(view.podcast.rule.unwrap().id, "feed:1");
+        // The next rule begins with an empty row.
+        songs.turn(&rule("PL-b"), std::iter::empty());
+        assert!(s.view("en").download.now.is_empty());
+        drop(songs);
+        assert!(s.view("en").download.rule.is_none() && s.downloading());
+    }
+
+    #[test]
+    fn a_folder_is_for_one_download_at_a_time() {
+        let (s, dir) = (State::new(PathBuf::from("/none/x.log")), tempfile::tempdir().unwrap());
+        let one = s.alone(dir.path(), &|| false).unwrap();
+        assert!(s.alone(dir.path(), &|| true).is_none());
+        drop(one);
+        assert!(s.alone(dir.path(), &|| true).is_some());
+    }
+
+    #[test]
+    fn a_device_says_when_its_cable_can_go() {
+        let s = State::new(PathBuf::from("/none/x.log"));
+        let (cfg, device) = (Config::default(), Device { uuid: "U-1".into(), ..Device::default() });
+        let key = device.key();
+        let stand = || s.stand(&cfg, &device, false);
+        let before = Instant::now();
+        assert_eq!(s.ejecting(&key, || Err::<(), Stand>(stand())), Err(Stand::Ejecting));
+        assert_eq!(stand(), Stand::Stuck);
+        assert!(s.ejecting(&key, || Ok::<_, ()>(())).is_ok());
+        // A look that began before it was ejected can still have seen it.
+        s.is_back(&key, before);
+        assert_eq!(stand(), Stand::Ejected);
+        s.is_back("mass:other", Instant::now());
+        assert_eq!(stand(), Stand::Ejected);
+        s.is_back(&key, Instant::now());
+        assert_eq!(stand(), Stand::Idle);
     }
 }

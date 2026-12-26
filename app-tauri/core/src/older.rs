@@ -135,6 +135,7 @@ impl Config {
             paused: self.paused,
             prune_rip: self.prune_rip,
             downloads: config::Config::default().downloads,
+            look_every: config::Config::default().look_every,
             language: self.language,
             live: self.daily_rip,
             check_updates: true,

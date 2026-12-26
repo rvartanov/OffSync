@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 /// Where downloads go, unless the user chose another place.
 const SYNC_FOLDER: &str = "~/Music/OffSync";
@@ -174,6 +175,8 @@ pub struct Config {
     pub prune_rip: bool,
     /// Downloads at the same time; see `at_once`.
     pub downloads: usize,
+    /// Minutes between two looks for something new; see `every`.
+    pub look_every: u32,
     pub language: String,
     /// Look for changes in the playlists and download what is new.
     pub live: bool,
@@ -196,6 +199,7 @@ impl Default for Config {
             paused: false,
             prune_rip: false,
             downloads: 5,
+            look_every: 5,
             language: "nl".into(),
             live: true,
             check_updates: true,
@@ -214,6 +218,11 @@ impl Config {
     /// Too many at once and YouTube says no to all of them.
     pub fn at_once(&self) -> usize {
         self.downloads.clamp(1, 10)
+    }
+
+    /// How often OffSync looks for something new. More often is no use and a burden for the services.
+    pub fn every(&self) -> Duration {
+        Duration::from_secs(60 * u64::from(self.look_every.clamp(5, 24 * 60)))
     }
 }
 

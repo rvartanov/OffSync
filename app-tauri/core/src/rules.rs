@@ -185,11 +185,18 @@ impl Rules<'_> {
 
     /// Eject a player. While a sync is busy this happens only with `stop`, which ends that sync first.
     pub fn eject(&self, device: &str, stop: bool) -> Result<(), Msg> {
-        let _sync = self.end_sync(stop.then_some(State::cancel), Duration::from_secs(180))?;
-        let cfg = self.store.load();
-        let found = connected(self.env, self.state, &cfg, &|d| d.key() == device);
-        let target = found.first().ok_or_else(|| Msg::new("dev.not_there"))?;
-        self.eject_target(target, &eject)
+        // Without `stop` a sync that is busy is no attempt to eject, only a question for the user.
+        let sync = if stop { None } else { Some(self.end_sync(None, Duration::ZERO)?) };
+        self.state.ejecting(device, || {
+            let _sync = match sync {
+                Some(sync) => sync,
+                None => self.end_sync(Some(State::cancel), Duration::from_secs(180))?,
+            };
+            let cfg = self.store.load();
+            let found = connected(self.env, self.state, &cfg, &|d| d.key() == device);
+            let target = found.first().ok_or_else(|| Msg::new("dev.not_there"))?;
+            self.eject_target(target, &eject)
+        })
     }
 
     /// Nothing is written to a device as long as the caller keeps the answer. `stop`: how to end a
@@ -259,7 +266,8 @@ impl Rules<'_> {
             None
         } else {
             let parts = parts_beside(&cfg, &rule, &self.env.home, downloads);
-            Some(self.state.hold(Task::Download, &parts, PATIENCE).ok_or_else(busy)?)
+            let hold = |task| self.state.hold(task, &parts, PATIENCE).ok_or_else(busy);
+            Some((hold(Task::Download)?, hold(Task::Podcast)?))
         };
         // The user can have changed something during the waiting, and again while a watch is cleared.
         let others = || {

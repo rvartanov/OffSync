@@ -48,8 +48,7 @@ struct Work<'a> {
     /// Those that YouTube does not have.
     gone: HashSet<&'a str>,
     waiting: VecDeque<&'a Track>,
-    /// The names of the files that are being made now.
-    busy: HashSet<String>,
+    busy: Vec<&'a Track>,
     started: usize,
     stopped: bool,
 }
@@ -330,6 +329,7 @@ impl Rip<'_> {
             self.state.note(Msg::new("rip.bad_folder").with("name", name));
             return false;
         };
+        let Some(_alone) = self.state.alone(&dir, &|| running.cancelled()) else { return false };
         let mut index = Index::load(&dir);
         let found = match_existing(&songs, &dir, &index);
         // The settings as they are now: a download of many songs takes long.
@@ -396,10 +396,11 @@ impl Rip<'_> {
             came: HashSet::new(),
             gone: HashSet::new(),
             waiting: VecDeque::new(),
-            busy: HashSet::new(),
+            busy: vec![],
             started: 0,
             stopped: false,
         });
+        let shown = |busy: &[&Track]| busy.iter().map(|t| t.display()).collect();
         let locked = || work.lock().unwrap_or_else(|e| e.into_inner());
         let music = Mutex::new((web, Albums::default()));
         // What does not come in gets another try after the rest: often it is only for a moment.
@@ -424,7 +425,9 @@ impl Rip<'_> {
                     }
                     // Another song of this run can have the same artist and title: one at a time.
                     let name = |t: &Track| same_name_key(&t.download_name());
-                    let Some(at) = w.waiting.iter().position(|t| !w.busy.contains(&name(t))) else {
+                    let Some(at) =
+                        w.waiting.iter().position(|t| !w.busy.iter().any(|b| name(b) == name(t)))
+                    else {
                         drop(w);
                         std::thread::sleep(Duration::from_millis(50));
                         continue;
@@ -439,7 +442,8 @@ impl Rip<'_> {
                         let _ = w.index.save(&dir);
                         continue;
                     }
-                    w.busy.insert(name(track));
+                    w.busy.push(track);
+                    running.songs(shown(&w.busy), w.waiting.iter().map(|t| t.display()));
                     running.progress(
                         Msg::new("rip.progress")
                             .with("name", &rule.name)
@@ -459,7 +463,8 @@ impl Rip<'_> {
                         while let Some(track) = next() {
                             let result = self.download(track, &dir, cookies, &music, running);
                             let mut w = locked();
-                            w.busy.remove(&same_name_key(&track.download_name()));
+                            w.busy.retain(|t| !std::ptr::eq(*t, track));
+                            running.songs(shown(&w.busy), w.waiting.iter().map(|t| t.display()));
                             match result {
                                 Ok(path) => {
                                     w.fresh += 1;
@@ -533,22 +538,12 @@ impl Rip<'_> {
 
     /// `None` when nothing was started; otherwise, is there something new for the devices?
     pub fn run(&self, web: &mut dyn Browse) -> Option<bool> {
-        self.run_after(None, web)
-    }
-
-    /// The same, with other downloads before it in the same row. Those need no sign-in.
-    pub fn run_after(
-        &self,
-        first: Option<&dyn Fn(&Running) -> bool>,
-        web: &mut dyn Browse,
-    ) -> Option<bool> {
         let cfg = self.store.load();
         let rules: Vec<&Rule> =
             cfg.playlists.iter().filter(|r| r.enabled && r.is_playlist()).collect();
         let rules: Vec<&Rule> =
             rules.into_iter().filter(|r| self.only.is_none_or(|id| r.id == id)).collect();
-        let signed_in = self.session.signed_in();
-        if !signed_in {
+        if !self.session.signed_in() {
             let why = Msg::new("yt.signed_out");
             let mut news = false;
             for rule in &rules {
@@ -558,8 +553,7 @@ impl Rip<'_> {
             if news || !self.quiet && !(rules.is_empty() && !cfg.playlists.is_empty()) {
                 self.state.note(why);
             }
-            // Without those there is nothing to do.
-            first?;
+            return None;
         }
         let running = if self.quiet {
             self.state.start_automatic(Task::Download)?
@@ -569,8 +563,7 @@ impl Rip<'_> {
         if self.quiet && self.store.load().paused {
             return None;
         }
-        let mut changed = first.is_some_and(|first| first(&running));
-        let rules = if signed_in { rules } else { vec![] };
+        let mut changed = false;
         let mut done = HashSet::new();
         let mut held = vec![];
         let mut one = |rule: &Rule, held: Option<&mut Vec<Rule>>| {
@@ -592,13 +585,14 @@ impl Rip<'_> {
                 held.push(rule.clone());
             }
         };
-        for rule in &rules {
+        let mut once = rules.clone();
+        once.retain(|r| done.insert((&r.id, &r.rip_dir, &r.source_dir)));
+        for (at, rule) in once.iter().enumerate() {
             if running.cancelled() {
                 break;
             }
-            if done.insert((&rule.id, &rule.rip_dir, &rule.source_dir)) {
-                one(rule, Some(&mut held));
-            }
+            running.turn(rule, once[at + 1..].iter().copied());
+            one(rule, Some(&mut held));
         }
         for rule in &held {
             if !running.cancelled() {

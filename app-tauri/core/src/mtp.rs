@@ -343,6 +343,8 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
         if job.running.cancelled() || in_a_row == 3 {
             break;
         }
+        let after = plan.copy[i + 1..].iter().map(|w| w.name.clone());
+        job.running.songs(vec![w.name.clone()], after);
         job.running.progress(
             Msg::new("sync.sending")
                 .with("at", i + 1)
