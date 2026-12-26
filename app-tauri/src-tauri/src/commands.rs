@@ -386,6 +386,18 @@ pub async fn rule_songs(app: State<'_, Shared>, id: String) -> Result<Vec<Listed
     background(&app, move |app| songs_of(&app.store.load(), &id, &app.env.home)).await
 }
 
+/// The site of the maker, or the source of OffSync, in the browser of the user.
+#[tauri::command]
+pub async fn open_about(app: State<'_, Shared>, page: String) -> Result<(), String> {
+    let page = match page.as_str() {
+        "maker" => "https://megavibe.nl/",
+        "source" => "https://github.com/rvartanov/OffSync",
+        _ => return Err("error.generic".into()),
+    };
+    background(&app, move |app| offsync_core::podcast::open(page).map_err(|m| m.text(&app.lang())))
+        .await?
+}
+
 /// The page of an episode, with its show notes, in the browser of the user.
 #[tauri::command]
 pub async fn open_episode(app: State<'_, Shared>, id: String, name: String) -> Result<(), String> {

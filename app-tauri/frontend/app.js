@@ -823,6 +823,8 @@ function sayBackground() {
 async function renderVersions() {
   const list = await ask('versions') || [];
   $('versions').replaceChildren(...list.map((v) => el('li', { textContent: `${v.name} ${v.version}` })));
+  const own = list.find((v) => v.name === 'OffSync');
+  if (own) $('to-source').textContent = `OffSync ${own.version}`;
 }
 
 const freshText = ({ offsync, downloader }) => [offsync && t('update.there', { version: offsync }),
@@ -913,6 +915,8 @@ $('startup').onchange = async () => {
 $('background-close').onclick = () => invoke('close_window');
 $('background-quit').onclick = () => invoke('quit');
 $('quit').onclick = () => invoke('quit');
+$('to-maker').onclick = () => ask('open_about', { page: 'maker' });
+$('to-source').onclick = () => ask('open_about', { page: 'source' });
 $('rule-new').onclick = () => openRule(null, false);
 $('podcast-new').onclick = () => openRule(null, true);
 $('podcast-go').onclick = findPodcasts;

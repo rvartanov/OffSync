@@ -596,6 +596,7 @@ fn main() {
             commands::repair_rule,
             commands::retry_songs,
             commands::rule_songs,
+            commands::open_about,
             commands::open_episode,
             commands::start,
             commands::stop,

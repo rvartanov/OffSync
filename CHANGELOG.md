@@ -10,6 +10,7 @@
 - Music and podcasts go along in one sync. When you connect a device, OffSync first looks for what is new, and it ejects a
   player only when that is on it too.
 - A device can have a name of your own.
+- The bottom of the window shows the version, with links to the source of OffSync and to MegaVibe.
 - A sign-in window that was slow to answer once was no longer followed: you were signed in at Apple Music or YouTube, and
   OffSync did not notice it. It keeps looking now.
 - The frequently asked questions explain why you would sign in to Apple Music.

@@ -107,6 +107,7 @@ function core() {
       if (text.startsWith('bad')) throw 'Op dit adres staat geen volledige podcastfeed.';
       return w.podcasts || [];
     },
+    open_about: () => null,
     open_episode: () => null,
     rule_songs: () => w.list || [],
     versions: () => [{ name: 'OffSync', version: '0.0.1' }],
@@ -234,6 +235,18 @@ test('the episodes of a podcast are listed as songs are, with a link to the show
   await page.locator('#rules .songs li').first().waitFor();
   assert.equal(await page.locator('#rules .link').count(), 0);
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the foot of the page leads to the maker and to the source', async () => {
+  const page = await open();
+  const foot = page.locator('footer');
+  await foot.getByRole('button', { name: 'MegaVibe' }).click();
+  await foot.getByRole('button', { name: 'OffSync 0.0.1' }).click();
+  const asked = await page.evaluate(() => window.calls.filter((c) => c[0] === 'open_about').map((c) => c[1].page));
+  assert.deepEqual(asked, ['maker', 'source']);
+  assert.equal((await foot.textContent()).trim(), 'OffSync 0.0.1 by MegaVibe');
+  if (process.env.SHOT_POD) await foot.screenshot({ path: `${process.env.SHOT_POD}-foot.png` });
   await page.close();
 });
 

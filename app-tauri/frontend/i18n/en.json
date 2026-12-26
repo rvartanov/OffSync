@@ -77,7 +77,6 @@
   "update.unknown": "Whether there is a new version of OffSync cannot be checked now.",
   "update.downloader": "Downloader: version {version}.",
   "update.downloader_failed": "The downloader could not be updated.",
-  "app.umbrella": "OffSync by MegaVibe · Part of MegaVibe",
   "app.ready": "Ready",
   "nav.look": "needs your attention",
   "nav.label": "Sections",
