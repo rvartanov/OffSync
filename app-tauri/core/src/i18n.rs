@@ -82,6 +82,16 @@ mod tests {
     }
 
     #[test]
+    fn a_key_stands_in_a_catalogue_once() {
+        for text in [NL, EN] {
+            let mut seen = std::collections::HashSet::new();
+            for key in text.lines().filter_map(|l| l.trim().strip_prefix('"')?.split('"').next()) {
+                assert!(seen.insert(key), "{key} is there twice, so one of the two texts is lost");
+            }
+        }
+    }
+
+    #[test]
     fn every_key_the_core_uses_exists() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for dir in [src.join("src"), src.join("../src-tauri/src")] {

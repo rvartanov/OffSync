@@ -58,3 +58,4 @@ details > summary { cursor: pointer; padding-block: var(--space-2, .5rem); }
 .songs .ds-i { width: 16px; height: 16px; margin-top: 1px; }
 .queue { max-height: 40vh; overflow: auto; font-size: var(--type-small); }
 .queue li { padding-block: var(--space-1); }
+#apple-card { margin-bottom: var(--space-3); }

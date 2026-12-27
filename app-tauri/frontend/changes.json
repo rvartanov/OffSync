@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.0.0-beta.3",
+    "date": "27-12-2026",
+    "nl": [
+      "Bij de veelgestelde vragen lees je welke apparaten werken, en hoe je muziek meeneemt bij het zwemmen.",
+      "De uitleg op internet is vernieuwd, met afbeeldingen van de app.",
+      "Werkt een regel niet, dan staat in het logboek weer welke het is."
+    ],
+    "en": [
+      "The frequently asked questions say which devices work, and how to take music along while swimming.",
+      "The explanation on the web is new, with pictures of the app.",
+      "When a rule does not work, the log says which one again."
+    ]
+  },
+  {
     "version": "1.0.0-beta.2",
     "date": "26-12-2026",
     "nl": [

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.0-beta.3 (27-12-2026)
+
+- The README and a new guide, in English and Dutch, say which devices work (Shokz and other USB players, also for swimming, and watches over
+  MTP) and which do not, with pictures of the app.
+- The frequently asked questions say which devices work, and how to take music along while swimming.
+- Two messages were lost behind another text with the same key: the log names the rule that does not work now, and SongShift says why it waits.
+
 ## 1.0.0-beta.2 (26-12-2026)
 
 - A song goes to a connected device as soon as it is downloaded, instead of after the whole download. Of a podcast the episodes go there
