@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.0.1",
+    "date": "27-12-2026",
+    "nl": [
+      "Speelt je apparaat geen M4A af? Kies bij Instellingen, Apparaten de bestandssoort MP3. OffSync maakt dan bij het kopiëren mp3 van je nummers.",
+      "Dit is de eerste versie zonder \"beta\"."
+    ],
+    "en": [
+      "Does your device not play M4A? Choose the file type MP3 in Settings, Devices. OffSync then makes MP3 files of your songs while it copies.",
+      "This is the first version without \"beta\"."
+    ]
+  },
+  {
     "version": "1.0.0-beta.3",
     "date": "27-12-2026",
     "nl": [

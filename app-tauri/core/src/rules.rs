@@ -103,7 +103,7 @@ impl Rules<'_> {
         rule: &Rule,
         counts: &HashMap<String, u32>,
     ) -> u64 {
-        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let plays = device.plays();
         let (files, missing) = self.songs(cfg, rule, counts);
         if rule.is_folder() {
             return local::estimate(&files, device.bitrate, plays);

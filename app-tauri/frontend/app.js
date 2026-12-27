@@ -399,7 +399,7 @@ function ruleCard(rule) {
   };
   const paired = rule.parts.map((p) => deviceOf(p.device)).filter(Boolean);
   const facts = [isPodcast(rule) ? keeps(rule.keep) : '', isFolder(rule) ? t('rule.source_is', { path: rule.source_dir }) : on('', t('room.place')),
-    ...paired.map((d) => [on(keyOf(d), nameOf(d)), t('rate.kbps', { rate: d.bitrate })].filter(Boolean).join(', '))].filter(Boolean).join(' · ');
+    ...paired.map((d) => [on(keyOf(d), nameOf(d)), d.mp3 ? 'MP3' : '', t('rate.kbps', { rate: d.bitrate })].filter(Boolean).join(', '))].filter(Boolean).join(' · ');
   const places = rule.parts.filter((p) => p.device);
   const name = `${rule.name} → ${(places.length ? places : rule.parts).map((p) => placeName(p.device)).join(', ')}`;
   const wrong = whyBroken(rule);
@@ -738,19 +738,32 @@ const changeDevice = (key, change) => save((c) => {
   if (d) change(d);
 });
 
-let rating = null; // { key, rate, select }
-function openRate(key, select) {
-  const rate = Number(select.value);
-  rating = { key, rate, select };
-  $('rate-title').textContent = t('rate.title', { device: nameOf(deviceOf(key)), rate });
+let rating = null; // { key, change, back }
+/** Another bitrate or kind of file: first ask what happens to the music that is there. */
+function askConvert(key, title, change, back) {
+  rating = { key, change, back };
+  $('rate-title').textContent = title;
   const next = structuredClone(cfg);
-  next.devices.find((d) => keyOf(d) === key).bitrate = rate;
+  change(next.devices.find((d) => keyOf(d) === key));
   showRoom($('rate-room'), next, [key]);
   $('rate').showModal();
 }
+function openRate(key, select) {
+  const rate = Number(select.value);
+  $('rate-text').textContent = t('rate.text');
+  $('rate-new').hidden = false;
+  askConvert(key, t('rate.title', { device: nameOf(deviceOf(key)), rate }), (d) => { d.bitrate = rate; }, (d) => { select.value = inRates(d.bitrate); });
+}
+/** Music of both kinds on one device is of no use: a player that needs MP3 plays nothing else. */
+function openKind(key, select) {
+  const mp3 = select.value === 'mp3';
+  $('rate-text').textContent = t('kind.text');
+  $('rate-new').hidden = true;
+  askConvert(key, t(mp3 ? 'kind.to_mp3' : 'kind.to_m4a', { device: nameOf(deviceOf(key)) }), (d) => { d.mp3 = mp3; }, (d) => { select.value = d.mp3 ? 'mp3' : 'm4a'; });
+}
 async function setRate(onlyNew) {
-  const { key, rate } = rating;
-  await changeDevice(key, (d) => { d.bitrate = rate; d.only_new = onlyNew; });
+  const { key, change } = rating;
+  await changeDevice(key, (d) => { change(d); d.only_new = onlyNew; });
   $('rate').close();
 }
 function deviceCard(dev, on) {
@@ -764,10 +777,13 @@ function deviceCard(dev, on) {
     return el('label', { className: 'ds-check' }, input, el('span', { textContent: t(label) }));
   };
   const rate = el('select', { className: 'ds-select' }, ...RATES.map((r) => el('option', {
-    value: String(r), textContent: t(r === 320 ? 'rate.original' : 'rate.kbps', { rate: r }),
+    value: String(r), textContent: t(r !== 320 ? 'rate.kbps' : dev.mp3 ? 'rate.best' : 'rate.original', { rate: r }),
   })));
   rate.value = inRates(dev.bitrate);
   rate.onchange = () => openRate(key, rate);
+  const kind = el('select', { className: 'ds-select' }, ...['m4a', 'mp3'].map((k) => el('option', { value: k, textContent: t(`kind.${k}`) })));
+  kind.value = dev.mp3 ? 'mp3' : 'm4a';
+  kind.onchange = () => openKind(key, kind);
   const switches = [check('enabled', 'dev.use'), check('auto_sync', 'dev.auto_sync')];
   if (dev.kind !== 'mtp') switches.push(check('auto_eject', 'dev.auto_eject'));
   const end = [];
@@ -807,6 +823,7 @@ function deviceCard(dev, on) {
     ...(leaving(dev) ? [] : [stands]),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('dev.alias') }), alias),
     el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('rules.bitrate') }), rate),
+    el('label', { className: 'ds-field short' }, el('span', { className: 'ds-label', textContent: t('kind.label') }), kind),
     ...switches, roomHere, doing, bar, ...end);
 }
 /** A watch is not ejected, only let go. */
@@ -1072,7 +1089,7 @@ $('rate-cancel').onclick = () => $('rate').close();
 // Also after Escape: the choice goes back to what is saved.
 $('rate').onclose = () => {
   const dev = deviceOf(rating.key);
-  if (dev) rating.select.value = inRates(dev.bitrate);
+  if (dev) rating.back(dev);
 };
 /** Take over a sign-in from Chrome. When macOS does not allow it, say where the user can. */
 const fromChrome = (node, command) => busy(node, '', async () => {

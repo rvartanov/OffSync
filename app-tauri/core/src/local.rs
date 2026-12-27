@@ -92,6 +92,7 @@ pub fn estimate(files: &[PathBuf], bitrate: u32, plays: &[&str]) -> u64 {
         kind if plays.contains(&kind) => None,
         "wav" => Some(1411),
         "flac" => Some(900),
+        "m4a" | "aac" => Some(160),
         _ => None,
     };
     let one = |f: &PathBuf| match kbps(f) {

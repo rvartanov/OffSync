@@ -86,6 +86,17 @@ fn a_song_gets_its_details_and_cover_and_keeps_them_when_converted() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     let wanted = prepare(&env, &Rates::default(), std::slice::from_ref(&song), 96, &mtp::PLAYS);
     has_all(&says(&make(&env, &wanted[0], &|| false).unwrap().path));
+    // As MP3 too, for a player that plays nothing else.
+    let wanted = prepare(&env, &Rates::default(), std::slice::from_ref(&song), 320, &["mp3"]);
+    assert_eq!(wanted[0].name, "100% ’Song’.mp3");
+    let ready = make(&env, &wanted[0], &|| false).unwrap();
+    let said = says(&ready.path);
+    has_all(&said);
+    assert!(said.contains("Audio: mp3") && said.contains(&format!("{} kb/s", wanted[0].bitrate)));
+    let start = std::fs::read(&ready.path).unwrap();
+    assert_eq!(&start[..4], b"ID3\x03");
+    let size = start.len() as f64 / wanted[0].estimate as f64;
+    assert!((0.7..1.3).contains(&size), "{size}");
     // A picture that is none: the song stays as it was.
     let before = std::fs::read(&song).unwrap();
     assert!(!write(&env, at, &about, Some(b"nonsense"), &mut |_| true, &|| false));

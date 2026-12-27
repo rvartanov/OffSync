@@ -16,7 +16,7 @@ Everything that OffSync does, in detail. For the first steps, see the [README](.
 ## Devices
 
 OffSync only writes to a paired device, recognised by its own number (Settings, Devices). On a Mac, only external and removable
-disks count, never a volume of macOS itself. Each device has its own bitrate, and
+disks count, never a volume of macOS itself. Each device has its own bitrate and file type, and
 switches for "Sync when connected" and, for a player, "Eject after the sync".
 
 ### Shokz and other players with a USB disk
@@ -30,8 +30,12 @@ switches for "Sync when connected" and, for a player, "Eject after the sync".
 - For swimming, use MP3 mode: Bluetooth hardly works under water.
 - Songs go there as M4A (AAC). OffSync can also copy MP3, AAC, FLAC and WAV files from a folder of your own; it makes other kinds into M4A first. With a
   bitrate below "as downloaded" it also makes larger files into M4A.
-- Files on a player that plays only MP3: a folder of your own with MP3 files and podcasts in MP3 can go there, with the bitrate on "320 kbps (as
-  downloaded)". Playlists cannot, because those are M4A.
+- Does your player not play M4A? Choose the file type "MP3" at the device in Settings, Devices. OffSync then makes an MP3 of every song while it
+  copies; files that are MP3 already go there as they are. Your downloads stay M4A.
+- MP3 needs a higher bitrate than M4A to sound the same. With the bitrate on 320, a normal download becomes an MP3 of 192 kbps, one of high
+  quality 256 kbps, and speech 128 kbps. So MP3 takes more room, and the first sync takes longer.
+- When you change the file type, the next sync replaces the music that OffSync put on the device, song by song. A song that cannot be made
+  stays as it was. Your own files stay too.
 
 ### Garmin and other watches over MTP
 

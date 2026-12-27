@@ -45,7 +45,18 @@ impl Rates {
     }
 }
 
-/// How each file goes to the player. `plays`: the kinds of file it plays as they are.
+/// The bitrate for an MP3 of a file with this one. MP3 needs more than the other kinds to sound the
+/// same, and a file of speech does not have to become three times as large.
+fn as_mp3(rate: Option<u32>) -> u32 {
+    match rate {
+        Some(1..=96) => 128,
+        Some(193..) => 256,
+        _ => 192,
+    }
+}
+
+/// How each file goes to the player. `plays`: the kinds of file it plays as they are; the others
+/// become M4A, or MP3 when it does not play that.
 /// Files that cannot be made playable are left out.
 pub fn prepare(
     env: &Env,
@@ -54,6 +65,7 @@ pub fn prepare(
     target: u32,
     plays: &[&str],
 ) -> Vec<Wanted> {
+    let kind = if plays.contains(&"m4a") { "m4a" } else { "mp3" };
     let can_convert = env.tool("ffmpeg").is_some();
     let mut covered = HashMap::new();
     files
@@ -83,9 +95,10 @@ pub fn prepare(
                 return Some(wanted);
             }
             // Above 192 a file in another format gains size, not quality.
-            wanted.bitrate = if playable { target } else { target.min(192) };
+            let most = if kind == "mp3" { as_mp3(rate) } else { 192 };
+            wanted.bitrate = if playable { target } else { target.min(most) };
             wanted.name =
-                Path::new(&wanted.name).with_extension("m4a").to_string_lossy().into_owned();
+                Path::new(&wanted.name).with_extension(kind).to_string_lossy().into_owned();
             if let Some(r) = rate.filter(|r| *r > 0) {
                 wanted.estimate = size * u64::from(wanted.bitrate) / u64::from(r);
             }
@@ -129,8 +142,14 @@ pub fn make(env: &Env, wanted: &Wanted, cancelled: &dyn Fn() -> bool) -> Option<
     let cover = ["-map", "0:a:0", "-map", "0:disp:attached_pic?", "-c:v", "copy"];
     for pictures in [&cover[..], &["-vn"]] {
         let start = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", &from];
-        let end = ["-map_metadata", "0", "-c:a", "aac", "-b:a", &rate, "-f", "ipod", &to];
-        let args = [&start[..], pictures, &end].concat();
+        // The older kind of ID3 tags: also simple players read those.
+        let kind: &[&str] = if extension(&wanted.name) == "mp3" {
+            &["-c:a", "libmp3lame", "-id3v2_version", "3", "-f", "mp3"]
+        } else {
+            &["-c:a", "aac", "-f", "ipod"]
+        };
+        let end = ["-map_metadata", "0", "-b:a", &rate, &to];
+        let args = [&start[..], pictures, kind, &end].concat();
         let r = run_until(&ffmpeg, &args, Duration::from_secs(900), cancelled);
         let made = fs::metadata(&ready.path).map(|m| m.len()).unwrap_or(0);
         if r.ok && made > 0 {
@@ -191,6 +210,26 @@ mod tests {
         );
         assert_eq!(at(ORIGINAL)[0].1, 0);
         assert_eq!(at(ORIGINAL)[2].0, "other.m4a");
+    }
+
+    #[test]
+    fn a_player_of_only_mp3_gets_mp3() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let files = ["high.m4a", "low.opus", "low.mp3"].map(|n| dir.path().join(n));
+        files.iter().for_each(|f| fs::write(f, vec![0; 1000]).unwrap());
+        let player = crate::config::Device { mp3: true, ..Default::default() };
+        let at = |target| {
+            prepare(&env, &Rates::default(), &files, target, player.plays())
+                .into_iter()
+                .map(|w| (w.name, w.bitrate))
+                .collect::<Vec<_>>()
+        };
+        let all =
+            |high, low| [("high.mp3".into(), high), ("low.mp3".into(), low), ("low.mp3".into(), 0)];
+        assert_eq!(at(ORIGINAL), all(256, 192));
+        assert_eq!(at(128), all(128, 128));
+        assert_eq!((as_mp3(Some(64)), as_mp3(None)), (128, 192));
     }
 
     #[test]

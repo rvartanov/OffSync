@@ -17,7 +17,7 @@ such as "this playlist goes to my headphones". After that OffSync keeps the devi
 
 OffSync is a desktop app for macOS and Linux, part of MegaVibe, and not affiliated with YouTube, Google, Apple, Shokz or Garmin.
 
-**Status:** beta. It is used with a Shokz OpenSwim Pro and a Garmin watch, but expect rough edges.
+**Status:** in use with a Shokz OpenSwim Pro and a Garmin watch, other devices were not tried yet.
 
 **Your own responsibility.** OffSync is meant for music that you may keep a copy of, for yourself. The
 [terms of YouTube](https://www.youtube.com/t/terms) allow downloading only where YouTube or the holder of the
@@ -46,16 +46,16 @@ A device needs a memory of its own for music, and has to connect to the computer
 **Swimming.** Bluetooth hardly works under water, so your phone cannot help you there. Headphones such as the Shokz OpenSwim play from
 their own memory, and OffSync fills that. On an OpenSwim Pro, choose MP3 mode before you start.
 
-**Check the kind of file.** OffSync writes songs as M4A (AAC). Not every MP3 player plays that kind, so look in its manual first.
+**M4A or MP3.** OffSync writes songs as M4A (AAC). Not every player plays that kind. Then choose the file type MP3 at the device, and OffSync makes MP3 files while it copies.
 
 | Device | Does it fit? |
 |---|---|
 | Shokz OpenSwim Pro | Yes, in use with OffSync. Shokz [lists M4A](https://shokz.com/pages/openswimpro-support). |
-| Shokz OpenSwim (the first one) | Not tried. It connects as a disk; Shokz [lists AAC](https://uk.shokz.com/pages/openswim-faq) but does not name M4A, so try one song first. |
+| Shokz OpenSwim (the first one) | Not tried. It connects as a disk; Shokz [lists AAC](https://uk.shokz.com/pages/openswim-faq) but does not name M4A. When it does not play a song, choose MP3 at the device. |
 | Garmin watch with music | Yes, in use with OffSync. Set its USB mode to MTP. |
-| Other MP3 players and headphones with a USB disk | Yes, when they play M4A. Not tried one by one. |
-| Other watches with offline music | Not tried. It can work when the watch connects as a disk, or over MTP with a folder "Music", and plays M4A. [Suunto](https://www.suunto.com/Support/Product-support/suunto_run/suunto_run/widgets/media-player/) lists AAC but does not name M4A. |
-| Players that play only MP3, such as watches of [COROS](https://support.coros.com/hc/en-us/articles/4406180772244-Playing-Music-from-Your-COROS-Watch) and some of [Amazfit](https://support.amazfit.com/us/amazfit_stratos/docs/EFfodXOgAodQC9xfqQ4cTAGFnOb) | Not for playlists: OffSync does not make MP3 files. |
+| Other MP3 players and headphones with a USB disk | Yes, with M4A or MP3. Not tried one by one. |
+| Other watches with offline music | Not tried. It can work when the watch connects as a disk, or over MTP with a folder "Music". [Suunto](https://www.suunto.com/Support/Product-support/suunto_run/suunto_run/widgets/media-player/) lists AAC but does not name M4A. |
+| Players that play only MP3, such as watches of [COROS](https://support.coros.com/hc/en-us/articles/4406180772244-Playing-Music-from-Your-COROS-Watch) and some of [Amazfit](https://support.amazfit.com/us/amazfit_stratos/docs/EFfodXOgAodQC9xfqQ4cTAGFnOb) | Not tried. Choose the file type MP3 at the device. The watch or player has to connect as a disk, or over MTP with a folder "Music". |
 | Headphones with only Bluetooth, such as Shokz OpenRun | No. They have no memory for music. |
 
 [More about devices](docs/guide.md#devices)

@@ -379,7 +379,7 @@ impl Sync<'_> {
         }
         let files = came.iter().filter(|(id, file)| *id == rule.id && file.parent() == Some(&dir));
         let files: Vec<PathBuf> = files.map(|(_, file)| file.clone()).collect();
-        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let plays = device.plays();
         let wanted = prepare(self.env, self.rates, &files, device.bitrate, plays);
         if wanted.is_empty() {
             return;
@@ -513,7 +513,7 @@ impl Sync<'_> {
         running.progress(
             Msg::new("sync.reading").with("name", &name).with("id", &lead.id).with("device", &key),
         );
-        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let plays = device.plays();
         let owner = self.known.owner();
         let filled = self.known.filled(&key, &shown);
         // As with a playlist: a folder that is new here is looked at first.
@@ -857,7 +857,7 @@ impl Sync<'_> {
             device_folder(device, r)
                 .is_some_and(|f| same_name_key(&f.to_string_lossy()) == same_name_key(&shown))
         });
-        let plays: &[&str] = if device.kind == "mtp" { &mtp::PLAYS } else { &usb::PLAYS };
+        let plays = device.plays();
         // Looking at the bitrate of thousands of songs takes minutes, so it can be stopped.
         let mut wanted: Vec<Wanted> = vec![];
         for some in music.files.chunks(20) {
@@ -1270,6 +1270,9 @@ mod tests {
         assert_eq!(stand(&cfg), Stand::Behind);
         cfg.devices[0].bitrate -= 64;
         assert_eq!(stand(&cfg), Stand::Done);
+        cfg.devices[0].mp3 = true;
+        assert_eq!(stand(&cfg), Stand::Behind);
+        cfg.devices[0].mp3 = false;
         w.state.set_broken("PL-Calm", "", Some(Msg::new("yt.offline")));
         assert_eq!(stand(&cfg), Stand::Problem);
         w.state.set_broken("PL-Calm", "", None);
@@ -1557,6 +1560,44 @@ mod tests {
         assert!(!asked.exists());
         w.sync().targets(&cfg, How::All, false);
         assert!(asked.exists());
+    }
+
+    #[test]
+    fn a_player_that_is_set_to_mp3_gets_its_songs_again_and_only_ours_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut w = World::new();
+        w.env.bins = vec![w.dir.path().join("bin")];
+        w.sign_in();
+        w.downloads("Calm", &["One"]);
+        let program = w.env.bins[0].join("ffmpeg");
+        fs::create_dir_all(&w.env.bins[0]).unwrap();
+        let script = "#!/bin/sh\nfor last; do :; done\ncase \"$*\" in\n\
+            *libmp3lame*) printf as-mp3 > \"$last\" ;;\n\
+            *) echo 'bitrate: 129 kb/s' >&2; exit 1 ;;\nesac\n";
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = config(vec![rule("Calm", "Calm")]);
+        w.store.save(&cfg).unwrap();
+        w.to(&cfg, vec![songs(&["One"])]);
+        assert_eq!(w.on_disk("Calm"), ["Band - One.m4a"]);
+        fs::write(w.dir.path().join("disk/Calm/mine.m4a"), "mine").unwrap();
+        for (mp3, name) in
+            [(true, "Band - One.mp3"), (true, "Band - One.mp3"), (false, "Band - One.m4a")]
+        {
+            cfg.devices[0].mp3 = mp3;
+            w.to(&cfg, vec![songs(&["One"])]);
+            assert_eq!(w.on_disk("Calm"), [name, "mine.m4a"]);
+        }
+        // A song that cannot be made now stays as it is on the player, also the next time.
+        fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+        cfg.devices[0].mp3 = true;
+        for _ in 0..2 {
+            w.to(&cfg, vec![songs(&["One"])]);
+            assert_eq!(w.on_disk("Calm"), ["Band - One.m4a", "mine.m4a"]);
+        }
+        assert!(w.state.keys().contains(&"sync.failed"));
+        // The download never changes.
+        assert!(w.dir.path().join("Music/OffSync/Calm/Band - One.m4a").exists());
     }
 
     #[test]

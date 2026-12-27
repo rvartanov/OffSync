@@ -88,6 +88,8 @@ pub struct Device {
     pub serial: String,
     pub enabled: bool,
     pub bitrate: u32,
+    /// For a player that plays nothing else: every file goes there as MP3.
+    pub mp3: bool,
     /// After a change of the bitrate: leave what is on the device as it is.
     pub only_new: bool,
     /// Sync when it is connected.
@@ -105,6 +107,7 @@ impl Default for Device {
             serial: String::new(),
             enabled: true,
             bitrate: ORIGINAL,
+            mp3: false,
             only_new: false,
             auto_sync: false,
             auto_eject: false,
@@ -113,6 +116,17 @@ impl Default for Device {
 }
 
 impl Device {
+    /// The kinds of file that go to this device as they are.
+    pub fn plays(&self) -> &'static [&'static str] {
+        if self.mp3 {
+            &["mp3"]
+        } else if self.kind == "mtp" {
+            &crate::mtp::PLAYS
+        } else {
+            &crate::usb::PLAYS
+        }
+    }
+
     /// The name for the user.
     pub fn shown(&self) -> &str {
         if self.alias.is_empty() {

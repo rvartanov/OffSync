@@ -17,7 +17,7 @@ Alles wat OffSync doet, uitgebreid. De eerste stappen staan in de [README](../RE
 
 OffSync schrijft alleen naar een gekoppeld apparaat, herkend aan zijn eigen nummer (Instellingen, Apparaten). Op een Mac tellen alleen
 externe en verwisselbare schijven mee, nooit een volume van macOS zelf. Elk apparaat heeft een
-eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync uitwerpen".
+eigen bitrate en bestandssoort, en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "Na de sync uitwerpen".
 
 ### Shokz en andere spelers met een USB-schijf
 
@@ -30,8 +30,12 @@ eigen bitrate en schakelaars voor "Syncen bij aansluiten" en, bij een speler, "N
 - Gebruik bij het zwemmen de mp3-stand: bluetooth werkt onder water nauwelijks.
 - Nummers gaan erop als M4A (AAC). Uit een eigen map kan OffSync ook mp3, AAC, FLAC en WAV kopiëren; andere soorten zet het eerst om naar M4A. Met een
   bitrate lager dan "zoals gedownload" zet het ook grotere bestanden om naar M4A.
-- Speelt je speler alleen mp3 af, dan kunnen een eigen map met mp3-bestanden en podcasts in mp3 er wel op, met de bitrate op "320 kbps (zoals
-  gedownload)". Playlists niet, want die zijn M4A.
+- Speelt je speler geen M4A af? Kies dan bij Instellingen, Apparaten de bestandssoort "MP3". OffSync maakt dan bij het kopiëren van elk nummer een
+  mp3; bestanden die al mp3 zijn, gaan erop zoals ze zijn. Je downloads blijven M4A.
+- Mp3 heeft een hogere bitrate nodig dan M4A om even goed te klinken. Met de bitrate op 320 wordt een gewone download een mp3 van 192 kbps, een
+  download van hoge kwaliteit 256 kbps en spraak 128 kbps. Mp3 neemt dus meer ruimte in en de eerste sync duurt langer.
+- Verander je de bestandssoort, dan vervangt de volgende sync de muziek die OffSync op het apparaat zette, nummer voor nummer. Lukt het
+  omzetten van een nummer niet, dan blijft het oude staan. Je eigen bestanden blijven ook staan.
 
 ### Garmin en andere horloges via MTP
 
