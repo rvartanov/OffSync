@@ -16,7 +16,7 @@ everybody can read every file, commit, issue and pull request.
   in the app too (`faq.*` in `app-tauri/frontend/i18n/`, Dutch and English): correct an answer that is no longer
   true, and add a question when the change raises one.
 - Tests first for new behaviour, with made-up data only.
-- Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on; `v1.0.0-beta.1` follows `v0.1.0-beta.13`. Existing tags are never rewritten.
+- Versions follow the shared standard: `v0.0.1-alpha.1` first, then `v0.1.0-beta.1`, `v0.1.0-beta.2` and so on; `v1.0.0-beta.1` follows `v0.1.0-beta.13`, and `v1.0.1`, no longer a beta, follows `v1.0.0-beta.3`. Existing tags are never rewritten.
 
 ## Privacy, names and secrets
 

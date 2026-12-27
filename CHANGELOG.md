@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.0.1 (27-12-2026)
+
+- The first version that is not a beta.
+- Each device has a file type: M4A as before, or MP3 for a player or watch that does not play M4A. OffSync makes the MP3 files while it copies,
+  with title and cover; the downloads stay as they are. A change replaces what OffSync put on the device, with the next sync.
+
 ## 1.0.0-beta.3 (27-12-2026)
 
 - The README and a new guide, in English and Dutch, say which devices work (Shokz and other USB players, also for swimming, and watches over

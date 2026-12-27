@@ -17,7 +17,7 @@ zoals "deze playlist gaat naar mijn koptelefoon". Daarna werkt OffSync het appar
 
 OffSync is een app voor macOS en Linux, onderdeel van MegaVibe, en niet verbonden aan YouTube, Google, Apple, Shokz of Garmin.
 
-**Stand:** beta. Het wordt gebruikt met een Shokz OpenSwim Pro en een Garmin-horloge, maar er kunnen nog oneffenheden in zitten.
+**Stand:** in gebruik met een Shokz OpenSwim Pro en een Garmin-horloge, andere apparaten zijn nog niet geprobeerd.
 
 **Eigen verantwoordelijkheid.** OffSync is bedoeld voor muziek waarvan je voor jezelf een kopie mag
 bewaren. Volgens de [voorwaarden van YouTube](https://www.youtube.com/t/terms) mag downloaden alleen als YouTube of
@@ -46,16 +46,16 @@ Een apparaat heeft een eigen geheugen voor muziek nodig, en sluit op een van dez
 **Zwemmen.** Bluetooth werkt onder water nauwelijks, dus aan je telefoon heb je daar niets. Een koptelefoon zoals de Shokz OpenSwim speelt uit zijn
 eigen geheugen, en dat vult OffSync. Zet een OpenSwim Pro op de mp3-stand voordat je begint.
 
-**Let op het soort bestand.** OffSync schrijft nummers weg als M4A (AAC). Niet elke mp3-speler kan dat afspelen, dus kijk eerst in de handleiding ervan.
+**M4A of mp3.** OffSync schrijft nummers weg als M4A (AAC). Niet elke speler kan dat afspelen. Kies dan bij het apparaat de bestandssoort MP3; OffSync maakt er bij het kopiëren mp3 van.
 
 | Apparaat | Past het? |
 |---|---|
 | Shokz OpenSwim Pro | Ja, in gebruik met OffSync. Shokz [noemt M4A](https://shokz.com/pages/openswimpro-support). |
-| Shokz OpenSwim (de eerste) | Niet geprobeerd. Hij sluit aan als schijf; Shokz [noemt AAC](https://uk.shokz.com/pages/openswim-faq) maar niet M4A, dus probeer eerst één nummer. |
+| Shokz OpenSwim (de eerste) | Niet geprobeerd. Hij sluit aan als schijf; Shokz [noemt AAC](https://uk.shokz.com/pages/openswim-faq) maar niet M4A. Speelt hij een nummer niet af, kies dan MP3 bij het apparaat. |
 | Garmin-horloge met muziek | Ja, in gebruik met OffSync. Zet de USB-modus op MTP. |
-| Andere mp3-spelers en koptelefoons met een USB-schijf | Ja, als ze M4A afspelen. Niet stuk voor stuk geprobeerd. |
-| Andere horloges met offline muziek | Niet geprobeerd. Het kan werken als het horloge als schijf aansluit, of via MTP met een map "Music", en M4A afspeelt. [Suunto](https://www.suunto.com/Support/Product-support/suunto_run/suunto_run/widgets/media-player/) noemt AAC, maar niet M4A. |
-| Spelers die alleen mp3 afspelen, zoals horloges van [COROS](https://support.coros.com/hc/en-us/articles/4406180772244-Playing-Music-from-Your-COROS-Watch) en sommige van [Amazfit](https://support.amazfit.com/us/amazfit_stratos/docs/EFfodXOgAodQC9xfqQ4cTAGFnOb) | Niet voor playlists: OffSync maakt geen mp3-bestanden. |
+| Andere mp3-spelers en koptelefoons met een USB-schijf | Ja, met M4A of mp3. Niet stuk voor stuk geprobeerd. |
+| Andere horloges met offline muziek | Niet geprobeerd. Het kan werken als het horloge als schijf aansluit, of via MTP met een map "Music". [Suunto](https://www.suunto.com/Support/Product-support/suunto_run/suunto_run/widgets/media-player/) noemt AAC, maar niet M4A. |
+| Spelers die alleen mp3 afspelen, zoals horloges van [COROS](https://support.coros.com/hc/en-us/articles/4406180772244-Playing-Music-from-Your-COROS-Watch) en sommige van [Amazfit](https://support.amazfit.com/us/amazfit_stratos/docs/EFfodXOgAodQC9xfqQ4cTAGFnOb) | Niet geprobeerd. Kies de bestandssoort MP3 bij het apparaat. Het horloge of de speler moet aansluiten als schijf, of via MTP met een map "Music". |
 | Koptelefoons met alleen bluetooth, zoals de Shokz OpenRun | Nee. Die hebben geen geheugen voor muziek. |
 
 [Meer over apparaten](docs/guide.nl.md#apparaten)

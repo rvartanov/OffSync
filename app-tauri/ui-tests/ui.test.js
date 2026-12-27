@@ -594,6 +594,28 @@ test('another bitrate asks what to do with the music that is there', async () =>
   await page.close();
 });
 
+test('a device can get MP3 files, after a question', async () => {
+  const page = await open();
+  await go(page, 'devices');
+  const kind = page.getByLabel('Bestandssoort').first();
+  const dialog = page.getByRole('dialog', { name: 'PLAYER naar MP3' });
+  await kind.selectOption('mp3');
+  await dialog.getByText('Geschat:').waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Alleen nieuwe nummers' }).isVisible(), false);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelectorAll('#paired select')[1].value === 'm4a');
+  assert.ok(!await page.evaluate(() => window.cfg.devices[0].mp3));
+  await kind.selectOption('mp3');
+  await dialog.getByRole('button', { name: 'Alles omzetten' }).click();
+  await page.waitForFunction(() => window.cfg.devices[0].mp3 === true);
+  assert.equal(await page.evaluate(() => window.cfg.devices[0].bitrate), 192);
+  await page.waitForFunction(() => document.querySelector('#paired select').lastChild.textContent === '320 kbps (beste kwaliteit)');
+  // The other question still has all its answers.
+  await page.getByLabel('Bitrate').first().selectOption('128');
+  await page.getByRole('dialog', { name: 'PLAYER naar 128 kbps' }).getByRole('button', { name: 'Alleen nieuwe nummers' }).waitFor();
+  await page.close();
+});
+
 test('the bottom of the page shows only what is connected, the devices tab the rest too', async () => {
   const page = await open();
   for (const view of ['playlists', 'queue', 'services', 'settings', 'syncing', 'updates', 'faq', 'log']) {
