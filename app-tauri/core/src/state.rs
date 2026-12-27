@@ -67,6 +67,7 @@ pub const SHOWN: usize = 100;
 struct Synced {
     rules: Vec<Rule>,
     bitrate: u32,
+    mp3: bool,
     ok: bool,
 }
 
@@ -651,7 +652,7 @@ impl State {
         }
         if let Some(ok) = ok {
             let rules = rules_of(cfg, &key).cloned().collect();
-            s.synced.insert(key, Synced { rules, bitrate: device.bitrate, ok });
+            s.synced.insert(key, Synced { rules, bitrate: device.bitrate, mp3: device.mp3, ok });
         }
     }
 
@@ -740,7 +741,10 @@ impl State {
         };
         match s.synced.get(&key) {
             _ if rules.iter().any(broken) => Stand::Problem,
-            Some(was) if was.bitrate == device.bitrate && was.rules.iter().eq(rules) => {
+            Some(was)
+                if (was.bitrate, was.mp3) == (device.bitrate, device.mp3)
+                    && was.rules.iter().eq(rules) =>
+            {
                 if was.ok {
                     Stand::Done
                 } else {

@@ -34,7 +34,8 @@ switches for "Sync when connected" and, for a player, "Eject after the sync".
   copies; files that are MP3 already go there as they are. Your downloads stay M4A.
 - MP3 needs a higher bitrate than M4A to sound the same. With the bitrate on 320, a normal download becomes an MP3 of 192 kbps, one of high
   quality 256 kbps, and speech 128 kbps. So MP3 takes more room, and the first sync takes longer.
-- When you change the file type, the next sync replaces the music that OffSync put on the device. Your own files stay.
+- When you change the file type, the next sync replaces the music that OffSync put on the device, song by song. A song that cannot be made
+  stays as it was. Your own files stay too.
 
 ### Garmin and other watches over MTP
 

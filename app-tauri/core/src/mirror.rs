@@ -37,9 +37,16 @@ pub struct Plan {
     /// Names on the player, exactly as they are there.
     pub remove: Vec<String>,
     pub copy: Vec<Wanted>,
+    /// Name of a file to write, to those of the same song in another kind of file. They go only once
+    /// the new one is there, so a song that cannot be made now is not lost.
+    pub replaces: BTreeMap<String, Vec<String>>,
     /// Bytes to write, and bytes that become free first.
     pub writes: u64,
     pub frees: u64,
+    /// Of `frees`: from `remove`, so before anything is written.
+    pub removed: u64,
+    /// Free room needed on the way, besides what `remove` gives: a new file is there before the old goes.
+    pub peak: u64,
     pub same: usize,
     /// Of `same`: were there already, not put there by this install. They stay.
     pub found: usize,
@@ -91,7 +98,19 @@ pub fn plan(
         .filter(|(k, m)| m.size == 0 || there.get(k).is_none_or(|s| *s == m.size))
         .collect();
     let keep: HashSet<String> = keep.iter().map(|n| same_name_key(n)).collect();
+    // Without a size it was never finished, and it could be another file by now.
+    let mine = |name: &str| made.get(&same_name_key(name)).is_some_and(|m| m.size > 0);
+    let may_go = |name: &str| may.remove && mine(name) && !keep.contains(&same_stem_key(name));
+    let all: HashSet<String> = wanted.iter().map(|w| same_name_key(&w.name)).collect();
+    let mut older: HashMap<String, Vec<&(String, u64)>> = HashMap::new();
+    for file in present {
+        if is_audio_name(&file.0) && !all.contains(&same_name_key(&file.0)) && may_go(&file.0) {
+            older.entry(same_stem_key(&file.0)).or_default().push(file);
+        }
+    }
     let mut names = HashSet::new();
+    // For each file to write: what goes after it, and what goes together with it.
+    let mut goes: HashMap<String, (u64, u64)> = HashMap::new();
     // What becomes smaller goes first: it makes room for the rest.
     let (mut smaller, mut rest) = (vec![], vec![]);
     for w in wanted {
@@ -119,23 +138,37 @@ pub fn plan(
         }
         plan.writes += w.estimate;
         plan.largest = plan.largest.max(w.estimate);
-        plan.frees += size.unwrap_or(0);
-        if size.is_some_and(|s| s >= w.estimate) { &mut smaller } else { &mut rest }
-            .push(w.clone());
+        let old = older.remove(&same_stem_key(&w.name)).unwrap_or_default();
+        let after = old.iter().map(|f| f.1).sum::<u64>();
+        let frees = size.unwrap_or(0) + after;
+        goes.insert(w.name.clone(), (after, size.unwrap_or(0)));
+        plan.frees += frees;
+        if !old.is_empty() {
+            plan.replaces.insert(w.name.clone(), old.iter().map(|f| f.0.clone()).collect());
+        }
+        if frees > 0 && frees >= w.estimate { &mut smaller } else { &mut rest }.push(w.clone());
     }
     plan.copy = smaller;
     plan.copy.append(&mut rest);
+    let (mut written, mut gone) = (0, 0);
+    for w in &plan.copy {
+        let (after, with) = goes[&w.name];
+        written += w.estimate;
+        gone += with;
+        plan.peak = plan.peak.max(written.saturating_sub(gone));
+        gone += after;
+    }
     for (name, size) in present {
         let key = same_name_key(name);
         if names.contains(&key) || !is_audio_name(name) {
             continue;
         }
-        // Without a size it was never finished, and it could be another file by now.
-        if made.get(&key).is_none_or(|m| m.size == 0) {
+        if !mine(name) {
             plan.others += 1;
-        } else if may.remove && !keep.contains(&same_stem_key(name)) {
+        } else if may_go(name) && !plan.replaces.values().flatten().any(|n| n == name) {
             plan.remove.push(name.clone());
             plan.frees += size;
+            plan.removed += size;
         }
     }
     plan
@@ -148,7 +181,8 @@ pub fn shortage(plan: &Plan, free: u64) -> u64 {
         return 0;
     }
     // On a disk the old file goes only after the new one is there.
-    (plan.writes + SPARE.max(plan.largest)).saturating_sub(free + plan.frees)
+    let in_the_end = (plan.writes + SPARE.max(plan.largest)).saturating_sub(free + plan.frees);
+    in_the_end.max(plan.peak.saturating_sub(free + plan.removed))
 }
 
 #[cfg(test)]
@@ -171,6 +205,30 @@ mod tests {
 
     fn made(source: u64, bitrate: u32, size: u64) -> Made {
         Made { source, bitrate, size }
+    }
+
+    #[test]
+    fn the_same_song_as_another_kind_of_file_goes_only_after_the_new_one() {
+        let ours = Ours::from([("a.m4a".into(), made(1, 0, 4)), ("b.m4a".into(), made(1, 0, 4))]);
+        let there = on(&[("a.m4a", 4), ("b.m4a", 4), ("c.m4a", 4)]);
+        let w = [wanted("a.mp3", 5, 192), wanted("c.mp3", 5, 192)];
+        let p = plan(&w, &there, &ours, &[], ALL);
+        assert_eq!(p.replaces, BTreeMap::from([("a.mp3".into(), vec!["a.m4a".into()])]));
+        assert_eq!(
+            (p.remove, p.copy.len(), p.frees, p.others),
+            (vec!["b.m4a".to_string()], 2, 8, 1)
+        );
+        // Smaller in the end, but the first one has to fit next to the old one.
+        let mb = 1_000_000;
+        let ours = Ours::from([("a.mp3".into(), made(1, 192, 90 * mb))]);
+        let there = on(&[("a.mp3", 90 * mb)]);
+        let smaller = plan(&[wanted("a.m4a", 60 * mb, 0)], &there, &ours, &[], ALL);
+        assert_eq!((shortage(&smaller, 50 * mb), shortage(&smaller, 60 * mb)), (10 * mb, 0));
+        // Not certain what the playlist holds: nothing goes.
+        let ours = Ours::from([("a.m4a".into(), made(1, 0, 4))]);
+        let there = on(&[("a.m4a", 4)]);
+        let p = plan(&w, &there, &ours, &[], May { remove: false, convert: true });
+        assert!(p.replaces.is_empty() && p.remove.is_empty());
     }
 
     #[test]

@@ -34,7 +34,8 @@ eigen bitrate en bestandssoort, en schakelaars voor "Syncen bij aansluiten" en, 
   mp3; bestanden die al mp3 zijn, gaan erop zoals ze zijn. Je downloads blijven M4A.
 - Mp3 heeft een hogere bitrate nodig dan M4A om even goed te klinken. Met de bitrate op 320 wordt een gewone download een mp3 van 192 kbps, een
   download van hoge kwaliteit 256 kbps en spraak 128 kbps. Mp3 neemt dus meer ruimte in en de eerste sync duurt langer.
-- Verander je de bestandssoort, dan vervangt de volgende sync de muziek die OffSync op het apparaat zette. Je eigen bestanden blijven staan.
+- Verander je de bestandssoort, dan vervangt de volgende sync de muziek die OffSync op het apparaat zette, nummer voor nummer. Lukt het
+  omzetten van een nummer niet, dan blijft het oude staan. Je eigen bestanden blijven ook staan.
 
 ### Garmin en andere horloges via MTP
 

@@ -26,4 +26,5 @@ tauri = { version = "2", features = ["tray-icon"] }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+# Not through `keyring`: with encryption, that also locks packages that OffSync never uses.
+dbus-secret-service = { version = "4", default-features = false, features = ["crypto-rust"] }

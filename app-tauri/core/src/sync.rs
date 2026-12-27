@@ -1270,6 +1270,9 @@ mod tests {
         assert_eq!(stand(&cfg), Stand::Behind);
         cfg.devices[0].bitrate -= 64;
         assert_eq!(stand(&cfg), Stand::Done);
+        cfg.devices[0].mp3 = true;
+        assert_eq!(stand(&cfg), Stand::Behind);
+        cfg.devices[0].mp3 = false;
         w.state.set_broken("PL-Calm", "", Some(Msg::new("yt.offline")));
         assert_eq!(stand(&cfg), Stand::Problem);
         w.state.set_broken("PL-Calm", "", None);
@@ -1585,6 +1588,14 @@ mod tests {
             w.to(&cfg, vec![songs(&["One"])]);
             assert_eq!(w.on_disk("Calm"), [name, "mine.m4a"]);
         }
+        // A song that cannot be made now stays as it is on the player, also the next time.
+        fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+        cfg.devices[0].mp3 = true;
+        for _ in 0..2 {
+            w.to(&cfg, vec![songs(&["One"])]);
+            assert_eq!(w.on_disk("Calm"), ["Band - One.m4a", "mine.m4a"]);
+        }
+        assert!(w.state.keys().contains(&"sync.failed"));
         // The download never changes.
         assert!(w.dir.path().join("Music/OffSync/Calm/Band - One.m4a").exists());
     }

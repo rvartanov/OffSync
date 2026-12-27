@@ -397,6 +397,11 @@ pub fn mirror(job: &Job, watch: &Watch, folder: &str) -> bool {
                     w.name.clone(),
                     Made { source: w.source_size, bitrate: w.bitrate, size },
                 );
+                for old in plan.replaces.get(&w.name).into_iter().flatten() {
+                    if delete(old) {
+                        forget(&mut ours, old);
+                    }
+                }
                 // Each file takes long here, so the list is kept up to date.
                 let _ = save_list(&list, &ours);
             }
@@ -467,9 +472,14 @@ fn send_playlist(
         listed.retain(|n| there(n));
     } else {
         listed.extend(job.wanted.iter().map(|w| w.name.clone()));
-        // What stays although it is not on this computer now, can still be played.
+        // What stays although it is not on this computer now, or could not be made as another kind of
+        // file, can still be played.
+        let has =
+            |file: &str| sent.iter().any(|n| same_name(n, file)) || is_there(file) && mine(file);
+        let not_there = job.wanted.iter().filter(|w| !has(&w.name));
+        let stems = not_there.map(|w| crate::files::same_stem_key(&w.name));
         let keep: HashSet<String> =
-            job.keep.iter().map(|n| crate::files::same_name_key(n)).collect();
+            job.keep.iter().map(|n| crate::files::same_name_key(n)).chain(stems).collect();
         for (file, _) in present {
             if mine(file) && !wants(file) && keep.contains(&crate::files::same_stem_key(file)) {
                 listed.push(file.clone());
@@ -639,6 +649,16 @@ pub(crate) mod tests {
             filled: bool,
             early: bool,
         ) -> bool {
+            self.carry(names, folder, serial, filled, (early, !early))
+        }
+        fn carry(
+            &self,
+            names: &[&str],
+            folder: &str,
+            serial: &str,
+            filled: bool,
+            (early, remove): (bool, bool),
+        ) -> bool {
             let rip = self.dir.path().join("rip");
             let files: Vec<PathBuf> = names.iter().map(|n| rip.join(n)).collect();
             for f in &files {
@@ -655,7 +675,7 @@ pub(crate) mod tests {
                 name: folder,
                 wanted: &wanted,
                 keep: &[],
-                may: May { remove: !early, convert: true },
+                may: May { remove, convert: true },
                 looked: Default::default(),
                 filled,
                 early,
@@ -695,6 +715,30 @@ pub(crate) mod tests {
         let before = fs::read_to_string(w.dir.path().join("next")).unwrap();
         assert!(w.sync(&["a.m4a"], "Calm", "000EXAMPLE"));
         assert_eq!(fs::read_to_string(w.dir.path().join("next")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_song_as_another_kind_of_file_replaces_the_old_one_only_when_it_is_there() {
+        let w = FakeWatch::new();
+        w.put(50, 3, "mine.m4a", 7);
+        assert!(w.sync(&["a.m4a", "b.m4a"], "Calm", "000EXAMPLE"));
+        // The watch takes only the playlist.
+        let send = w.env.tool("mtp-sendfile").unwrap();
+        let works = fs::read_to_string(&send).unwrap();
+        let only_list = "#!/bin/sh\ncase $1 in *.m3u8) ;; *) exit 1;; esac\n";
+        fs::write(&send, works.replacen("#!/bin/sh\n", only_list, 1)).unwrap();
+        assert!(!w.sync(&["a.mp3", "b.mp3"], "Calm", "000EXAMPLE"));
+        assert_eq!(w.names(3), ["a.m4a", "b.m4a", "mine.m4a"]);
+        let list = || fs::read_to_string(w.env.data.join("watch/Calm.m3u8")).unwrap();
+        assert!(list().contains("Calm/a.m4a\n") && !list().contains("mine"));
+        fs::write(&send, works).unwrap();
+        // Not certain what the playlist holds: both stay, and the playlist has each song once.
+        assert!(w.carry(&["a.mp3"], "Calm", "000EXAMPLE", false, (false, false)));
+        assert_eq!(w.names(3), ["a.m4a", "a.mp3", "b.m4a", "mine.m4a"]);
+        assert_eq!(list().matches("Calm/a.").count(), 1);
+        assert!(w.sync(&["a.mp3", "b.mp3"], "Calm", "000EXAMPLE"));
+        assert_eq!(w.names(3), ["a.mp3", "b.mp3", "mine.m4a"]);
+        assert_eq!(list(), "#EXTM3U\nCalm/a.mp3\nCalm/b.mp3\n");
     }
 
     #[test]

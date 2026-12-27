@@ -55,6 +55,7 @@ cd app-tauri
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+scripts/test-secret-service.sh                            # Linux only, when `keychain.rs` or its packages change
 cargo test -p offsync-core --test programs -- --ignored   # with the real programs: first scripts/fetch-deps.py
 (cd ui-tests && npm ci --ignore-scripts && npm test)      # the page in Chromium, with axe; BROWSER_CHANNEL=chrome uses an installed Chrome
 cargo audit && npm audit --prefix ui-tests

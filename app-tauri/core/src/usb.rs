@@ -432,6 +432,12 @@ pub fn mirror(job: &Job, volume: &Path, folder: &Path) -> bool {
                     w.name.clone(),
                     Made { source: w.source_size, bitrate: w.bitrate, size },
                 );
+                for old in plan.replaces.get(&w.name).into_iter().flatten() {
+                    if fs::remove_file(dest.join(old)).is_ok() {
+                        forget(&mut ours, old);
+                        let _ = fs::remove_file(dest.join(format!("._{old}")));
+                    }
+                }
                 if added % 25 == 0 {
                     let _ = save_list(&list, &ours);
                 }
