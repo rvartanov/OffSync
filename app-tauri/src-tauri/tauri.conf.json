@@ -26,8 +26,8 @@
     "active": true,
     "category": "Music",
     "icon": ["icons/icon.png"],
-    "shortDescription": "Your YouTube playlists on an offline player (by MegaVibe)",
-    "longDescription": "Downloads YouTube Music playlists and puts them on an offline player, such as a USB headset or a Garmin watch.",
+    "shortDescription": "Your playlists and podcasts on an offline player (by MegaVibe)",
+    "longDescription": "Puts playlists of YouTube Music and podcasts on an offline player: headphones for swimming such as the Shokz OpenSwim, a player that is a USB disk, or a Garmin watch (MTP).",
     "resources": {
       "../bin": "bin"
     },

@@ -417,7 +417,7 @@ function ruleCard(rule) {
     }, { 'aria-label': `${t('act.again')}: ${name}` }));
   }
   const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
-    ...(wrong.length ? [callout('danger', t('rule.why', { why: wrong.map((w) => w.why).join(' ') }), t('rule.broken'))] : []),
+    ...(wrong.length ? [callout('danger', t('rule.why', { why: wrong.map((w) => w.why).join(' ') }), t('rule.not_now'))] : []),
     el('p', { className: 'ds-hint', textContent: facts }));
   // How far it is, on this computer and on each device. Filled in by `renderHealth`.
   const where = [...(isFolder(rule) ? [] : ['']), ...paired.map(keyOf)];

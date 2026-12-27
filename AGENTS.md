@@ -1,6 +1,6 @@
 # Working rules for coding agents
 
-OffSync copies music from YouTube Music and podcasts to a headset or sports watch, for listening offline. It is a
+OffSync copies music from YouTube Music and podcasts to headphones with a memory (such as a Shokz), a USB player or a sports watch, for listening offline. It is a
 desktop app. Exposure tier: offline ([SECURITY.md](SECURITY.md)). The repository is public:
 everybody can read every file, commit, issue and pull request.
 
@@ -82,4 +82,8 @@ request which of these were not.
 - `app-tauri/ui-tests/`: the page in a browser. `app-tauri/deps.json`: the bundled programs.
 - `brand/`: artwork and icons ([brand/README.md](brand/README.md)); never draw a new logo.
 - `tools/check_names.py`: copied from the shared template, not edited here.
+- `README.md` is the start: what it is, which devices, first steps. `docs/guide.md` has every detail. Both also in Dutch (`.nl.md`);
+  change the two languages together.
+- `docs/images/`: the pictures in them, made by `app-tauri/ui-tests/screenshots.js` with made-up data. Make them again when a
+  screen in them changes, and never use a picture of somebody's own screen.
 - [docs/standards.md](docs/standards.md): which shared standards apply, and where OffSync differs.

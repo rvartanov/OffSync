@@ -43,7 +43,7 @@ differs.
   loads nothing from outside.
 - **Files.** Names from YouTube and from podcasts are cleaned before they become file names, and programs get them as
   separate arguments, never through a shell. OffSync writes only to the chosen folders and paired
-  devices, and removes there only what it put there (README.md says how it knows).
+  devices, and removes there only what it put there ([the guide](docs/guide.md#what-it-removes-and-what-it-leaves-alone) says how it knows).
 - **The Music app** (macOS) is asked through `osascript` with fixed scripts; names and numbers go along as
   arguments, never as a part of a script. macOS asks the user for permission first. OffSync adds songs
   to, and removes songs from, plain playlists only, never the library itself.

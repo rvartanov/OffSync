@@ -34,7 +34,7 @@ function linkCard(link) {
   };
   const broken = status ? status.broken.find((b) => b.id === link.id) : null;
   const card = el('div', { className: 'ds-card' }, el('h3', { className: 'name', textContent: name }),
-    ...(broken ? [callout('danger', t('link.why', { why: broken.why }), t('rule.broken'))] : []),
+    ...(broken ? [callout('danger', t('link.why', { why: broken.why }), t('rule.not_now'))] : []),
     el('p', { className: 'ds-hint', textContent: t('link.counts', { ...count, failed }) }));
   const work = el('div', { className: 'link-work' }, el('progress', { hidden: true, 'aria-label': `${t('link.progress')}: ${name}` }),
     el('p', { className: 'ds-hint', hidden: true }));
@@ -73,9 +73,9 @@ function renderLinkWork() {
   for (const node of $('links').querySelectorAll('[data-update]')) {
     const { busy: now } = linkWork(node.dataset.update);
     if (now) node.setAttribute('aria-disabled', 'true'); else node.removeAttribute('aria-disabled');
-    setText(node, t(now ? 'link.busy' : 'link.update'));
+    setText(node, t(now ? 'link.busy_now' : 'link.update'));
     const name = node.closest('.ds-card').querySelector('.name').textContent;
-    node.setAttribute('aria-label', `${t(now ? 'link.busy' : 'link.update')}: ${name}`);
+    node.setAttribute('aria-label', `${t(now ? 'link.busy_now' : 'link.update')}: ${name}`);
   }
 }
 
